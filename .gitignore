@@ -1,0 +1,18 @@
+# Rust build artifacts
+/engine/target/
+**/*.rs.bk
+*.pdb
+
+# Local runtime & agent session logs
+*.log
+/engine/snapshots/
+/engine/captures/
+
+# OS & Editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo

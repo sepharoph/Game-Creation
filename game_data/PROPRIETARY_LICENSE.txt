@@ -1,0 +1,15 @@
+ALL RIGHTS RESERVED — PROPRIETARY GAME CONTENT
+
+Copyright (c) 2026 Jonathan (Project Creator & Owner). All Rights Reserved.
+
+All game-specific creative assets and data—including but not limited to world
+lore, 5,000-year historical timelines, collectible lore books, towns, castles,
+villages, race and class definitions, quests, dialogue, 3D models, textures,
+audio, and server configurations in `game_data/` and project design documents—
+are the exclusive proprietary intellectual property of the copyright holder.
+
+No part of this game content may be copied, redistributed, modified, or used
+commercially without express written permission from the copyright holder.
+
+The open-source engine code under `engine/` is licensed separately under
+`LICENSE-ENGINE-MIT.txt`.

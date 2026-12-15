@@ -1,0 +1,27 @@
+MIT License (Engine Source Code Only — `engine/` Directory)
+
+Copyright (c) 2026 Jonathan (Project Creator & Owner)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of the engine software and associated documentation files under the `engine/`
+directory (the "Engine Software"), to deal in the Engine Software without
+restriction, including without limitation the rights to use, copy, modify,
+merge, publish, distribute, sublicense, and/or sell copies of the Engine
+Software, and to permit persons to whom the Engine Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Engine Software.
+
+THE ENGINE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE ENGINE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+
+NOTE: Game design documents, world lore, books, maps, classes, art, audio, and
+data stored outside `engine/` (including `game_data/`, `DESIGN.md`, `LORE.md`,
+and `CLASSES.md`) are NOT covered by this MIT License and remain All Rights
+Reserved. See `game_data/PROPRIETARY_LICENSE.txt`.

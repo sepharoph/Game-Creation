@@ -1,0 +1,15 @@
+[package]
+name = "agent_bus"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core_ecs = { path = "../core_ecs" }
+world_schema = { path = "../world_schema" }
+sim_kernel = { path = "../sim_kernel" }
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+log.workspace = true

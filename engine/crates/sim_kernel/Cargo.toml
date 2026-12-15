@@ -1,0 +1,12 @@
+[package]
+name = "sim_kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core_ecs = { path = "../core_ecs" }
+world_schema = { path = "../world_schema" }
+glam.workspace = true
+serde.workspace = true
+thiserror.workspace = true

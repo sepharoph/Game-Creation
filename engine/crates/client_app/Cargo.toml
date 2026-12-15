@@ -1,0 +1,18 @@
+[package]
+name = "client_app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core_ecs = { path = "../core_ecs" }
+world_schema = { path = "../world_schema" }
+sim_kernel = { path = "../sim_kernel" }
+agent_bus = { path = "../agent_bus" }
+renderer_3d = { path = "../renderer_3d" }
+glam.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+winit.workspace = true
+env_logger.workspace = true
+log.workspace = true

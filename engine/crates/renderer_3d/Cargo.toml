@@ -1,0 +1,15 @@
+[package]
+name = "renderer_3d"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+world_schema = { path = "../world_schema" }
+sim_kernel = { path = "../sim_kernel" }
+glam.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+bytemuck.workspace = true
+pollster.workspace = true
+log.workspace = true
