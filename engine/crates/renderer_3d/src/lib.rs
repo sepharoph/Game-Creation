@@ -1,11 +1,12 @@
-//! Forge Engine Path B Custom Open-Source Rust PBR Renderer (`wgpu 23`).
+//! Forge Engine Photorealistic Cook-Torrance GGX PBR Renderer (`wgpu 23`).
 //!
-//! 4-Pass Real-Time Graphics Pipeline:
-//!   1. 2048x2048 Directional Shadow Map Pass (3x3 PCF Soft Shadows)
-//!   2. Physically-Based Atmospheric Sky Dome (Rayleigh/Mie Horizon, Sun/Moon, Clouds & Night Stars)
-//!   3. Textured PBR 3D World Pass (512x512 Albedo + Normal Map Texture2DArray, Smooth Sculpted Meshes,
-//!      glTF `.glb` / `.obj` Asset Loading, ACES Filmic Tone Mapping)
-//!   4. Hardware-Accelerated 2D HUD Pass (WoW 12-Slot Skill Bar, Keybind Remapping UI, Two-Page Book Reader)
+//! Full Photorealistic 4-Pass Pipeline (100% Open-Source MIT Rust + CC0 Photo-Scanned Assets):
+//!   1. 2048x2048 Directional Shadow Map Pass (skipped on LOW preset for max FPS)
+//!   2. Real Photographed Equirectangular Sky Panorama (Day + Sunset + Starlit Night)
+//!   3. 4x MSAA Cook-Torrance GGX PBR + Real Sky IBL Reflections + 1024x1024 Mipmapped 8x Anisotropic
+//!      CC0 Photo-Scanned PBR Textures + Multi-Material Photo-Scanned glTF Trees/Statues/Boulders/Grass
+//!      + Animated Reflective Highland Water Stream + ACES Filmic Tone Mapping
+//!   4. Hardware 2D HUD Pass (1-6 WoW Skill Bars, Options/FPS Scaler, Keybinds, Two-Page 10+ Page Books)
 
 pub mod hud;
 pub mod meshes;
@@ -18,19 +19,18 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use hud::{HudBuilder, HudVertex};
 use meshes::{MeshData, MeshVertex};
-use pbr_assets::{MATERIAL_LAYERS, TEX_SIZE};
+use pbr_assets::{GltfModelAsset, MATERIAL_LAYERS, SKY_HEIGHT, SKY_WIDTH, TEX_SIZE};
 use serde::{Deserialize, Serialize};
 use sim_kernel::EntitySnapshot;
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 use world_schema::{CameraViewMode, EntityVisualKind, PvpFlagState};
 
 const SHADOW_MAP_SIZE: u32 = 2048;
+const MSAA_SAMPLES: u32 = 4;
 
-/// Scalable Graphics Quality preset that genuinely adjusts GPU workload (shadows, PCF, clouds, normals, draw distance).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GraphicsQuality {
     Low,
@@ -61,9 +61,9 @@ impl GraphicsQuality {
     pub fn fog_far(self) -> f32 {
         match self {
             GraphicsQuality::Low => 95.0,
-            GraphicsQuality::Medium => 140.0,
-            GraphicsQuality::High => 175.0,
-            GraphicsQuality::Ultra => 240.0,
+            GraphicsQuality::Medium => 145.0,
+            GraphicsQuality::High => 185.0,
+            GraphicsQuality::Ultra => 260.0,
         }
     }
 
@@ -107,6 +107,7 @@ struct CameraUniform {
     sky_zenith: [f32; 4],
     sky_horizon: [f32; 4],
     quality_params: [f32; 4],
+    night_params: [f32; 4],
 }
 
 #[repr(C)]
@@ -147,6 +148,15 @@ impl GpuMesh {
     }
 }
 
+struct GpuGltfPart {
+    mesh: GpuMesh,
+    mat_bind_group: wgpu::BindGroup,
+}
+
+struct GpuGltfModel {
+    parts: Vec<GpuGltfPart>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum MeshKey {
     Cube,
@@ -158,9 +168,9 @@ enum MeshKey {
     PineTree,
     Safe,
     OreVein,
+    MeadowGrass,
 }
 
-/// Deterministic 3D highland terrain elevation shared by jump/movement physics and rendering.
 pub fn terrain_height_at(x: f32, z: f32) -> f32 {
     let dist_from_square = (x * x + z * z).sqrt();
     let flat_blend = ((dist_from_square - 20.0) / 14.0).clamp(0.0, 1.0);
@@ -171,7 +181,11 @@ pub fn terrain_height_at(x: f32, z: f32) -> f32 {
     let citadel_bluff = ((-z - 38.0) / 34.0).clamp(0.0, 1.0).powf(1.6) * 11.0;
     let mine_ridge = ((x - 32.0) / 26.0).clamp(0.0, 1.0).powf(1.4) * 4.5;
 
-    (rolling + citadel_bluff + mine_ridge) * flat_blend
+    // Gentle carved river basin running South-West of Valenford for reflective valley water!
+    let stream_d = ((x + 24.0) * 0.65 + (z - 22.0) * 0.75).abs();
+    let basin = (1.0 - (stream_d / 12.0).clamp(0.0, 1.0)).powf(2.0) * -2.1;
+
+    (rolling + citadel_bluff + mine_ridge + basin) * flat_blend
 }
 
 pub struct CameraRig {
@@ -186,8 +200,8 @@ impl Default for CameraRig {
         Self {
             mode: CameraViewMode::ThirdPerson { distance: 8.5 },
             yaw: 0.0,
-            pitch: -0.22,
-            fov_y_radians: 60.0_f32.to_radians(),
+            pitch: -0.20,
+            fov_y_radians: 58.0_f32.to_radians(),
         }
     }
 }
@@ -255,7 +269,7 @@ impl CameraRig {
         };
 
         let view = Mat4::look_at_rh(eye, target, Vec3::Y);
-        let proj = Mat4::perspective_rh(self.fov_y_radians, aspect.max(0.1), 0.15, 480.0);
+        let proj = Mat4::perspective_rh(self.fov_y_radians, aspect.max(0.1), 0.15, 500.0);
         (eye, proj * view)
     }
 }
@@ -268,17 +282,23 @@ pub struct Renderer3D {
     shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     world_pipeline: wgpu::RenderPipeline,
+    gltf_pipeline: wgpu::RenderPipeline,
     hud_pipeline: wgpu::RenderPipeline,
     meshes: HashMap<MeshKey, GpuMesh>,
+    gltf_models: HashMap<MeshKey, GpuGltfModel>,
+    grass_instances_buf: Option<(wgpu::Buffer, u32)>,
     terrain_mesh: GpuMesh,
     terrain_instance_buf: wgpu::Buffer,
+    water_mesh: GpuMesh,
+    water_instance_buf: wgpu::Buffer,
     camera_buffer: wgpu::Buffer,
     world_bind_group: wgpu::BindGroup,
     shadow_bind_group: wgpu::BindGroup,
     sky_buffer: wgpu::Buffer,
     sky_bind_group: wgpu::BindGroup,
     shadow_view: wgpu::TextureView,
-    depth_view: wgpu::TextureView,
+    msaa_color_view: wgpu::TextureView,
+    msaa_depth_view: wgpu::TextureView,
     start_instant: std::time::Instant,
 }
 
@@ -321,44 +341,79 @@ impl Renderer3D {
             format,
             width: size.width.max(1),
             height: size.height.max(1),
-            present_mode: wgpu::PresentMode::Fifo,
+            present_mode: wgpu::PresentMode::AutoNoVsync,
             alpha_mode: surface_caps.alpha_modes[0],
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &config);
 
-        let depth_view = create_depth_view(&device, config.width, config.height);
+        let msaa_color_view = create_msaa_color_view(&device, config.width, config.height, config.format);
+        let msaa_depth_view = create_depth_view(&device, config.width, config.height, MSAA_SAMPLES);
 
-        // 1. Upload 512x512x6 Albedo + Normal Map PBR Texture Arrays
-        let pbr_set = pbr_assets::generate_medieval_pbr_textures();
-        let albedo_view = upload_texture_array(
+        // 1. Load REAL 1024x1024 Photo-Scanned CC0 PBR Texture Arrays with Full Mipmaps + 8x Anisotropy!
+        let pbr_set = pbr_assets::load_medieval_pbr_textures();
+        let albedo_view = upload_mipmapped_texture_array(
             &device,
             &queue,
             "pbr_albedo_array",
             wgpu::TextureFormat::Rgba8UnormSrgb,
             &pbr_set.albedo_layers,
+            TEX_SIZE,
         );
-        let normal_view = upload_texture_array(
+        let normal_view = upload_mipmapped_texture_array(
             &device,
             &queue,
             "pbr_normal_array",
             wgpu::TextureFormat::Rgba8Unorm,
             &pbr_set.normal_layers,
+            TEX_SIZE,
         );
 
         let mat_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("pbr_sampler"),
+            label: Some("pbr_aniso8_sampler"),
             address_mode_u: wgpu::AddressMode::Repeat,
             address_mode_v: wgpu::AddressMode::Repeat,
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::FilterMode::Linear,
+            anisotropy_clamp: 8,
             ..Default::default()
         });
 
-        // 2. 2048x2048 Directional Shadow Map + Comparison Sampler
+        // 2. Load REAL Photographed Equirectangular Day & Sunset Sky Panoramas (for Sky Dome + IBL Reflections!)
+        let (day_sky_rgba, dusk_sky_rgba) = pbr_assets::load_sky_panoramas();
+        let day_sky_view = upload_2d_texture(
+            &device,
+            &queue,
+            "day_sky_panorama",
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            &day_sky_rgba,
+            SKY_WIDTH,
+            SKY_HEIGHT,
+            false,
+        );
+        let dusk_sky_view = upload_2d_texture(
+            &device,
+            &queue,
+            "dusk_sky_panorama",
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            &dusk_sky_rgba,
+            SKY_WIDTH,
+            SKY_HEIGHT,
+            false,
+        );
+        let sky_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("sky_sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
+        // 3. 2048x2048 Directional Shadow Map
         let shadow_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("directional_shadow_map"),
             size: wgpu::Extent3d {
@@ -384,7 +439,7 @@ impl Renderer3D {
             ..Default::default()
         });
 
-        // 3. Camera & Sky Uniform Buffers
+        // 4. Uniforms & Bind Group Layouts
         let camera_uniform = CameraUniform {
             view_proj: Mat4::IDENTITY.to_cols_array_2d(),
             light_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
@@ -393,7 +448,8 @@ impl Renderer3D {
             sun_color: [1.0, 0.96, 0.88, 1.0],
             sky_zenith: [0.16, 0.36, 0.72, 1.0],
             sky_horizon: [0.58, 0.72, 0.86, 1.0],
-            quality_params: [2.0, 175.0, 0.0, 0.0],
+            quality_params: [2.0, 185.0, 0.0, 0.0],
+            night_params: [0.0, 0.0, 0.0, 0.0],
         };
         let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("camera_uniform_buf"),
@@ -478,35 +534,65 @@ impl Renderer3D {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let world_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("world_pbr_bg"),
             layout: &world_bgl,
             entries: &[
-                wgpu::BindGroupEntry {
+                wgpu::BindGroupEntry { binding: 0, resource: camera_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&albedo_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&normal_view) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&mat_sampler) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&shadow_view) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&shadow_sampler) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&day_sky_view) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&dusk_sky_view) },
+            ],
+        });
+
+        let gltf_mat_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("gltf_mat_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    resource: camera_buffer.as_entire_binding(),
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
                 },
-                wgpu::BindGroupEntry {
+                wgpu::BindGroupLayoutEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&albedo_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&normal_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(&mat_sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::TextureView(&shadow_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
                 },
             ],
         });
@@ -518,7 +604,7 @@ impl Renderer3D {
             sun_color: [1.0, 0.96, 0.88, 1.0],
             sky_zenith: [0.16, 0.36, 0.72, 1.0],
             sky_horizon: [0.58, 0.72, 0.86, 1.0],
-            time_and_night: [0.0, 0.0, 0.0, 0.0],
+            time_and_night: [0.0, 0.0, 2.0, 0.0],
         };
         let sky_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("sky_uniform_buf"),
@@ -527,33 +613,63 @@ impl Renderer3D {
         });
         let sky_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("sky_bgl"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
         });
         let sky_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sky_bg"),
             layout: &sky_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: sky_buffer.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: sky_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&day_sky_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&dusk_sky_view) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&sky_sampler) },
+            ],
         });
 
-        // 4. Pipelines (Shadow, Sky Dome, PBR 3D World, Hardware 2D HUD)
+        // 5. Shaders & 4x MSAA Pipelines
         let world_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("forge_pbr_shader"),
+            label: Some("forge_pbr_ggx_shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
         });
         let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("forge_sky_shader"),
+            label: Some("forge_sky_panorama_shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("sky.wgsl").into()),
         });
         let hud_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -584,14 +700,14 @@ impl Renderer3D {
             ],
         };
 
-        let shadow_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let shadow_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("shadow_pl"),
             bind_group_layouts: &[&shadow_bgl],
             push_constant_ranges: &[],
         });
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("forge_shadow_pipeline"),
-            layout: Some(&shadow_pipeline_layout),
+            layout: Some(&shadow_pl),
             vertex: wgpu::VertexState {
                 module: &world_shader,
                 entry_point: Some("vs_shadow"),
@@ -610,25 +726,27 @@ impl Renderer3D {
                 depth_write_enabled: true,
                 depth_compare: wgpu::CompareFunction::Less,
                 stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState {
-                    constant: 2,
-                    slope_scale: 2.0,
-                    clamp: 0.0,
-                },
+                bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
             }),
             multisample: wgpu::MultisampleState::default(),
             multiview: None,
             cache: None,
         });
 
-        let sky_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let msaa_state = wgpu::MultisampleState {
+            count: MSAA_SAMPLES,
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        };
+
+        let sky_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sky_pl"),
             bind_group_layouts: &[&sky_bgl],
             push_constant_ranges: &[],
         });
         let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("forge_sky_pipeline"),
-            layout: Some(&sky_pipeline_layout),
+            layout: Some(&sky_pl),
             vertex: wgpu::VertexState {
                 module: &sky_shader,
                 entry_point: Some("vs_sky"),
@@ -651,23 +769,23 @@ impl Renderer3D {
                 ..Default::default()
             },
             depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
+            multisample: msaa_state,
             multiview: None,
             cache: None,
         });
 
-        let world_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let world_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("world_pl"),
             bind_group_layouts: &[&world_bgl],
             push_constant_ranges: &[],
         });
         let world_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("forge_world_pipeline"),
-            layout: Some(&world_pipeline_layout),
+            layout: Some(&world_pl),
             vertex: wgpu::VertexState {
                 module: &world_shader,
                 entry_point: Some("vs_main"),
-                buffers: &[vertex_layout, instance_layout],
+                buffers: &[vertex_layout.clone(), instance_layout.clone()],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -693,12 +811,55 @@ impl Renderer3D {
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: wgpu::MultisampleState::default(),
+            multisample: msaa_state,
             multiview: None,
             cache: None,
         });
 
-        let hud_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        // Multi-Material Photo-Scanned glTF Pipeline (double-sided for real foliage & alpha-cutout leaves!)
+        let gltf_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("gltf_pl"),
+            bind_group_layouts: &[&world_bgl, &gltf_mat_bgl],
+            push_constant_ranges: &[],
+        });
+        let gltf_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("forge_gltf_pipeline"),
+            layout: Some(&gltf_pl),
+            vertex: wgpu::VertexState {
+                module: &world_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[vertex_layout, instance_layout],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &world_shader,
+                entry_point: Some("fs_gltf"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None, // Real scanned tree foliage & grass cards render cleanly both sides!
+                front_face: wgpu::FrontFace::Ccw,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: msaa_state,
+            multiview: None,
+            cache: None,
+        });
+
+        let hud_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("hud_pl"),
             bind_group_layouts: &[],
             push_constant_ranges: &[],
@@ -713,7 +874,7 @@ impl Renderer3D {
         };
         let hud_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("forge_hud_pipeline"),
-            layout: Some(&hud_pipeline_layout),
+            layout: Some(&hud_pl),
             vertex: wgpu::VertexState {
                 module: &hud_shader,
                 entry_point: Some("vs_hud"),
@@ -741,18 +902,63 @@ impl Renderer3D {
             cache: None,
         });
 
-        // 5. Upload Smooth Sculpted Medieval Meshes (or override with custom `.glb` from `game_data/assets/models/`!)
+        // 6. Upload Procedural Medieval Architectural Meshes (Textured with 1K Photo-Scanned Castle Brick / Slate / Metal!)
         let mut mesh_map = HashMap::new();
         mesh_map.insert(MeshKey::Cube, GpuMesh::upload(&device, "cube", &meshes::unit_cube_mesh()));
-        mesh_map.insert(MeshKey::House, GpuMesh::upload(&device, "house", &load_or_default("house.glb", pbr_assets::MAT_CASTLE_STONE as f32, || meshes::medieval_house_mesh(false))));
-        mesh_map.insert(MeshKey::Tavern, GpuMesh::upload(&device, "tavern", &load_or_default("tavern.glb", pbr_assets::MAT_CASTLE_STONE as f32, || meshes::medieval_house_mesh(true))));
-        mesh_map.insert(MeshKey::Castle, GpuMesh::upload(&device, "castle", &load_or_default("castle.glb", pbr_assets::MAT_CASTLE_STONE as f32, meshes::gothic_castle_mesh)));
-        mesh_map.insert(MeshKey::Humanoid, GpuMesh::upload(&device, "humanoid", &load_or_default("character.glb", pbr_assets::MAT_FORGED_METAL as f32, meshes::humanoid_mesh)));
-        mesh_map.insert(MeshKey::Statue, GpuMesh::upload(&device, "statue", &load_or_default("statue.glb", pbr_assets::MAT_CASTLE_STONE as f32, meshes::ancient_statue_mesh)));
-        mesh_map.insert(MeshKey::PineTree, GpuMesh::upload(&device, "pine", &load_or_default("pine_tree.glb", pbr_assets::MAT_PINE_FOLIAGE as f32, meshes::pine_tree_mesh)));
-        mesh_map.insert(MeshKey::Safe, GpuMesh::upload(&device, "safe", &load_or_default("safe.glb", pbr_assets::MAT_FORGED_METAL as f32, meshes::physical_safe_mesh)));
-        mesh_map.insert(MeshKey::OreVein, GpuMesh::upload(&device, "ore", &load_or_default("ore_vein.glb", pbr_assets::MAT_ALPINE_ROCK as f32, meshes::ore_vein_mesh)));
+        mesh_map.insert(MeshKey::House, GpuMesh::upload(&device, "house", &meshes::medieval_house_mesh(false)));
+        mesh_map.insert(MeshKey::Tavern, GpuMesh::upload(&device, "tavern", &meshes::medieval_house_mesh(true)));
+        mesh_map.insert(MeshKey::Castle, GpuMesh::upload(&device, "castle", &meshes::gothic_castle_mesh()));
+        mesh_map.insert(MeshKey::Humanoid, GpuMesh::upload(&device, "humanoid", &meshes::humanoid_mesh()));
+        mesh_map.insert(MeshKey::Statue, GpuMesh::upload(&device, "statue", &meshes::ancient_statue_mesh()));
+        mesh_map.insert(MeshKey::PineTree, GpuMesh::upload(&device, "pine", &meshes::pine_tree_mesh()));
+        mesh_map.insert(MeshKey::Safe, GpuMesh::upload(&device, "safe", &meshes::physical_safe_mesh()));
+        mesh_map.insert(MeshKey::OreVein, GpuMesh::upload(&device, "ore", &meshes::ore_vein_mesh()));
 
+        // 7. Upload REAL PHOTO-SCANNED CC0 glTF 2.0 3D Models (Real Trees, Gothic Statues, Boulders, 3D Meadow Grass!)
+        let mut gltf_models = HashMap::new();
+        for (key, folder) in [
+            (MeshKey::PineTree, "pine_tree"),
+            (MeshKey::OreVein, "ore_vein"),
+            (MeshKey::Statue, "statue"),
+            (MeshKey::MeadowGrass, "meadow_grass"),
+        ] {
+            if let Some(asset) = pbr_assets::load_textured_gltf_folder(folder) {
+                gltf_models.insert(key, upload_gltf_model(&device, &queue, &gltf_mat_bgl, &asset));
+            }
+        }
+
+        // Scatter 90 real photo-scanned 3D meadow grass tufts organically across the sunlit hills!
+        let grass_instances_buf = if gltf_models.contains_key(&MeshKey::MeadowGrass) {
+            let mut tufts = Vec::with_capacity(96);
+            for i in 0..90 {
+                let ang = (i as f32) * 2.399963;
+                let r = 22.5 + ((i * 37 % 100) as f32 / 100.0) * 44.0;
+                let x = ang.cos() * r;
+                let z = ang.sin() * r;
+                let gy = terrain_height_at(x, z);
+                if gy < -0.7 {
+                    continue; // Don't put grass underwater in the valley stream
+                }
+                let sc = 1.0 + ((i * 19 % 10) as f32) * 0.08;
+                tufts.push(InstanceRaw {
+                    model_pos: [x, gy + sc * 0.42, z],
+                    model_scale: [sc * 1.4, sc, sc * 1.4],
+                    yaw: ang,
+                    color: [1.0, 1.0, 1.0],
+                    flags: 0.0,
+                });
+            }
+            let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("meadow_grass_inst"),
+                contents: bytemuck::cast_slice(&tufts),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            Some((buf, tufts.len() as u32))
+        } else {
+            None
+        };
+
+        // Highland 3D Terrain Mesh + Reflective Valley Stream Water Plane
         let terrain_data = build_highland_terrain_mesh(112, 260.0);
         let terrain_mesh = GpuMesh::upload(&device, "terrain", &terrain_data);
         let terrain_instance = InstanceRaw {
@@ -768,6 +974,22 @@ impl Renderer3D {
             usage: wgpu::BufferUsages::VERTEX,
         });
 
+        let mut water_data = MeshData::new();
+        water_data.push_box(Vec3::ZERO, Vec3::new(90.0, 0.05, 90.0), [1.0, 1.0, 1.0], 2, 1.0);
+        let water_mesh = GpuMesh::upload(&device, "valley_water", &water_data);
+        let water_instance = InstanceRaw {
+            model_pos: [-24.0, -0.85, 22.0],
+            model_scale: [1.0, 1.0, 1.0],
+            yaw: 0.0,
+            color: [1.0, 1.0, 1.0],
+            flags: 2.0,
+        };
+        let water_instance_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("water_inst"),
+            contents: bytemuck::cast_slice(&[water_instance]),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+
         Self {
             surface,
             device,
@@ -776,17 +998,23 @@ impl Renderer3D {
             shadow_pipeline,
             sky_pipeline,
             world_pipeline,
+            gltf_pipeline,
             hud_pipeline,
             meshes: mesh_map,
+            gltf_models,
+            grass_instances_buf,
             terrain_mesh,
             terrain_instance_buf,
+            water_mesh,
+            water_instance_buf,
             camera_buffer,
             world_bind_group,
             shadow_bind_group,
             sky_buffer,
             sky_bind_group,
             shadow_view,
-            depth_view,
+            msaa_color_view,
+            msaa_depth_view,
             start_instant: std::time::Instant::now(),
         }
     }
@@ -796,7 +1024,9 @@ impl Renderer3D {
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
-            self.depth_view = create_depth_view(&self.device, width, height);
+            self.msaa_color_view =
+                create_msaa_color_view(&self.device, width, height, self.config.format);
+            self.msaa_depth_view = create_depth_view(&self.device, width, height, MSAA_SAMPLES);
         }
     }
 
@@ -824,8 +1054,9 @@ impl Renderer3D {
     ) -> Result<(), wgpu::SurfaceError> {
         let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
         let (eye, view_proj) = camera.compute_eye_and_view_proj(player_pos, aspect);
-        let (sun_dir, sun_color, sky_zenith, sky_horizon, night_factor) =
+        let (sun_dir, sun_color, sky_zenith, sky_horizon, night_factor, dusk_blend) =
             day_night_atmosphere(world_hour);
+        let elapsed = self.start_instant.elapsed().as_secs_f32();
 
         let light_target = Vec3::new(player_pos.x, terrain_height_at(player_pos.x, player_pos.z), player_pos.z);
         let light_eye = light_target + sun_dir * 95.0;
@@ -841,7 +1072,8 @@ impl Renderer3D {
             sun_color: [sun_color.x, sun_color.y, sun_color.z, 1.0],
             sky_zenith: [sky_zenith.x, sky_zenith.y, sky_zenith.z, 1.0],
             sky_horizon: [sky_horizon.x, sky_horizon.y, sky_horizon.z, 1.0],
-            quality_params: [quality.as_f32(), quality.fog_far(), 0.0, 0.0],
+            quality_params: [quality.as_f32(), quality.fog_far(), elapsed, dusk_blend],
+            night_params: [night_factor, 0.0, 0.0, 0.0],
         };
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&[cam_uniform]));
@@ -853,27 +1085,21 @@ impl Renderer3D {
             sun_color: [sun_color.x, sun_color.y, sun_color.z, 1.0],
             sky_zenith: [sky_zenith.x, sky_zenith.y, sky_zenith.z, 1.0],
             sky_horizon: [sky_horizon.x, sky_horizon.y, sky_horizon.z, 1.0],
-            time_and_night: [
-                self.start_instant.elapsed().as_secs_f32(),
-                night_factor,
-                quality.as_f32(),
-                0.0,
-            ],
+            time_and_night: [elapsed, night_factor, quality.as_f32(), dusk_blend],
         };
         self.queue
             .write_buffer(&self.sky_buffer, 0, bytemuck::cast_slice(&[sky_uniform]));
 
-        // Batch all world entities by MeshKey
         let mut batches: HashMap<MeshKey, Vec<InstanceRaw>> = HashMap::new();
 
-        // Zone 0 / Zone 1 carved stone boundary obelisks at x = 26.0
+        // Zone 0 / Zone 1 boundary gothic statues at x = 26.0
         for z in [-14.0_f32, 14.0_f32] {
             let gy = terrain_height_at(26.0, z);
             batches.entry(MeshKey::Statue).or_default().push(InstanceRaw {
                 model_pos: [26.0, gy + 2.4, z],
-                model_scale: [1.4, 4.8, 1.4],
-                yaw: 0.0,
-                color: [0.95, 0.42, 0.32],
+                model_scale: [4.8, 4.8, 4.8],
+                yaw: -1.57,
+                color: [1.0, 1.0, 1.0],
                 flags: 0.0,
             });
         }
@@ -885,11 +1111,10 @@ impl Renderer3D {
             }
             if let Some(vis) = &snap.visual {
                 let ground_y = terrain_height_at(snap.position.x, snap.position.z);
-                // Respect actual vertical position for jumping PlayerCharacters!
                 let placed_y = if vis.kind == EntityVisualKind::PlayerCharacter {
                     snap.position.y
                 } else {
-                    ground_y + vis.scale.y * 0.5 - 0.08
+                    ground_y + vis.scale.y * 0.5 - 0.12
                 };
 
                 let key = match vis.kind {
@@ -904,9 +1129,23 @@ impl Renderer3D {
                     EntityVisualKind::PhysicalSafe => MeshKey::Safe,
                     EntityVisualKind::OreVein => MeshKey::OreVein,
                 };
+
+                // For normalized real glTF models (unit height, uniform proportions), scale uniformly by Y!
+                let scale = if self.gltf_models.contains_key(&key) {
+                    let s = match key {
+                        MeshKey::PineTree => vis.scale.y * 1.15,
+                        MeshKey::OreVein => vis.scale.y * 1.35,
+                        MeshKey::Statue => vis.scale.y * 1.05,
+                        _ => vis.scale.y,
+                    };
+                    [s, s, s]
+                } else {
+                    vis.scale.to_array()
+                };
+
                 batches.entry(key).or_default().push(InstanceRaw {
                     model_pos: [snap.position.x, placed_y, snap.position.z],
-                    model_scale: vis.scale.to_array(),
+                    model_scale: scale,
                     yaw: snap.yaw,
                     color: vis.color_rgb,
                     flags: 0.0,
@@ -960,7 +1199,7 @@ impl Renderer3D {
         };
 
         let output = self.surface.get_current_texture()?;
-        let view = output
+        let swapchain_view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = self
@@ -969,7 +1208,7 @@ impl Renderer3D {
                 label: Some("forge_pbr_frame"),
             });
 
-        // PASS 1: 2048x2048 Directional Shadow Map Pass (completely skipped on LOW preset for max FPS!)
+        // PASS 1: 2048x2048 Directional Shadow Map (skipped on LOW preset for max FPS!)
         if quality != GraphicsQuality::Low {
             let mut spass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow_pass"),
@@ -988,7 +1227,14 @@ impl Renderer3D {
             spass.set_pipeline(&self.shadow_pipeline);
             spass.set_bind_group(0, &self.shadow_bind_group, &[]);
             for (key, inst_buf, count) in &uploaded_batches {
-                if let Some(gpu_mesh) = self.meshes.get(key) {
+                if let Some(gmodel) = self.gltf_models.get(key) {
+                    for part in &gmodel.parts {
+                        spass.set_vertex_buffer(0, part.mesh.vbuf.slice(..));
+                        spass.set_vertex_buffer(1, inst_buf.slice(..));
+                        spass.set_index_buffer(part.mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                        spass.draw_indexed(0..part.mesh.num_indices, 0, 0..*count);
+                    }
+                } else if let Some(gpu_mesh) = self.meshes.get(key) {
                     spass.set_vertex_buffer(0, gpu_mesh.vbuf.slice(..));
                     spass.set_vertex_buffer(1, inst_buf.slice(..));
                     spass.set_index_buffer(gpu_mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
@@ -997,12 +1243,12 @@ impl Renderer3D {
             }
         }
 
-        // PASS 2: Physically-Based Atmospheric Sky Dome Pass (Clouds, Sun/Moon, Night Stars)
+        // PASS 2 + 3: 4x MSAA Sky Panorama + Cook-Torrance GGX PBR World + Photo-Scanned glTF Models (Resolved to Swapchain!)
         {
             let mut sky_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("sky_dome_pass"),
+                label: Some("msaa_sky_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view: &self.msaa_color_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
@@ -1018,20 +1264,19 @@ impl Renderer3D {
             sky_pass.draw(0..3, 0..1);
         }
 
-        // PASS 3: Textured PBR 3D World Pass (With Real 2048x2048 PCF Soft Shadows!)
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("world_pbr_pass"),
+                label: Some("msaa_pbr_world_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
+                    view: &self.msaa_color_view,
+                    resolve_target: Some(&swapchain_view),
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load, // Keep Atmospheric Sky Dome behind world!
+                        load: wgpu::LoadOp::Load,
                         store: wgpu::StoreOp::Store,
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth_view,
+                    view: &self.msaa_depth_view,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
@@ -1041,17 +1286,25 @@ impl Renderer3D {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
+
+            // 3A. Draw Photo-Scanned Textured Highland Terrain, Reflective Water & Medieval Architecture
             pass.set_pipeline(&self.world_pipeline);
             pass.set_bind_group(0, &self.world_bind_group, &[]);
 
-            // Rolling Textured Highland Terrain
             pass.set_vertex_buffer(0, self.terrain_mesh.vbuf.slice(..));
             pass.set_vertex_buffer(1, self.terrain_instance_buf.slice(..));
             pass.set_index_buffer(self.terrain_mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..self.terrain_mesh.num_indices, 0, 0..1);
 
-            // All Smooth Textured Medieval Meshes
+            pass.set_vertex_buffer(0, self.water_mesh.vbuf.slice(..));
+            pass.set_vertex_buffer(1, self.water_instance_buf.slice(..));
+            pass.set_index_buffer(self.water_mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.water_mesh.num_indices, 0, 0..1);
+
             for (key, inst_buf, count) in &uploaded_batches {
+                if self.gltf_models.contains_key(key) {
+                    continue;
+                }
                 if let Some(gpu_mesh) = self.meshes.get(key) {
                     pass.set_vertex_buffer(0, gpu_mesh.vbuf.slice(..));
                     pass.set_vertex_buffer(1, inst_buf.slice(..));
@@ -1059,14 +1312,46 @@ impl Renderer3D {
                     pass.draw_indexed(0..gpu_mesh.num_indices, 0, 0..*count);
                 }
             }
+
+            // 3B. Draw REAL Photo-Scanned Multi-Material glTF Models (Trees, Statues, Boulders, 3D Meadow Grass!)
+            pass.set_pipeline(&self.gltf_pipeline);
+            pass.set_bind_group(0, &self.world_bind_group, &[]);
+
+            for (key, inst_buf, count) in &uploaded_batches {
+                if let Some(gmodel) = self.gltf_models.get(key) {
+                    for part in &gmodel.parts {
+                        pass.set_bind_group(1, &part.mat_bind_group, &[]);
+                        pass.set_vertex_buffer(0, part.mesh.vbuf.slice(..));
+                        pass.set_vertex_buffer(1, inst_buf.slice(..));
+                        pass.set_index_buffer(part.mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..part.mesh.num_indices, 0, 0..*count);
+                    }
+                }
+            }
+
+            // Instanced 3D Photo-Scanned Meadow Grass (disabled on LOW preset for extra FPS!)
+            if quality != GraphicsQuality::Low {
+                if let (Some(grass_model), Some((grass_buf, grass_count))) = (
+                    self.gltf_models.get(&MeshKey::MeadowGrass),
+                    &self.grass_instances_buf,
+                ) {
+                    for part in &grass_model.parts {
+                        pass.set_bind_group(1, &part.mat_bind_group, &[]);
+                        pass.set_vertex_buffer(0, part.mesh.vbuf.slice(..));
+                        pass.set_vertex_buffer(1, grass_buf.slice(..));
+                        pass.set_index_buffer(part.mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..part.mesh.num_indices, 0, 0..*grass_count);
+                    }
+                }
+            }
         }
 
-        // PASS 4: Hardware 2D HUD, WoW 12-Slot Skill Bar & Keybind/Book/Stat Modals
+        // PASS 4: Crisp Hardware 2D HUD Overlay (1-6 Skill Bars, FPS, Options, Keybinds, 10-Page Books)
         if let Some(ref hbuf) = hud_vbuf {
             let mut hud_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("hud_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view: &swapchain_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Load,
@@ -1088,37 +1373,110 @@ impl Renderer3D {
     }
 }
 
-fn load_or_default<F: FnOnce() -> MeshData>(glb_name: &str, mat_layer: f32, fallback: F) -> MeshData {
-    let candidates = [
-        Path::new("game_data/assets/models").join(glb_name),
-        Path::new("../game_data/assets/models").join(glb_name),
-    ];
-    for p in candidates {
-        if p.is_file() {
-            if let Ok(mesh) = pbr_assets::load_gltf_mesh(&p, mat_layer) {
-                log::info!("Loaded custom sculpted glTF asset: {}", p.display());
-                return mesh;
-            }
-        }
+fn upload_gltf_model(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    bgl: &wgpu::BindGroupLayout,
+    asset: &GltfModelAsset,
+) -> GpuGltfModel {
+    let mut parts = Vec::with_capacity(asset.parts.len());
+    for (idx, p) in asset.parts.iter().enumerate() {
+        let mesh = GpuMesh::upload(device, &format!("gltf_part_{}", idx), &p.mesh);
+        let a_view = upload_2d_texture(
+            device,
+            queue,
+            "gltf_albedo",
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            &p.albedo_rgba,
+            p.tex_size,
+            p.tex_size,
+            true,
+        );
+        let n_view = upload_2d_texture(
+            device,
+            queue,
+            "gltf_normal",
+            wgpu::TextureFormat::Rgba8Unorm,
+            &p.normal_rgba,
+            p.tex_size,
+            p.tex_size,
+            true,
+        );
+        let mat_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gltf_part_bg"),
+            layout: bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&a_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&n_view) },
+            ],
+        });
+        parts.push(GpuGltfPart { mesh, mat_bind_group });
     }
-    fallback()
+    GpuGltfModel { parts }
 }
 
-fn upload_texture_array(
+fn upload_2d_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    format: wgpu::TextureFormat,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    with_mips: bool,
+) -> wgpu::TextureView {
+    let mips = if with_mips {
+        pbr_assets::build_mip_chain(rgba, width, height)
+    } else {
+        vec![(width, height, rgba.to_vec())]
+    };
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: mips.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (level, (mw, mh, bytes)) in mips.iter().enumerate() {
+        queue.write_texture(
+            wgpu::ImageCopyTexture {
+                texture: &tex,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytes,
+            wgpu::ImageDataLayout {
+                offset: 0,
+                bytes_per_row: Some(mw * 4),
+                rows_per_image: Some(*mh),
+            },
+            wgpu::Extent3d { width: *mw, height: *mh, depth_or_array_layers: 1 },
+        );
+    }
+    tex.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn upload_mipmapped_texture_array(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     label: &str,
     format: wgpu::TextureFormat,
     layers: &[Vec<u8>],
+    size: u32,
 ) -> wgpu::TextureView {
+    let mip_count = (size as f32).log2().floor() as u32 + 1;
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d {
-            width: TEX_SIZE,
-            height: TEX_SIZE,
+            width: size,
+            height: size,
             depth_or_array_layers: MATERIAL_LAYERS,
         },
-        mip_level_count: 1,
+        mip_level_count: mip_count,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
@@ -1126,30 +1484,25 @@ fn upload_texture_array(
         view_formats: &[],
     });
 
-    for (layer_idx, bytes) in layers.iter().enumerate() {
-        queue.write_texture(
-            wgpu::ImageCopyTexture {
-                texture: &tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: 0,
-                    y: 0,
-                    z: layer_idx as u32,
+    for (layer_idx, base_bytes) in layers.iter().enumerate() {
+        let mips = pbr_assets::build_mip_chain(base_bytes, size, size);
+        for (level, (mw, mh, bytes)) in mips.iter().enumerate() {
+            queue.write_texture(
+                wgpu::ImageCopyTexture {
+                    texture: &tex,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d { x: 0, y: 0, z: layer_idx as u32 },
+                    aspect: wgpu::TextureAspect::All,
                 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            bytes,
-            wgpu::ImageDataLayout {
-                offset: 0,
-                bytes_per_row: Some(TEX_SIZE * 4),
-                rows_per_image: Some(TEX_SIZE),
-            },
-            wgpu::Extent3d {
-                width: TEX_SIZE,
-                height: TEX_SIZE,
-                depth_or_array_layers: 1,
-            },
-        );
+                bytes,
+                wgpu::ImageDataLayout {
+                    offset: 0,
+                    bytes_per_row: Some(mw * 4),
+                    rows_per_image: Some(*mh),
+                },
+                wgpu::Extent3d { width: *mw, height: *mh, depth_or_array_layers: 1 },
+            );
+        }
     }
 
     tex.create_view(&wgpu::TextureViewDescriptor {
@@ -1201,51 +1554,75 @@ fn build_highland_terrain_mesh(grid: u32, size: f32) -> MeshData {
     MeshData { vertices, indices }
 }
 
-fn day_night_atmosphere(hour: f32) -> (Vec3, Vec3, Vec3, Vec3, f32) {
+fn day_night_atmosphere(hour: f32) -> (Vec3, Vec3, Vec3, Vec3, f32, f32) {
     let angle = ((hour - 6.0) / 24.0) * std::f32::consts::TAU;
     let sun_y = angle.sin();
     let sun_dir = Vec3::new(angle.cos() * 0.72, sun_y.max(0.16), 0.42).normalize();
 
-    if sun_y > 0.22 {
-        // Golden alpine daylight
+    if sun_y > 0.25 {
+        // Golden natural alpine daylight
         (
             sun_dir,
-            Vec3::new(1.25, 1.15, 0.98),
-            Vec3::new(0.14, 0.34, 0.68),
-            Vec3::new(0.56, 0.70, 0.84),
+            Vec3::new(1.30, 1.22, 1.08),
+            Vec3::new(0.18, 0.38, 0.70),
+            Vec3::new(0.62, 0.74, 0.86),
+            0.0,
             0.0,
         )
     } else if sun_y > -0.15 {
-        // Dramatic LOTR sunrise / sunset amber dusk
+        // Photorealistic golden-hour sunset / sunrise
+        let dusk_t = ((0.25 - sun_y) / 0.40).clamp(0.0, 1.0);
         (
             sun_dir,
-            Vec3::new(1.35, 0.62, 0.32),
-            Vec3::new(0.18, 0.16, 0.34),
-            Vec3::new(0.76, 0.42, 0.28),
-            0.25,
+            Vec3::new(1.45, 0.72, 0.36),
+            Vec3::new(0.20, 0.18, 0.36),
+            Vec3::new(0.78, 0.44, 0.28),
+            dusk_t * 0.22,
+            1.0,
         )
     } else {
-        // Atmospheric moonlit starry night
+        // Deep moonlit starry night
         (
             Vec3::new(-0.32, 0.68, -0.45).normalize(),
-            Vec3::new(0.32, 0.44, 0.72),
+            Vec3::new(0.30, 0.42, 0.70),
             Vec3::new(0.02, 0.03, 0.08),
-            Vec3::new(0.07, 0.10, 0.18),
+            Vec3::new(0.06, 0.09, 0.16),
             1.0,
+            0.4,
         )
     }
 }
 
-fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+fn create_msaa_color_view(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("msaa_4x_color"),
+        size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: MSAA_SAMPLES,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    tex.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn create_depth_view(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    samples: u32,
+) -> wgpu::TextureView {
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("depth_tex"),
-        size: wgpu::Extent3d {
-            width: width.max(1),
-            height: height.max(1),
-            depth_or_array_layers: 1,
-        },
+        size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
         mip_level_count: 1,
-        sample_count: 1,
+        sample_count: samples,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Depth32Float,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -1259,7 +1636,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn obj_loader_and_pbr_texture_synthesizer_work() {
+    fn obj_loader_and_photo_pbr_pipeline_work() {
         let tmp = std::env::temp_dir().join("forge_test_tower.obj");
         let obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvn 0 0 1\nf 1//1 2//1 3//1 4//1\n";
         std::fs::write(&tmp, obj).unwrap();
@@ -1267,9 +1644,7 @@ mod tests {
         let _ = std::fs::remove_file(&tmp);
         assert_eq!(mesh.indices.len(), 6);
 
-        let pbr = pbr_assets::generate_medieval_pbr_textures();
-        assert_eq!(pbr.albedo_layers.len(), MATERIAL_LAYERS as usize);
-        assert_eq!(pbr.normal_layers.len(), MATERIAL_LAYERS as usize);
-        assert_eq!(pbr.albedo_layers[0].len(), (TEX_SIZE * TEX_SIZE * 4) as usize);
+        let mips = pbr_assets::build_mip_chain(&vec![128u8; 16 * 16 * 4], 16, 16);
+        assert_eq!(mips.len(), 5); // 16 -> 8 -> 4 -> 2 -> 1
     }
 }

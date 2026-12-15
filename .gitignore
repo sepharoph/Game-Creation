@@ -8,6 +8,11 @@
 /engine/snapshots/
 /engine/captures/
 
+# Large binary CC0 photo-scanned PBR textures & glTF bins (re-fetchable via CC0_SOURCES.md)
+/game_data/assets/textures/
+/game_data/assets/sky/
+/game_data/assets/models/
+
 # OS & Editor clutter
 .DS_Store
 Thumbs.db

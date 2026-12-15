@@ -3,7 +3,7 @@
 //! with Full UVs & Material Layer Indices for 512x512 PBR Normal/Albedo Sampling.
 
 use crate::pbr_assets::{
-    MAT_ALPINE_ROCK, MAT_CASTLE_STONE, MAT_FORGED_METAL, MAT_GRASS, MAT_PINE_FOLIAGE,
+    MAT_ALPINE_ROCK, MAT_CASTLE_STONE, MAT_COBBLESTONE, MAT_FORGED_METAL, MAT_GRASS,
     MAT_TIMBER_SLATE,
 };
 use bytemuck::{Pod, Zeroable};
@@ -388,10 +388,11 @@ pub fn ancient_statue_mesh() -> MeshData {
 pub fn pine_tree_mesh() -> MeshData {
     let mut m = MeshData::new();
     m.push_cylinder(Vec3::new(0.0, -0.50, 0.0), 0.13, 0.08, 0.44, 12, [0.64, 0.44, 0.28], MAT_TIMBER_SLATE, 2.0);
-    m.push_cone(Vec3::new(0.0, -0.24, 0.0), 0.52, 0.38, 14, [0.82, 0.94, 0.80], MAT_PINE_FOLIAGE, 2.2);
-    m.push_cone(Vec3::new(0.0, -0.02, 0.0), 0.42, 0.34, 14, [0.88, 1.0, 0.84], MAT_PINE_FOLIAGE, 2.0);
-    m.push_cone(Vec3::new(0.0, 0.18, 0.0), 0.30, 0.30, 14, [0.94, 1.06, 0.88], MAT_PINE_FOLIAGE, 1.8);
-    m.push_cone(Vec3::new(0.0, 0.35, 0.0), 0.17, 0.24, 12, [1.0, 1.10, 0.92], MAT_PINE_FOLIAGE, 1.5);
+    m.push_cone(Vec3::new(0.0, -0.24, 0.0), 0.52, 0.38, 14, [0.82, 0.94, 0.80], MAT_GRASS, 2.2);
+    m.push_cone(Vec3::new(0.0, -0.02, 0.0), 0.42, 0.34, 14, [0.88, 1.0, 0.84], MAT_GRASS, 2.0);
+    m.push_cone(Vec3::new(0.0, 0.18, 0.0), 0.30, 0.30, 14, [0.94, 1.06, 0.88], MAT_GRASS, 1.8);
+    m.push_cone(Vec3::new(0.0, 0.35, 0.0), 0.17, 0.24, 12, [1.0, 1.10, 0.92], MAT_GRASS, 1.5);
+    let _ = MAT_COBBLESTONE;
     m
 }
 

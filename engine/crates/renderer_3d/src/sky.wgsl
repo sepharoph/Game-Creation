@@ -1,5 +1,4 @@
-// Physically-Inspired Atmospheric Sky Dome Shader (Rayleigh/Mie Horizon Scattering,
-// Glowing Sun/Moon Disc, Drifting Volumetric-Style Procedural Clouds & Night Stars)
+// Real Photographed Equirectangular Sky Panorama Shader (CC0 Poly Haven Day + Sunset Blend + Starlit Night)
 
 struct SkyUniform {
     inv_view_proj: mat4x4<f32>,
@@ -8,11 +7,13 @@ struct SkyUniform {
     sun_color: vec4<f32>,
     sky_zenith: vec4<f32>,
     sky_horizon: vec4<f32>,
-    time_and_night: vec4<f32>, // x = time_secs, y = night_factor (0..1)
+    time_and_night: vec4<f32>, // x = time, y = night_factor (0..1), z = quality, w = dusk_blend (0..1)
 };
 
-@group(0) @binding(0)
-var<uniform> sky: SkyUniform;
+@group(0) @binding(0) var<uniform> sky: SkyUniform;
+@group(0) @binding(1) var day_sky_tex: texture_2d<f32>;
+@group(0) @binding(2) var dusk_sky_tex: texture_2d<f32>;
+@group(0) @binding(3) var sky_sampler: sampler;
 
 struct SkyOut {
     @builtin(position) pos: vec4<f32>,
@@ -21,7 +22,6 @@ struct SkyOut {
 
 @vertex
 fn vs_sky(@builtin(vertex_index) vid: u32) -> SkyOut {
-    // Full-screen triangle
     var pts = array<vec2<f32>, 3>(
         vec2<f32>(-1.0, -1.0),
         vec2<f32>(3.0, -1.0),
@@ -33,33 +33,18 @@ fn vs_sky(@builtin(vertex_index) vid: u32) -> SkyOut {
     return out;
 }
 
+fn dir_to_equirect_uv(dir: vec3<f32>, rot_offset: f32) -> vec2<f32> {
+    let phi = atan2(dir.z, dir.x) + rot_offset;
+    let theta = acos(clamp(dir.y, -1.0, 1.0));
+    let u = fract(phi / 6.2831853 + 0.5);
+    let v = clamp(theta / 3.14159265, 0.002, 0.998);
+    return vec2<f32>(u, v);
+}
+
 fn hash21(p: vec2<f32>) -> f32 {
     let p3 = fract(vec3<f32>(p.xyx) * 0.1031);
     let d = dot(p3, p3.yzx + 33.33);
     return fract((p3.x + p3.y) * d);
-}
-
-fn vnoise(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let u = f * f * (3.0 - 2.0 * f);
-    let a = hash21(i);
-    let b = hash21(i + vec2<f32>(1.0, 0.0));
-    let c = hash21(i + vec2<f32>(0.0, 1.0));
-    let d = hash21(i + vec2<f32>(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-fn cloud_fbm(p_in: vec2<f32>, octaves: i32) -> f32 {
-    var p = p_in;
-    var v = 0.0;
-    var a = 0.5;
-    for (var i = 0; i < octaves; i++) {
-        v += a * vnoise(p);
-        p = p * 2.06 + vec2<f32>(7.3, 13.1);
-        a *= 0.5;
-    }
-    return v;
 }
 
 @fragment
@@ -68,37 +53,32 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let world_h = sky.inv_view_proj * clip;
     let dir = normalize(world_h.xyz / world_h.w - sky.camera_pos.xyz);
 
-    let elev = clamp(dir.y, 0.0, 1.0);
-    let horizon_curve = pow(1.0 - elev, 2.6);
-    var col = mix(sky.sky_zenith.rgb, sky.sky_horizon.rgb, horizon_curve);
+    // Subtle slow cloud drift via sky panorama azimuth rotation
+    let drift = sky.time_and_night.x * 0.004;
+    let uv = dir_to_equirect_uv(dir, drift);
 
-    // Solar / Lunar Mie halo + sharp sun/moon disc
+    let day_col = textureSample(day_sky_tex, sky_sampler, uv).rgb;
+    let dusk_col = textureSample(dusk_sky_tex, sky_sampler, uv).rgb;
+    let dusk_blend = sky.time_and_night.w;
+    let night = sky.time_and_night.y;
+
+    // Seamless blend: real photographed daylight -> golden sunset -> moonlit night
+    var col = mix(day_col, dusk_col, dusk_blend);
+    let night_sky = mix(vec3<f32>(0.012, 0.018, 0.042), vec3<f32>(0.04, 0.06, 0.11), pow(1.0 - max(dir.y, 0.0), 2.5));
+    col = mix(col, night_sky + col * 0.12, night);
+
+    // Subtle atmospheric sun/moon glow
     let sun_l = normalize(sky.sun_dir.xyz);
     let sun_dot = max(dot(dir, sun_l), 0.0);
-    let halo = pow(sun_dot, 12.0) * 0.45 + pow(sun_dot, 96.0) * 0.85;
-    let disc = smoothstep(0.9982, 0.9994, sun_dot) * 2.6;
-    col += sky.sun_color.rgb * (halo + disc);
+    col += sky.sun_color.rgb * (pow(sun_dot, 32.0) * 0.30 + smoothstep(0.9986, 0.9996, sun_dot) * 1.4);
 
-    // Layered drifting atmospheric clouds scaled by Graphics Quality (z = 0..3)
-    let quality = sky.time_and_night.z;
-    if (quality >= 0.5 && dir.y > 0.03) {
-        let octaves = select(2, select(4, 6, quality >= 2.5), quality >= 1.5);
-        let wind = vec2<f32>(sky.time_and_night.x * 0.014, sky.time_and_night.x * 0.005);
-        let plane_uv = (dir.xz / (dir.y + 0.18)) * 0.85 + wind;
-        let density = cloud_fbm(plane_uv, octaves);
-        let mask = smoothstep(0.47, 0.76, density) * smoothstep(0.03, 0.22, dir.y);
-        let cloud_lit = mix(sky.sky_horizon.rgb * 0.65, sky.sun_color.rgb * 1.15, clamp(sun_dot * 0.8 + 0.25, 0.0, 1.0));
-        col = mix(col, cloud_lit, mask * 0.72);
-    }
-
-    // Crisp starfield at Nighttime (High & Ultra)
-    let night = sky.time_and_night.y;
-    if (quality >= 1.5 && night > 0.15 && dir.y > 0.08) {
-        let star_cell = floor(dir.xz / (dir.y + 0.15) * 95.0);
-        let s = hash21(star_cell);
-        if (s > 0.994) {
-            let twinkle = 0.65 + 0.35 * sin(sky.time_and_night.x * 3.0 + s * 200.0);
-            col += vec3<f32>(0.90, 0.94, 1.0) * twinkle * night * smoothstep(0.08, 0.35, dir.y);
+    // Crisp night starfield on High & Ultra
+    if (sky.time_and_night.z >= 1.5 && night > 0.25 && dir.y > 0.08) {
+        let cell = floor(dir.xz / (dir.y + 0.15) * 110.0);
+        let s = hash21(cell);
+        if (s > 0.995) {
+            let twinkle = 0.6 + 0.4 * sin(sky.time_and_night.x * 2.5 + s * 200.0);
+            col += vec3<f32>(0.90, 0.95, 1.0) * twinkle * night * smoothstep(0.08, 0.35, dir.y);
         }
     }
 
