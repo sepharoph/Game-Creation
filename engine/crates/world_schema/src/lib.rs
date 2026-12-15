@@ -154,7 +154,7 @@ pub struct ZoneVolume {
     pub tax_rate_percent: f32,
 }
 
-/// Visual building/prop archetype for Milestone 1 procedural 3D rendering.
+/// Visual building/prop archetype for procedural & OBJ 3D rendering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EntityVisualKind {
     PlayerCharacter,
@@ -166,6 +166,7 @@ pub enum EntityVisualKind {
     OreVein,
     AncientStatue,
     PhysicalSafe,
+    TreePine,
 }
 
 /// GTA-style time-of-day waypoint schedule for living townspeople.

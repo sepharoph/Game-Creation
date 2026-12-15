@@ -1,25 +1,28 @@
-//! Native DX12/Vulkan/Metal 3D Renderer (`wgpu 23`) with:
-//!   - Procedural 3D rolling highland terrain (Valenford valley + Highspire rise + Redridge cliffs)
-//!   - Dynamic 24-hour Day/Night directional sun/moon lighting & atmospheric distance fog
+//! Native DX12/Vulkan/Metal 3D Renderer (`wgpu 23`) — Milestone 3 Visual Realism & HUD.
+//!
+//! Features:
+//!   - 8 distinct GPU-baked medieval meshes (Gothic Castles, Gabled Taverns/Houses, Articulated Humanoids,
+//!     Ancient Statues, Layered Highland Pine Trees, Banded Physical Safes, Jagged Ore Veins) + `.obj` loader
+//!   - Procedural slope/elevation LOTR highland terrain with trade-road blending & PBR specular/Fresnel lighting
 //!   - Smooth scroll-wheel Third-Person <-> First-Person camera rig
-//!   - Live 3D overhead HP & Lineage 2 PvP Flag (White / Purple / Red PK) indicators
+//!   - Hardware-accelerated 2D In-Game HUD (HP/MP frames, Zone clock, Hotbar, Parchment Lore Book Reader & 6-Stat Sheet)
 
+pub mod hud;
+pub mod meshes;
+
+pub use hud::{ActiveHudPanel, HudSnapshot};
 pub use wgpu::SurfaceError;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
+use hud::{HudBuilder, HudVertex};
+use meshes::{MeshData, MeshVertex};
 use sim_kernel::EntitySnapshot;
+use std::collections::HashMap;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 use world_schema::{CameraViewMode, EntityVisualKind, PvpFlagState};
-
-#[repr(C)]
-#[derive(Copy, Clone, Pod, Zeroable)]
-struct Vertex {
-    position: [f32; 3],
-    normal: [f32; 3],
-}
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
@@ -28,19 +31,59 @@ struct InstanceRaw {
     model_scale: [f32; 3],
     yaw: f32,
     color: [f32; 3],
+    flags: f32,
 }
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 struct CameraUniform {
     view_proj: [[f32; 4]; 4],
+    camera_pos: [f32; 4],
     sun_dir: [f32; 4],
     sun_color: [f32; 4],
     sky_ambient: [f32; 4],
 }
 
-/// Deterministic 3D highland terrain elevation shared by physics/movement and rendering.
-/// Keeps Valenford Village Square flat while rising organically toward Highspire Citadel & Redridge cliffs.
+struct GpuMesh {
+    vbuf: wgpu::Buffer,
+    ibuf: wgpu::Buffer,
+    num_indices: u32,
+}
+
+impl GpuMesh {
+    fn upload(device: &wgpu::Device, label: &str, data: &MeshData) -> Self {
+        let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: bytemuck::cast_slice(&data.vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: bytemuck::cast_slice(&data.indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        Self {
+            vbuf,
+            ibuf,
+            num_indices: data.indices.len() as u32,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum MeshKey {
+    Cube,
+    House,
+    Tavern,
+    Castle,
+    Humanoid,
+    Statue,
+    PineTree,
+    Safe,
+    OreVein,
+}
+
+/// Deterministic 3D highland terrain elevation shared by movement and rendering.
 pub fn terrain_height_at(x: f32, z: f32) -> f32 {
     let dist_from_square = (x * x + z * z).sqrt();
     let flat_blend = ((dist_from_square - 20.0) / 14.0).clamp(0.0, 1.0);
@@ -48,16 +91,12 @@ pub fn terrain_height_at(x: f32, z: f32) -> f32 {
     let rolling = (x * 0.045).sin() * (z * 0.04).cos() * 2.2
         + ((x + z) * 0.025).sin() * 1.4;
 
-    // Gentle chalk bluff rising northward beneath Highspire Citadel (-Z)
     let citadel_bluff = ((-z - 38.0) / 34.0).clamp(0.0, 1.0).powf(1.6) * 11.0;
-
-    // Rocky ridge eastward around Redridge Iron Outcrop (+X)
     let mine_ridge = ((x - 32.0) / 26.0).clamp(0.0, 1.0).powf(1.4) * 4.5;
 
     (rolling + citadel_bluff + mine_ridge) * flat_blend
 }
 
-/// Player-controlled 3D camera supporting instant toggle AND smooth scroll zoom (3rd <-> 1st person).
 pub struct CameraRig {
     pub mode: CameraViewMode,
     pub yaw: f32,
@@ -84,7 +123,6 @@ impl CameraRig {
         };
     }
 
-    /// Smooth WoW/L2 scroll-wheel zoom: scrolling in past 1.8m snaps seamlessly to First-Person.
     pub fn adjust_zoom(&mut self, scroll_delta: f32) {
         match self.mode {
             CameraViewMode::FirstPerson => {
@@ -118,7 +156,7 @@ impl CameraRig {
         Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin()).normalize_or_zero()
     }
 
-    pub fn build_view_proj(&self, player_pos: Vec3, aspect: f32) -> Mat4 {
+    pub fn compute_eye_and_view_proj(&self, player_pos: Vec3, aspect: f32) -> (Vec3, Mat4) {
         let look_dir = Vec3::new(
             self.yaw.sin() * self.pitch.cos(),
             self.pitch.sin(),
@@ -141,7 +179,7 @@ impl CameraRig {
 
         let view = Mat4::look_at_rh(eye, target, Vec3::Y);
         let proj = Mat4::perspective_rh(self.fov_y_radians, aspect.max(0.1), 0.15, 450.0);
-        proj * view
+        (eye, proj * view)
     }
 }
 
@@ -150,13 +188,10 @@ pub struct Renderer3D {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
-    render_pipeline: wgpu::RenderPipeline,
-    cube_vbuf: wgpu::Buffer,
-    cube_ibuf: wgpu::Buffer,
-    cube_indices: u32,
-    terrain_vbuf: wgpu::Buffer,
-    terrain_ibuf: wgpu::Buffer,
-    terrain_indices: u32,
+    world_pipeline: wgpu::RenderPipeline,
+    hud_pipeline: wgpu::RenderPipeline,
+    meshes: HashMap<MeshKey, GpuMesh>,
+    terrain_mesh: GpuMesh,
     terrain_instance_buf: wgpu::Buffer,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
@@ -213,6 +248,7 @@ impl Renderer3D {
 
         let camera_uniform = CameraUniform {
             view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+            camera_pos: [0.0, 5.0, 12.0, 1.0],
             sun_dir: [0.4, 0.8, 0.3, 0.0],
             sun_color: [1.0, 0.96, 0.88, 1.0],
             sky_ambient: [0.35, 0.45, 0.62, 1.0],
@@ -247,19 +283,19 @@ impl Renderer3D {
             }],
         });
 
+        // 3D World Pipeline
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("forge_pbr_basic_shader"),
+            label: Some("forge_pbr_shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
         });
-
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("main_pipeline_layout"),
+        let world_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("world_pipeline_layout"),
             bind_group_layouts: &[&camera_bind_group_layout],
             push_constant_ranges: &[],
         });
 
         let vertex_layout = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
+            array_stride: std::mem::size_of::<MeshVertex>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &[
                 wgpu::VertexAttribute {
@@ -272,6 +308,11 @@ impl Renderer3D {
                     shader_location: 1,
                     format: wgpu::VertexFormat::Float32x3,
                 },
+                wgpu::VertexAttribute {
+                    offset: 24,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Float32x3,
+                },
             ],
         };
 
@@ -281,30 +322,35 @@ impl Renderer3D {
             attributes: &[
                 wgpu::VertexAttribute {
                     offset: 0,
-                    shader_location: 2,
-                    format: wgpu::VertexFormat::Float32x3,
-                },
-                wgpu::VertexAttribute {
-                    offset: 12,
                     shader_location: 3,
                     format: wgpu::VertexFormat::Float32x3,
                 },
                 wgpu::VertexAttribute {
-                    offset: 24,
+                    offset: 12,
                     shader_location: 4,
+                    format: wgpu::VertexFormat::Float32x3,
+                },
+                wgpu::VertexAttribute {
+                    offset: 24,
+                    shader_location: 5,
                     format: wgpu::VertexFormat::Float32,
                 },
                 wgpu::VertexAttribute {
                     offset: 28,
-                    shader_location: 5,
+                    shader_location: 6,
                     format: wgpu::VertexFormat::Float32x3,
+                },
+                wgpu::VertexAttribute {
+                    offset: 40,
+                    shader_location: 7,
+                    format: wgpu::VertexFormat::Float32,
                 },
             ],
         };
 
-        let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("forge_main_pipeline"),
-            layout: Some(&pipeline_layout),
+        let world_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("forge_world_pipeline"),
+            layout: Some(&world_pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
@@ -339,38 +385,86 @@ impl Renderer3D {
             cache: None,
         });
 
-        let (cube_verts, cube_inds) = unit_cube_mesh();
-        let cube_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("cube_vbuf"),
-            contents: bytemuck::cast_slice(&cube_verts),
-            usage: wgpu::BufferUsages::VERTEX,
+        // 2D Hardware HUD Overlay Pipeline (Alpha Blended, No Depth Test)
+        let hud_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("forge_hud_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("hud.wgsl").into()),
         });
-        let cube_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("cube_ibuf"),
-            contents: bytemuck::cast_slice(&cube_inds),
-            usage: wgpu::BufferUsages::INDEX,
+        let hud_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("hud_pipeline_layout"),
+            bind_group_layouts: &[],
+            push_constant_ranges: &[],
+        });
+        let hud_vlayout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<HudVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 0,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                wgpu::VertexAttribute {
+                    offset: 8,
+                    shader_location: 1,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+            ],
+        };
+        let hud_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("forge_hud_pipeline"),
+            layout: Some(&hud_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &hud_shader,
+                entry_point: Some("vs_hud"),
+                buffers: &[hud_vlayout],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &hud_shader,
+                entry_point: Some("fs_hud"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
         });
 
-        // Build rolling 3D highland terrain mesh (96x96 grid across 240m x 240m)
-        let (terrain_verts, terrain_inds) = build_highland_terrain_mesh(96, 240.0);
-        let terrain_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("terrain_vbuf"),
-            contents: bytemuck::cast_slice(&terrain_verts),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        let terrain_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("terrain_ibuf"),
-            contents: bytemuck::cast_slice(&terrain_inds),
-            usage: wgpu::BufferUsages::INDEX,
-        });
+        // Upload Medieval Procedural Meshes to GPU
+        let mut mesh_map = HashMap::new();
+        mesh_map.insert(MeshKey::Cube, GpuMesh::upload(&device, "cube", &meshes::unit_cube_mesh()));
+        mesh_map.insert(MeshKey::House, GpuMesh::upload(&device, "house", &meshes::medieval_house_mesh(false)));
+        mesh_map.insert(MeshKey::Tavern, GpuMesh::upload(&device, "tavern", &meshes::medieval_house_mesh(true)));
+        mesh_map.insert(MeshKey::Castle, GpuMesh::upload(&device, "castle", &meshes::gothic_castle_mesh()));
+        mesh_map.insert(MeshKey::Humanoid, GpuMesh::upload(&device, "humanoid", &meshes::humanoid_mesh()));
+        mesh_map.insert(MeshKey::Statue, GpuMesh::upload(&device, "statue", &meshes::ancient_statue_mesh()));
+        mesh_map.insert(MeshKey::PineTree, GpuMesh::upload(&device, "pine", &meshes::pine_tree_mesh()));
+        mesh_map.insert(MeshKey::Safe, GpuMesh::upload(&device, "safe", &meshes::physical_safe_mesh()));
+        mesh_map.insert(MeshKey::OreVein, GpuMesh::upload(&device, "ore", &meshes::ore_vein_mesh()));
+
+        // Upload Highland 3D Terrain Mesh
+        let terrain_data = build_highland_terrain_mesh(96, 240.0);
+        let terrain_mesh = GpuMesh::upload(&device, "terrain", &terrain_data);
         let terrain_instance = InstanceRaw {
             model_pos: [0.0, 0.0, 0.0],
             model_scale: [1.0, 1.0, 1.0],
             yaw: 0.0,
-            color: [0.29, 0.38, 0.23],
+            color: [1.0, 1.0, 1.0],
+            flags: 1.0,
         };
         let terrain_instance_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("terrain_inst_buf"),
+            label: Some("terrain_inst"),
             contents: bytemuck::cast_slice(&[terrain_instance]),
             usage: wgpu::BufferUsages::VERTEX,
         });
@@ -380,13 +474,10 @@ impl Renderer3D {
             device,
             queue,
             config,
-            render_pipeline,
-            cube_vbuf,
-            cube_ibuf,
-            cube_indices: cube_inds.len() as u32,
-            terrain_vbuf,
-            terrain_ibuf,
-            terrain_indices: terrain_inds.len() as u32,
+            world_pipeline,
+            hud_pipeline,
+            meshes: mesh_map,
+            terrain_mesh,
             terrain_instance_buf,
             camera_buffer,
             camera_bind_group,
@@ -410,13 +501,15 @@ impl Renderer3D {
         player_id: u64,
         world_hour: f32,
         entities: &[EntitySnapshot],
+        hud: &HudSnapshot<'_>,
     ) -> Result<(), wgpu::SurfaceError> {
         let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
-        let view_proj = camera.build_view_proj(player_pos, aspect);
+        let (eye, view_proj) = camera.compute_eye_and_view_proj(player_pos, aspect);
         let (sun_dir, sun_color, sky_rgb) = day_night_lighting(world_hour);
 
         let uniform = CameraUniform {
             view_proj: view_proj.to_cols_array_2d(),
+            camera_pos: [eye.x, eye.y, eye.z, 1.0],
             sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, 0.0],
             sun_color: [sun_color.x, sun_color.y, sun_color.z, 1.0],
             sky_ambient: [sky_rgb.x, sky_rgb.y, sky_rgb.z, 1.0],
@@ -424,24 +517,26 @@ impl Renderer3D {
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&[uniform]));
 
-        let mut instances = Vec::with_capacity(entities.len() * 2 + 4);
+        // Group instances by MeshKey for ultra-fast batched GPU instancing!
+        let mut batches: HashMap<MeshKey, Vec<InstanceRaw>> = HashMap::new();
 
-        // Safe Town cobblestone square marker (flat center of Valenford)
-        instances.push(InstanceRaw {
+        // Safe Town cobblestone plaza + Zone 0/1 border pillars
+        let cube_batch = batches.entry(MeshKey::Cube).or_default();
+        cube_batch.push(InstanceRaw {
             model_pos: [0.0, 0.03, 0.0],
             model_scale: [40.0, 0.08, 40.0],
             yaw: 0.0,
             color: [0.47, 0.45, 0.41],
+            flags: 0.0,
         });
-
-        // Zone 0 / Zone 1 border boundary pillars (x = 26.0 — marks Safe Town exit into Contested Mine!)
         for z in [-14.0_f32, 14.0_f32] {
             let gy = terrain_height_at(26.0, z);
-            instances.push(InstanceRaw {
+            cube_batch.push(InstanceRaw {
                 model_pos: [26.0, gy + 2.2, z],
                 model_scale: [1.1, 4.4, 1.1],
                 yaw: 0.0,
                 color: [0.76, 0.28, 0.20],
+                flags: 0.0,
             });
         }
 
@@ -452,47 +547,76 @@ impl Renderer3D {
             }
             if let Some(vis) = &snap.visual {
                 let ground_y = terrain_height_at(snap.position.x, snap.position.z);
-                let placed_y = if vis.kind == EntityVisualKind::PlayerCharacter
-                    || vis.kind == EntityVisualKind::TownNpc
-                    || vis.kind == EntityVisualKind::TownGuard
-                {
-                    ground_y + vis.scale.y * 0.5
-                } else {
-                    ground_y + vis.scale.y * 0.5 - 0.15
+                let placed_y = ground_y + vis.scale.y * 0.5 - 0.08;
+                let key = match vis.kind {
+                    EntityVisualKind::PlayerCharacter
+                    | EntityVisualKind::TownNpc
+                    | EntityVisualKind::TownGuard => MeshKey::Humanoid,
+                    EntityVisualKind::BuildingStoneHouse => MeshKey::House,
+                    EntityVisualKind::BuildingTavern => MeshKey::Tavern,
+                    EntityVisualKind::CastleSpire => MeshKey::Castle,
+                    EntityVisualKind::AncientStatue => MeshKey::Statue,
+                    EntityVisualKind::TreePine => MeshKey::PineTree,
+                    EntityVisualKind::PhysicalSafe => MeshKey::Safe,
+                    EntityVisualKind::OreVein => MeshKey::OreVein,
                 };
-
-                instances.push(InstanceRaw {
+                batches.entry(key).or_default().push(InstanceRaw {
                     model_pos: [snap.position.x, placed_y, snap.position.z],
                     model_scale: vis.scale.to_array(),
                     yaw: snap.yaw,
                     color: vis.color_rgb,
+                    flags: 0.0,
                 });
 
-                // Render live overhead 3D Health & L2 PvP Flag bar above every PlayerCharacter!
+                // Overhead 3D HP & Lineage 2 PvP Flag bar above every PlayerCharacter
                 if vis.kind == EntityVisualKind::PlayerCharacter {
                     let flag_color = match snap.pvp_state {
-                        Some(PvpFlagState::Chaotic { .. }) => [0.95, 0.12, 0.12], // Red PK!
-                        Some(PvpFlagState::Flagged { .. }) => [0.72, 0.24, 0.96], // Purple PvP Flag!
-                        _ => [0.92, 0.94, 0.96],                                  // Neutral White
+                        Some(PvpFlagState::Chaotic { .. }) => [0.96, 0.14, 0.14],
+                        Some(PvpFlagState::Flagged { .. }) => [0.74, 0.26, 0.98],
+                        _ => [0.92, 0.94, 0.96],
                     };
                     let hp_w = (snap.hp_fraction.unwrap_or(1.0) * 1.1).max(0.15);
-                    instances.push(InstanceRaw {
+                    batches.entry(MeshKey::Cube).or_default().push(InstanceRaw {
                         model_pos: [snap.position.x, placed_y + vis.scale.y * 0.5 + 0.45, snap.position.z],
-                        model_scale: [hp_w, 0.16, 0.16],
+                        model_scale: [hp_w, 0.14, 0.14],
                         yaw: snap.yaw,
                         color: flag_color,
+                        flags: 0.0,
                     });
                 }
             }
         }
 
-        let instance_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("frame_instances"),
-                contents: bytemuck::cast_slice(&instances),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
+        // Upload instanced batch buffers
+        let mut uploaded_batches: Vec<(MeshKey, wgpu::Buffer, u32)> = Vec::new();
+        for (key, list) in batches {
+            if list.is_empty() {
+                continue;
+            }
+            let buf = self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("batch_inst"),
+                    contents: bytemuck::cast_slice(&list),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+            uploaded_batches.push((key, buf, list.len() as u32));
+        }
+
+        // Build Hardware 2D HUD Vertices
+        let hud_verts = HudBuilder::build_hud(self.config.width, self.config.height, hud);
+        let hud_vbuf = if !hud_verts.is_empty() {
+            Some(
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("hud_vbuf"),
+                        contents: bytemuck::cast_slice(&hud_verts),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+            )
+        } else {
+            None
+        };
 
         let output = self.surface.get_current_texture()?;
         let view = output
@@ -505,9 +629,10 @@ impl Renderer3D {
                 label: Some("forge_frame_encoder"),
             });
 
+        // Pass 1: 3D World Render Pass
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("forge_main_pass"),
+                label: Some("forge_3d_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
@@ -533,20 +658,45 @@ impl Renderer3D {
                 occlusion_query_set: None,
             });
 
-            pass.set_pipeline(&self.render_pipeline);
+            pass.set_pipeline(&self.world_pipeline);
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
 
-            // 1. Draw rolling 3D highland terrain
-            pass.set_vertex_buffer(0, self.terrain_vbuf.slice(..));
+            // Draw Rolling Highland Terrain
+            pass.set_vertex_buffer(0, self.terrain_mesh.vbuf.slice(..));
             pass.set_vertex_buffer(1, self.terrain_instance_buf.slice(..));
-            pass.set_index_buffer(self.terrain_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.terrain_indices, 0, 0..1);
+            pass.set_index_buffer(self.terrain_mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.terrain_mesh.num_indices, 0, 0..1);
 
-            // 2. Draw instanced buildings, castles, NPCs, players & PvP flag bars
-            pass.set_vertex_buffer(0, self.cube_vbuf.slice(..));
-            pass.set_vertex_buffer(1, instance_buffer.slice(..));
-            pass.set_index_buffer(self.cube_ibuf.slice(..), wgpu::IndexFormat::Uint16);
-            pass.draw_indexed(0..self.cube_indices, 0, 0..instances.len() as u32);
+            // Draw All Batched Medieval 3D Meshes
+            for (key, inst_buf, count) in &uploaded_batches {
+                if let Some(gpu_mesh) = self.meshes.get(key) {
+                    pass.set_vertex_buffer(0, gpu_mesh.vbuf.slice(..));
+                    pass.set_vertex_buffer(1, inst_buf.slice(..));
+                    pass.set_index_buffer(gpu_mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..gpu_mesh.num_indices, 0, 0..*count);
+                }
+            }
+        }
+
+        // Pass 2: 2D Hardware HUD & Modal Panels Overlay
+        if let Some(ref hbuf) = hud_vbuf {
+            let mut hud_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("forge_hud_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            hud_pass.set_pipeline(&self.hud_pipeline);
+            hud_pass.set_vertex_buffer(0, hbuf.slice(..));
+            hud_pass.draw(0..hud_verts.len() as u32, 0..1);
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
@@ -555,7 +705,7 @@ impl Renderer3D {
     }
 }
 
-fn build_highland_terrain_mesh(grid: u32, size: f32) -> (Vec<Vertex>, Vec<u32>) {
+fn build_highland_terrain_mesh(grid: u32, size: f32) -> MeshData {
     let half = size * 0.5;
     let step = size / grid as f32;
     let row = grid + 1;
@@ -567,7 +717,6 @@ fn build_highland_terrain_mesh(grid: u32, size: f32) -> (Vec<Vertex>, Vec<u32>) 
             let z = -half + gz as f32 * step;
             let y = terrain_height_at(x, z);
 
-            // Finite-difference surface normal for crisp sunlit highland hills
             let eps = 0.6;
             let h_l = terrain_height_at(x - eps, z);
             let h_r = terrain_height_at(x + eps, z);
@@ -575,9 +724,10 @@ fn build_highland_terrain_mesh(grid: u32, size: f32) -> (Vec<Vertex>, Vec<u32>) 
             let h_u = terrain_height_at(x, z + eps);
             let n = Vec3::new(h_l - h_r, 2.0 * eps, h_d - h_u).normalize();
 
-            vertices.push(Vertex {
+            vertices.push(MeshVertex {
                 position: [x, y, z],
                 normal: n.to_array(),
+                local_tint: [1.0, 1.0, 1.0],
             });
         }
     }
@@ -589,12 +739,11 @@ fn build_highland_terrain_mesh(grid: u32, size: f32) -> (Vec<Vertex>, Vec<u32>) 
             let i1 = i0 + 1;
             let i2 = i0 + row;
             let i3 = i2 + 1;
-            // Counter-clockwise upward-facing triangles
             indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
         }
     }
 
-    (vertices, indices)
+    MeshData { vertices, indices }
 }
 
 fn day_night_lighting(hour: f32) -> (Vec3, Vec3, Vec3) {
@@ -641,75 +790,18 @@ fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Te
     tex.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
-fn unit_cube_mesh() -> (Vec<Vertex>, Vec<u16>) {
-    let faces: [([f32; 3], [[f32; 3]; 4]); 6] = [
-        (
-            [0.0, 0.0, 1.0],
-            [
-                [-0.5, -0.5, 0.5],
-                [0.5, -0.5, 0.5],
-                [0.5, 0.5, 0.5],
-                [-0.5, 0.5, 0.5],
-            ],
-        ),
-        (
-            [0.0, 0.0, -1.0],
-            [
-                [0.5, -0.5, -0.5],
-                [-0.5, -0.5, -0.5],
-                [-0.5, 0.5, -0.5],
-                [0.5, 0.5, -0.5],
-            ],
-        ),
-        (
-            [0.0, 1.0, 0.0],
-            [
-                [-0.5, 0.5, 0.5],
-                [0.5, 0.5, 0.5],
-                [0.5, 0.5, -0.5],
-                [-0.5, 0.5, -0.5],
-            ],
-        ),
-        (
-            [0.0, -1.0, 0.0],
-            [
-                [-0.5, -0.5, -0.5],
-                [0.5, -0.5, -0.5],
-                [0.5, -0.5, 0.5],
-                [-0.5, -0.5, 0.5],
-            ],
-        ),
-        (
-            [1.0, 0.0, 0.0],
-            [
-                [0.5, -0.5, 0.5],
-                [0.5, -0.5, -0.5],
-                [0.5, 0.5, -0.5],
-                [0.5, 0.5, 0.5],
-            ],
-        ),
-        (
-            [-1.0, 0.0, 0.0],
-            [
-                [-0.5, -0.5, -0.5],
-                [-0.5, -0.5, 0.5],
-                [-0.5, 0.5, 0.5],
-                [-0.5, 0.5, -0.5],
-            ],
-        ),
-    ];
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let mut vertices = Vec::with_capacity(24);
-    let mut indices = Vec::with_capacity(36);
-    for (i, (normal, corners)) in faces.into_iter().enumerate() {
-        let base = (i * 4) as u16;
-        for pos in corners {
-            vertices.push(Vertex {
-                position: pos,
-                normal,
-            });
-        }
-        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    #[test]
+    fn obj_loader_parses_triangle_and_quad() {
+        let tmp = std::env::temp_dir().join("forge_test_tower.obj");
+        let obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvn 0 0 1\nf 1//1 2//1 3//1 4//1\n";
+        std::fs::write(&tmp, obj).unwrap();
+        let mesh = meshes::load_obj_file(&tmp).expect("parse quad obj");
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(mesh.indices.len(), 6);
+        assert_eq!(mesh.vertices.len(), 6);
     }
-    (vertices, indices)
 }

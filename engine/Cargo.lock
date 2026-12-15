@@ -1683,6 +1683,7 @@ dependencies = [
  "core_ecs",
  "glam",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "world_schema",
 ]

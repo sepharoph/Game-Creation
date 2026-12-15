@@ -1,27 +1,20 @@
-//! Forge Engine Milestone 2 — Cross-Platform 3D Client (Windows DX12 / Linux Vulkan / macOS Metal).
+//! Forge Engine Milestone 3 — Cross-Platform 3D Client (Windows DX12 / Linux Vulkan / macOS Metal).
 //!
-//! Supports BOTH:
-//!   1. Standalone Mode (default): Local world + live AI Agent Bus on tcp://127.0.0.1:7777
-//!   2. Authoritative Multiplayer Mode:
-//!      cargo run -p client_app -- --connect 127.0.0.1:8000 --name Aldric --class fighter
-//!
-//! Controls:
-//!   W/A/S/D           : Move across rolling 3D highland terrain
-//!   Right-Click Drag  : Smooth Mouse-Look (or Arrow Keys)
-//!   Mouse Wheel / V   : Zoom / Toggle Third-Person <-> First-Person view
-//!   1                 : Cast Starter Skill (Basic Fighter Strike or Basic Mage Bolt)
-//!   M                 : Equip / Unequip Last Kingdom Miner's Outfit
-//!   E                 : Attempt to mine ore (requires Miner's Outfit)
-//!   T                 : Advance world clock +2 hours (watch Day/Night & NPC schedules)
-//!   G                 : Deposit 250,000g into Guild Treasury Safe (watch 3D safe expand)
+//! Features:
+//!   - 8 GPU-baked medieval 3D meshes + procedural LOTR highland terrain + Day/Night PBR lighting
+//!   - Hardware-accelerated 2D In-Game HUD (HP/MP frames, Zone clock, Hotbar)
+//!   - Interactive Skyrim-Style Lore Book Reader ([B] open/close, [ / ] flip across 25+ Lore Books)
+//!   - Interactive Permanent 6-Stat Sheet ([C] open/close, [F1]-[F6] permanently allocate points)
+//!   - Authoritative Multiplayer Mode (--connect 127.0.0.1:8000) & Region Selection (--region valenford_outskirts.json)
 
 use agent_bus::AgentBusHub;
 use core_ecs::{EntityId, SpatialPosition};
 use glam::Vec3;
 use net_mmo::{ClientMessage, ReplicatedPlayer, ServerMessage};
-use renderer_3d::{terrain_height_at, CameraRig, Renderer3D};
+use renderer_3d::{terrain_height_at, ActiveHudPanel, CameraRig, HudSnapshot, Renderer3D};
 use sim_kernel::{CharacterSheet, EntitySnapshot, PhysicalSafe, SimWorld, VisualMesh};
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -33,13 +26,15 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 use world_schema::{
-    BaseArchetype, EntityVisualKind, ProfessionUniform, PvpFlagState, StarterSkill, WorldManifest,
+    BaseArchetype, CoreStats, EntityVisualKind, LoreBook, ProfessionUniform, StarterSkill,
+    StatKind, WorldManifest, ZoneKind,
 };
 
 struct ClientConfig {
     connect_addr: Option<String>,
     player_name: String,
     archetype: BaseArchetype,
+    region_file: String,
 }
 
 impl ClientConfig {
@@ -48,6 +43,7 @@ impl ClientConfig {
         let mut connect_addr = None;
         let mut player_name = "Founder".to_string();
         let mut archetype = BaseArchetype::Fighter;
+        let mut region_file = "valenford_outskirts.json".to_string();
 
         let mut i = 1;
         while i < args.len() {
@@ -67,6 +63,10 @@ impl ClientConfig {
                     };
                     i += 2;
                 }
+                "--region" if i + 1 < args.len() => {
+                    region_file = args[i + 1].clone();
+                    i += 2;
+                }
                 _ => i += 1,
             }
         }
@@ -74,6 +74,7 @@ impl ClientConfig {
             connect_addr,
             player_name,
             archetype,
+            region_file,
         }
     }
 }
@@ -83,6 +84,7 @@ struct NetSharedState {
     connected: bool,
     local_server_entity: Option<EntityId>,
     zone_label: String,
+    is_safe_zone: bool,
     world_hour: Option<f32>,
     safe_scale: Option<Vec3>,
     remote_players: Vec<ReplicatedPlayer>,
@@ -92,8 +94,13 @@ struct NetSharedState {
 struct ForgeClientApp {
     world: Arc<Mutex<SimWorld>>,
     player_id: EntityId,
+    player_name: String,
     safe_id: Option<EntityId>,
     archetype: BaseArchetype,
+    books: Vec<LoreBook>,
+    book_index: usize,
+    active_panel: ActiveHudPanel,
+    toast_message: String,
     net_tx: Option<mpsc::UnboundedSender<ClientMessage>>,
     net_state: Arc<Mutex<NetSharedState>>,
     window: Option<Arc<Window>>,
@@ -107,19 +114,27 @@ struct ForgeClientApp {
 }
 
 impl ForgeClientApp {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         world: Arc<Mutex<SimWorld>>,
         player_id: EntityId,
+        player_name: String,
         safe_id: Option<EntityId>,
         archetype: BaseArchetype,
+        books: Vec<LoreBook>,
         net_tx: Option<mpsc::UnboundedSender<ClientMessage>>,
         net_state: Arc<Mutex<NetSharedState>>,
     ) -> Self {
         Self {
             world,
             player_id,
+            player_name,
             safe_id,
             archetype,
+            books,
+            book_index: 0,
+            active_panel: ActiveHudPanel::None,
+            toast_message: "PRESS [B] FOR LORE BOOKS | [C] FOR 6-STATS | RIGHT-DRAG LOOK".into(),
             net_tx,
             net_state,
             window: None,
@@ -139,12 +154,23 @@ impl ForgeClientApp {
         }
     }
 
+    fn allocate_stat(&mut self, kind: StatKind) {
+        let mut world = self.world.lock().expect("world lock");
+        match world.allocate_stat_permanent(self.player_id, kind) {
+            Ok(()) => {
+                self.toast_message = format!("LOCKED +1 PERMANENT {:?}", kind);
+            }
+            Err(err) => {
+                self.toast_message = format!("{}", err);
+            }
+        }
+    }
+
     fn update_and_render(&mut self) {
         let now = Instant::now();
         let dt = (now - self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
 
-        // Keyboard camera fallback
         let turn_speed = 2.0 * dt;
         if self.keys.contains(&KeyCode::ArrowLeft) {
             self.camera.yaw -= turn_speed;
@@ -173,7 +199,7 @@ impl ForgeClientApp {
             move_vec -= self.camera.right_xz();
         }
 
-        let (player_pos, mut world_hour, mut snapshots, local_status) = {
+        let (player_pos, mut world_hour, mut snapshots, local_sheet, mut zone_label, mut is_safe_zone) = {
             let mut world = self.world.lock().expect("world lock");
             if move_vec.length_squared() > 0.001 {
                 let step = move_vec.normalize() * 10.0 * dt;
@@ -194,26 +220,27 @@ impl ForgeClientApp {
                 .map(|s| s.pos)
                 .unwrap_or(Vec3::ZERO);
 
-            let (uniform, ore, pvp_state) = world
+            let sheet = world
                 .ecs
                 .get::<CharacterSheet>(self.player_id)
-                .map(|s| (s.uniform, s.ore_mined, s.pvp_state))
-                .unwrap_or((ProfessionUniform::CombatArmor, 0, PvpFlagState::Neutral));
+                .cloned()
+                .unwrap_or_else(|| CharacterSheet::new(self.archetype));
 
-            let zone_label = world
-                .zone_at(player_pos)
-                .map(|z| format!("{} ({:?})", z.name, z.kind))
-                .unwrap_or_else(|| "Open Wilderness (PvP Active)".into());
+            let (zone_label, is_safe) = match world.zone_at(player_pos) {
+                Some(z) => (z.name.clone(), z.kind == ZoneKind::SafeTown),
+                None => ("OPEN WILDERNESS (PVP)".into(), false),
+            };
 
             (
                 player_pos,
                 world.world_hour,
                 world.snapshot_entities(),
-                (uniform, ore, pvp_state, zone_label),
+                sheet,
+                zone_label,
+                is_safe,
             )
         };
 
-        // Stream player position at 20 Hz to authoritative server when in multiplayer mode
         if self.net_tx.is_some() && now.duration_since(self.last_net_send).as_millis() >= 50 {
             self.last_net_send = now;
             self.send_net(ClientMessage::MoveInput {
@@ -222,9 +249,15 @@ impl ForgeClientApp {
             });
         }
 
-        // Merge authoritative multiplayer state (remote players, server zone, PvP flags, safe size)
-        let mut net_banner = "Standalone | AgentBus :7777".to_string();
-        let (mut uniform, mut ore, mut pvp_state, mut zone_label) = local_status;
+        let derived = local_sheet.stats.derive(local_sheet.level);
+        let mut hp_frac = (local_sheet.hp / derived.max_hp.max(1.0)).clamp(0.0, 1.0);
+        let mp_frac = (local_sheet.mp / derived.max_mp.max(1.0)).clamp(0.0, 1.0);
+        let mut uniform = local_sheet.uniform;
+        let mut ore = local_sheet.ore_mined;
+        let mut pvp_state = local_sheet.pvp_state;
+        let mut net_status = "STANDALONE | AGENTBUS :7777".to_string();
+        let mut toast = self.toast_message.clone();
+
         if let Ok(ns) = self.net_state.lock() {
             if ns.connected {
                 if let Some(h) = ns.world_hour {
@@ -232,6 +265,7 @@ impl ForgeClientApp {
                 }
                 if !ns.zone_label.is_empty() {
                     zone_label = ns.zone_label.clone();
+                    is_safe_zone = ns.is_safe_zone;
                 }
                 if let Some(scale) = ns.safe_scale {
                     for snap in &mut snapshots {
@@ -247,7 +281,7 @@ impl ForgeClientApp {
                         uniform = rp.uniform;
                         ore = rp.ore_mined;
                         pvp_state = rp.pvp_state;
-                        // Sync local avatar's PvP flag & uniform color
+                        hp_frac = rp.hp_fraction;
                         for snap in &mut snapshots {
                             if snap.entity == self.player_id {
                                 snap.pvp_state = Some(rp.pvp_state);
@@ -274,34 +308,39 @@ impl ForgeClientApp {
                         hp_fraction: Some(rp.hp_fraction),
                     });
                 }
-                let notice = if ns.last_notice.is_empty() {
-                    String::new()
-                } else {
-                    format!(" | {}", ns.last_notice)
-                };
-                net_banner = format!(
-                    "ONLINE ({} nearby) | {:?}{}",
-                    ns.remote_players.len(),
-                    pvp_state,
-                    notice
-                );
+                net_status = format!("ONLINE ({} NEARBY)", ns.remote_players.len());
+                if !ns.last_notice.is_empty() {
+                    toast = ns.last_notice.clone();
+                }
             }
         }
 
-        let title = format!(
-            "Forge Engine M2 | {:02}:{:02} | {:?} | {:?} (Ore:{}) | {} | {}",
-            world_hour as u32,
-            ((world_hour.fract()) * 60.0) as u32,
-            self.camera.mode,
-            uniform,
-            ore,
-            zone_label,
-            net_banner
-        );
+        let current_book = if !self.books.is_empty() {
+            let idx = self.book_index % self.books.len();
+            Some((idx, self.books.len(), &self.books[idx]))
+        } else {
+            None
+        };
 
-        if let Some(win) = &self.window {
-            win.set_title(&title);
-        }
+        let hud = HudSnapshot {
+            player_name: &self.player_name,
+            archetype: self.archetype,
+            level: local_sheet.level,
+            hp_fraction: hp_frac,
+            mp_fraction: mp_frac,
+            stats: local_sheet.stats,
+            uniform,
+            pvp_state,
+            ore_mined: ore,
+            zone_name: &zone_label,
+            is_safe_zone,
+            world_hour,
+            camera_mode: self.camera.mode,
+            network_status: &net_status,
+            toast_message: &toast,
+            active_panel: self.active_panel,
+            current_book,
+        };
 
         if let Some(renderer) = &mut self.renderer {
             match renderer.render_world(
@@ -310,6 +349,7 @@ impl ForgeClientApp {
                 self.player_id.id,
                 world_hour,
                 &snapshots,
+                &hud,
             ) {
                 Ok(()) => {}
                 Err(renderer_3d::SurfaceError::Lost) => {
@@ -338,7 +378,7 @@ impl ApplicationHandler for ForgeClientApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
             let attrs = Window::default_attributes()
-                .with_title("Forge Engine — Milestone 2 (Valenford & Redridge)");
+                .with_title("Forge Engine — Veldris 3D (Milestone 3)");
             let win = Arc::new(event_loop.create_window(attrs).expect("create window"));
             let renderer = Renderer3D::new(win.clone());
             self.window = Some(win);
@@ -394,10 +434,43 @@ impl ApplicationHandler for ForgeClientApp {
                 ElementState::Pressed => {
                     self.keys.insert(code);
                     match code {
-                        KeyCode::Escape => event_loop.exit(),
+                        KeyCode::Escape => {
+                            if self.active_panel != ActiveHudPanel::None {
+                                self.active_panel = ActiveHudPanel::None;
+                            } else {
+                                event_loop.exit();
+                            }
+                        }
+                        KeyCode::KeyB => {
+                            self.active_panel = if self.active_panel == ActiveHudPanel::LoreBookReader {
+                                ActiveHudPanel::None
+                            } else {
+                                ActiveHudPanel::LoreBookReader
+                            };
+                        }
+                        KeyCode::KeyC => {
+                            self.active_panel = if self.active_panel == ActiveHudPanel::CharacterStats {
+                                ActiveHudPanel::None
+                            } else {
+                                ActiveHudPanel::CharacterStats
+                            };
+                        }
+                        KeyCode::BracketRight if !self.books.is_empty() => {
+                            self.book_index = (self.book_index + 1) % self.books.len();
+                        }
+                        KeyCode::BracketLeft if !self.books.is_empty() => {
+                            self.book_index =
+                                (self.book_index + self.books.len() - 1) % self.books.len();
+                        }
+                        KeyCode::F1 => self.allocate_stat(StatKind::Strength),
+                        KeyCode::F2 => self.allocate_stat(StatKind::Dexterity),
+                        KeyCode::F3 => self.allocate_stat(StatKind::Constitution),
+                        KeyCode::F4 => self.allocate_stat(StatKind::Intelligence),
+                        KeyCode::F5 => self.allocate_stat(StatKind::Wisdom),
+                        KeyCode::F6 => self.allocate_stat(StatKind::Focus),
                         KeyCode::KeyV => {
                             self.camera.toggle_view();
-                            log::info!("Camera mode: {:?}", self.camera.mode);
+                            self.toast_message = format!("CAMERA: {:?}", self.camera.mode);
                         }
                         KeyCode::Digit1 => {
                             let skill = match self.archetype {
@@ -410,10 +483,8 @@ impl ApplicationHandler for ForgeClientApp {
                                     skill,
                                 });
                             } else {
-                                log::info!(
-                                    "Cast {:?} (connect to mmo_server with --connect 127.0.0.1:8000 for live PvP)",
-                                    skill
-                                );
+                                self.toast_message =
+                                    format!("CAST {:?} (USE RUN_MULTIPLAYER_TEST FOR LIVE PVP)", skill);
                             }
                         }
                         KeyCode::KeyM => {
@@ -432,6 +503,7 @@ impl ApplicationHandler for ForgeClientApp {
                                 let _ = world.equip_uniform(self.player_id, next);
                                 next
                             };
+                            self.toast_message = format!("EQUIPPED {:?}", next);
                             self.send_net(ClientMessage::EquipUniform { uniform: next });
                         }
                         KeyCode::KeyE => {
@@ -440,8 +512,12 @@ impl ApplicationHandler for ForgeClientApp {
                             } else {
                                 let mut world = self.world.lock().expect("world lock");
                                 match world.attempt_mine(self.player_id) {
-                                    Ok(total) => log::info!("Mined ore! Total: {}", total),
-                                    Err(err) => log::warn!("Mining blocked: {}", err),
+                                    Ok(total) => {
+                                        self.toast_message = format!("MINED ORE! TOTAL: {}", total);
+                                    }
+                                    Err(err) => {
+                                        self.toast_message = format!("{}", err);
+                                    }
                                 }
                             }
                         }
@@ -451,6 +527,8 @@ impl ApplicationHandler for ForgeClientApp {
                             } else {
                                 let mut world = self.world.lock().expect("world lock");
                                 world.world_hour = (world.world_hour + 2.0).rem_euclid(24.0);
+                                self.toast_message =
+                                    format!("WORLD CLOCK: {:02}:00", world.world_hour as u32);
                             }
                         }
                         KeyCode::KeyG => {
@@ -458,7 +536,12 @@ impl ApplicationHandler for ForgeClientApp {
                                 self.send_net(ClientMessage::DepositSafe { gold: 250_000 });
                             } else if let Some(safe_id) = self.safe_id {
                                 let mut world = self.world.lock().expect("world lock");
-                                let _ = world.deposit_into_safe(safe_id, 250_000);
+                                if let Ok(scale) = world.deposit_into_safe(safe_id, 250_000) {
+                                    self.toast_message = format!(
+                                        "DEPOSITED 250,000G! SAFE SIZE: {:.1}X{:.1}",
+                                        scale.x, scale.z
+                                    );
+                                }
                             }
                         }
                         _ => {}
@@ -492,15 +575,14 @@ fn spawn_multiplayer_worker(
         rt.block_on(async move {
             match TcpStream::connect(&addr).await {
                 Ok(stream) => {
-                    log::info!("Connected to Authoritative MMO Gateway at tcp://{}", addr);
                     {
                         let mut s = shared.lock().expect("net lock");
                         s.connected = true;
+                        s.is_safe_zone = true;
                     }
                     let (reader, mut writer) = stream.into_split();
                     let mut lines = BufReader::new(reader).lines();
 
-                    // Send initial Join handshake
                     let join = ClientMessage::Join {
                         player_name,
                         archetype,
@@ -525,16 +607,13 @@ fn spawn_multiplayer_worker(
                                         ServerMessage::Welcome { entity, zone } => {
                                             s.local_server_entity = Some(entity);
                                             s.zone_label = zone.name;
-                                            s.last_notice = "Joined Realm!".into();
+                                            s.is_safe_zone = zone.is_safe_town;
+                                            s.last_notice = "JOINED REALM!".into();
                                         }
-                                        ServerMessage::ZoneHandoff { from_zone, to_zone } => {
-                                            log::info!(
-                                                "Seamless Zone Handoff: {} -> {}",
-                                                from_zone.name,
-                                                to_zone.name
-                                            );
+                                        ServerMessage::ZoneHandoff { to_zone, .. } => {
                                             s.zone_label = to_zone.name.clone();
-                                            s.last_notice = format!("Entered {}", to_zone.name);
+                                            s.is_safe_zone = to_zone.is_safe_town;
+                                            s.last_notice = format!("ENTERED {}", to_zone.name);
                                         }
                                         ServerMessage::WorldDelta {
                                             world_hour,
@@ -545,19 +624,18 @@ fn spawn_multiplayer_worker(
                                         } => {
                                             s.world_hour = Some(world_hour);
                                             s.zone_label = zone.name;
+                                            s.is_safe_zone = zone.is_safe_town;
                                             s.safe_scale = safe_scale;
                                             s.remote_players = nearby_players;
                                         }
                                         ServerMessage::CombatEvent { outcome } => {
                                             s.last_notice = format!(
-                                                "Hit {:.0} dmg! ({:?})",
+                                                "HIT {:.0} DMG! ({:?})",
                                                 outcome.damage, outcome.attacker_pvp_state
                                             );
-                                            log::info!("Combat event: {:?}", outcome);
                                         }
                                         ServerMessage::ActionNotice { message, .. } => {
-                                            s.last_notice = message.clone();
-                                            log::info!("Server notice: {}", message);
+                                            s.last_notice = message;
                                         }
                                     }
                                 }
@@ -575,7 +653,7 @@ fn spawn_multiplayer_worker(
     tx
 }
 
-fn resolve_region_manifest_path(filename: &str) -> Option<std::path::PathBuf> {
+fn resolve_game_data_path(subpath: &[&str]) -> Option<PathBuf> {
     let mut search_roots = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
         search_roots.push(cwd.clone());
@@ -589,7 +667,10 @@ fn resolve_region_manifest_path(filename: &str) -> Option<std::path::PathBuf> {
         }
     }
     for root in search_roots {
-        let candidate = root.join("game_data").join("regions").join(filename);
+        let mut candidate = root.join("game_data");
+        for seg in subpath {
+            candidate = candidate.join(seg);
+        }
         if candidate.is_file() {
             return Some(candidate);
         }
@@ -597,40 +678,61 @@ fn resolve_region_manifest_path(filename: &str) -> Option<std::path::PathBuf> {
     None
 }
 
-fn load_valenford_world(name: &str, archetype: BaseArchetype) -> (SimWorld, EntityId, Option<EntityId>) {
+fn load_world_and_books(
+    region_file: &str,
+    name: &str,
+    archetype: BaseArchetype,
+) -> (SimWorld, EntityId, Option<EntityId>, Vec<LoreBook>) {
     let mut world = SimWorld::new();
-    if let Some(path) = resolve_region_manifest_path("valenford_outskirts.json") {
+    if let Some(path) = resolve_game_data_path(&["regions", region_file]) {
         if let Ok(raw) = std::fs::read_to_string(&path) {
             if let Ok(manifest) = serde_json::from_str::<WorldManifest>(&raw) {
+                log::info!("Loaded region '{}' from {}", manifest.region_name, path.display());
                 world.load_manifest(manifest);
             }
         }
     }
+
+    // Load the collectible Skyrim-style Lore Book library
+    let mut books = Vec::new();
+    if let Some(bpath) = resolve_game_data_path(&["books", "starter_lore_books.json"]) {
+        if let Ok(raw) = std::fs::read_to_string(&bpath) {
+            if let Ok(parsed) = serde_json::from_str::<Vec<LoreBook>>(&raw) {
+                log::info!("Loaded {} collectible Lore Books from {}", parsed.len(), bpath.display());
+                books = parsed;
+            }
+        }
+    }
+    if books.is_empty() {
+        books = world.books.clone();
+    }
+
     let safe_id = world
         .ecs
         .iter_component::<PhysicalSafe>()
         .first()
         .map(|(e, _)| *e);
     let player_id = world.spawn_player(name, archetype, Vec3::new(0.0, 0.9, 8.0));
-    (world, player_id, safe_id)
+    let _ = CoreStats::default();
+    (world, player_id, safe_id, books)
 }
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cfg = ClientConfig::from_args();
-    let (world, player_id, safe_id) = load_valenford_world(&cfg.player_name, cfg.archetype);
+    let (world, player_id, safe_id, books) =
+        load_world_and_books(&cfg.region_file, &cfg.player_name, cfg.archetype);
     let shared_world = Arc::new(Mutex::new(world));
     let net_state = Arc::new(Mutex::new(NetSharedState::default()));
 
     let net_tx = if let Some(addr) = cfg.connect_addr {
         Some(spawn_multiplayer_worker(
             addr,
-            cfg.player_name,
+            cfg.player_name.clone(),
             cfg.archetype,
             net_state.clone(),
         ))
     } else {
-        // Standalone mode also exposes live AI Agent Bus on :7777
         let bus_hub = AgentBusHub::new(shared_world.clone());
         std::thread::spawn(move || {
             let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
@@ -648,8 +750,10 @@ fn main() {
     let mut app = ForgeClientApp::new(
         shared_world,
         player_id,
+        cfg.player_name,
         safe_id,
         cfg.archetype,
+        books,
         net_tx,
         net_state,
     );

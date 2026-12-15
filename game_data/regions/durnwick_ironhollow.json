@@ -1,0 +1,335 @@
+{
+  "world_name": "Veldris",
+  "region_name": "Ironhollow Keep & Durnwick",
+  "start_hour": 9.0,
+  "zones": [
+    {
+      "name": "Durnwick Forge Square",
+      "kind": "SafeTown",
+      "center": [0.0, 0.0, 0.0],
+      "radius": 26.0,
+      "controlling_castle": "Ironhollow Keep",
+      "tax_rate_percent": 6.5
+    },
+    {
+      "name": "Durgan's Shaft Deep Mines",
+      "kind": "ContestedMine",
+      "center": [44.0, 0.0, -10.0],
+      "radius": 22.0,
+      "controlling_castle": "Ironhollow Keep",
+      "tax_rate_percent": 0.0
+    },
+    {
+      "name": "Ironhollow Switchback Approach",
+      "kind": "CastleSiegeGround",
+      "center": [0.0, 0.0, -52.0],
+      "radius": 22.0,
+      "controlling_castle": "Ironhollow Keep",
+      "tax_rate_percent": 0.0
+    }
+  ],
+  "entities": [
+    {
+      "name": "The Anvil & Flagon Tavern",
+      "visual": "BuildingTavern",
+      "position": [-12.5, 3.0, -9.0],
+      "scale": [10.0, 6.0, 8.5],
+      "color_rgb": [0.48, 0.38, 0.30],
+      "routine": []
+    },
+    {
+      "name": "Durnwick Great Smeltery & Forge",
+      "visual": "BuildingStoneHouse",
+      "position": [13.0, 3.2, -9.5],
+      "scale": [9.5, 6.4, 8.0],
+      "color_rgb": [0.34, 0.33, 0.35],
+      "routine": []
+    },
+    {
+      "name": "Stonekin Miners' Guild Hall",
+      "visual": "BuildingStoneHouse",
+      "position": [-13.5, 3.5, 11.5],
+      "scale": [9.5, 7.0, 9.0],
+      "color_rgb": [0.44, 0.46, 0.50],
+      "routine": []
+    },
+    {
+      "name": "Assayer's Counting House",
+      "visual": "BuildingStoneHouse",
+      "position": [12.0, 2.5, 10.5],
+      "scale": [7.0, 5.0, 6.5],
+      "color_rgb": [0.50, 0.48, 0.46],
+      "routine": []
+    },
+    {
+      "name": "Slate-Roofed Miner Barracks",
+      "visual": "BuildingStoneHouse",
+      "position": [-1.5, 2.4, 15.5],
+      "scale": [7.5, 4.8, 6.0],
+      "color_rgb": [0.46, 0.45, 0.44],
+      "routine": []
+    },
+    {
+      "name": "Ironhollow Keep (Alpine Granite Spire)",
+      "visual": "CastleSpire",
+      "position": [0.0, 22.0, -70.0],
+      "scale": [22.0, 44.0, 20.0],
+      "color_rgb": [0.38, 0.40, 0.44],
+      "routine": []
+    },
+    {
+      "name": "Ironhollow Waterfall Watchtower",
+      "visual": "CastleSpire",
+      "position": [-18.0, 14.0, -64.0],
+      "scale": [9.0, 28.0, 9.0],
+      "color_rgb": [0.42, 0.44, 0.48],
+      "routine": []
+    },
+    {
+      "name": "Statue of Thane Durgan Ironbrow (1,620 Years Ago)",
+      "visual": "AncientStatue",
+      "position": [0.0, 2.3, -2.5],
+      "scale": [2.0, 4.6, 2.0],
+      "color_rgb": [0.56, 0.54, 0.50],
+      "routine": []
+    },
+    {
+      "name": "Durnwick Miners' Treasury Safe",
+      "visual": "PhysicalSafe",
+      "position": [-9.5, 0.6, 11.5],
+      "scale": [1.3, 1.2, 1.3],
+      "color_rgb": [0.76, 0.62, 0.26],
+      "routine": []
+    },
+    {
+      "name": "Durgan's Shaft Iron Vein",
+      "visual": "OreVein",
+      "position": [32.0, 1.2, -6.0],
+      "scale": [2.8, 2.4, 2.6],
+      "color_rgb": [0.35, 0.38, 0.44],
+      "routine": []
+    },
+    {
+      "name": "Deep-Seam Mithril-Silver Vein",
+      "visual": "OreVein",
+      "position": [41.0, 1.4, -14.0],
+      "scale": [3.2, 2.8, 3.0],
+      "color_rgb": [0.54, 0.62, 0.72],
+      "routine": []
+    },
+    {
+      "name": "Contested Alpine Gold Vein",
+      "visual": "OreVein",
+      "position": [48.0, 1.3, -4.0],
+      "scale": [3.0, 2.6, 2.8],
+      "color_rgb": [0.78, 0.66, 0.28],
+      "routine": []
+    },
+    {
+      "name": "High-Grade Blacksteel Vein",
+      "visual": "OreVein",
+      "position": [54.0, 1.5, -18.0],
+      "scale": [3.5, 3.0, 3.2],
+      "color_rgb": [0.24, 0.26, 0.32],
+      "routine": []
+    },
+    {
+      "name": "Contested Coal & Iron Outcrop",
+      "visual": "OreVein",
+      "position": [36.5, 1.1, 6.5],
+      "scale": [2.9, 2.2, 2.7],
+      "color_rgb": [0.28, 0.30, 0.34],
+      "routine": []
+    },
+    {
+      "name": "Master Smith Borin Granitehand",
+      "visual": "TownNpc",
+      "position": [8.5, 0.85, -7.0],
+      "scale": [0.85, 1.7, 0.85],
+      "color_rgb": [0.74, 0.38, 0.22],
+      "routine": [
+        { "start_hour": 5.0, "label": "Stoke the Great Smeltery", "target_pos": [8.5, 0.85, -7.0] },
+        { "start_hour": 12.0, "label": "Inspect Durgan's Statue", "target_pos": [2.5, 0.85, -1.5] },
+        { "start_hour": 16.0, "label": "Weigh Ore at Assayer's House", "target_pos": [8.0, 0.85, 8.5] },
+        { "start_hour": 20.0, "label": "Dwarven Stout at Anvil & Flagon", "target_pos": [-7.5, 0.85, -7.5] }
+      ]
+    },
+    {
+      "name": "Forewoman Hella Ore-Finder",
+      "visual": "TownNpc",
+      "position": [-8.5, 0.85, 9.5],
+      "scale": [0.82, 1.65, 0.82],
+      "color_rgb": [0.64, 0.50, 0.28],
+      "routine": [
+        { "start_hour": 6.0, "label": "Issue Miner's Outfits at Guild Hall", "target_pos": [-8.5, 0.85, 9.5] },
+        { "start_hour": 9.5, "label": "Inspect Eastern Shaft Gate", "target_pos": [21.0, 0.85, -3.0] },
+        { "start_hour": 13.5, "label": "Midday Stew at Anvil & Flagon", "target_pos": [-8.0, 0.85, -6.0] },
+        { "start_hour": 17.5, "label": "Tally Ingots at Great Smeltery", "target_pos": [9.0, 0.85, -5.0] }
+      ]
+    },
+    {
+      "name": "Apprentice Miner Bram",
+      "visual": "TownNpc",
+      "position": [-1.5, 0.9, 11.0],
+      "scale": [0.78, 1.75, 0.78],
+      "color_rgb": [0.46, 0.52, 0.36],
+      "routine": [
+        { "start_hour": 5.5, "label": "Lace Up Pickaxe at Barracks", "target_pos": [-1.5, 0.9, 11.0] },
+        { "start_hour": 8.0, "label": "Scout Mine Road Border", "target_pos": [22.0, 0.9, 2.0] },
+        { "start_hour": 14.0, "label": "Deliver Ore Samples to Forge", "target_pos": [8.0, 0.9, -8.5] },
+        { "start_hour": 19.0, "label": "Card Table at Anvil & Flagon", "target_pos": [-9.0, 0.9, -5.5] }
+      ]
+    },
+    {
+      "name": "Warden Korin (Ironhollow Town Guard)",
+      "visual": "TownGuard",
+      "position": [19.5, 0.95, -4.0],
+      "scale": [0.9, 1.9, 0.9],
+      "color_rgb": [0.70, 0.74, 0.80],
+      "routine": [
+        { "start_hour": 0.0, "label": "Hold Eastern Mine Gate", "target_pos": [21.5, 0.95, -4.0] },
+        { "start_hour": 8.0, "label": "Patrol Forge Square", "target_pos": [3.5, 0.95, 3.0] },
+        { "start_hour": 15.0, "label": "Watch Northern Switchback", "target_pos": [0.0, 0.95, -18.0] },
+        { "start_hour": 20.0, "label": "Relieve Eastern Border Watch", "target_pos": [21.5, 0.95, 4.0] }
+      ]
+    },
+    {
+      "name": "Shield-Captain Gretta (Town Guard)",
+      "visual": "TownGuard",
+      "position": [-6.0, 0.95, 6.0],
+      "scale": [0.88, 1.85, 0.88],
+      "color_rgb": [0.72, 0.76, 0.84],
+      "routine": [
+        { "start_hour": 0.0, "label": "Guard Miners' Treasury Safe", "target_pos": [-7.5, 0.95, 10.0] },
+        { "start_hour": 7.0, "label": "Inspect Mine Road Pillars", "target_pos": [20.0, 0.95, -8.0] },
+        { "start_hour": 14.0, "label": "Patrol Tavern Corner", "target_pos": [-7.0, 0.95, -3.5] },
+        { "start_hour": 21.0, "label": "Watch Assayer's Counting House", "target_pos": [7.5, 0.95, 9.0] }
+      ]
+    },
+    {
+      "name": "Alpine Crag Pine (West)",
+      "visual": "TreePine",
+      "position": [-29.0, 4.5, -22.0],
+      "scale": [3.0, 9.0, 3.0],
+      "color_rgb": [0.14, 0.30, 0.21],
+      "routine": []
+    },
+    {
+      "name": "Alpine Crag Pine (Northwest)",
+      "visual": "TreePine",
+      "position": [-24.0, 5.0, -38.0],
+      "scale": [3.4, 10.0, 3.4],
+      "color_rgb": [0.15, 0.32, 0.22],
+      "routine": []
+    },
+    {
+      "name": "Switchback Cliff Pine (West)",
+      "visual": "TreePine",
+      "position": [-15.0, 4.2, -46.0],
+      "scale": [2.8, 8.4, 2.8],
+      "color_rgb": [0.16, 0.34, 0.23],
+      "routine": []
+    },
+    {
+      "name": "Switchback Cliff Pine (East)",
+      "visual": "TreePine",
+      "position": [16.0, 4.8, -44.0],
+      "scale": [3.2, 9.6, 3.2],
+      "color_rgb": [0.14, 0.31, 0.20],
+      "routine": []
+    },
+    {
+      "name": "Northern Gorge Pine",
+      "visual": "TreePine",
+      "position": [25.0, 4.4, -31.0],
+      "scale": [2.9, 8.8, 2.9],
+      "color_rgb": [0.17, 0.35, 0.24],
+      "routine": []
+    },
+    {
+      "name": "Durnwick West Slope Pine",
+      "visual": "TreePine",
+      "position": [-35.0, 4.0, -4.0],
+      "scale": [2.7, 8.0, 2.7],
+      "color_rgb": [0.16, 0.33, 0.22],
+      "routine": []
+    },
+    {
+      "name": "Guild Ridge Pine",
+      "visual": "TreePine",
+      "position": [-30.0, 4.6, 18.0],
+      "scale": [3.1, 9.2, 3.1],
+      "color_rgb": [0.15, 0.31, 0.21],
+      "routine": []
+    },
+    {
+      "name": "South Valley Pine",
+      "visual": "TreePine",
+      "position": [-12.0, 3.9, 30.0],
+      "scale": [2.6, 7.8, 2.6],
+      "color_rgb": [0.18, 0.36, 0.24],
+      "routine": []
+    },
+    {
+      "name": "Barracks Foothill Pine",
+      "visual": "TreePine",
+      "position": [10.0, 4.3, 28.0],
+      "scale": [2.9, 8.6, 2.9],
+      "color_rgb": [0.16, 0.34, 0.22],
+      "routine": []
+    },
+    {
+      "name": "Shaft Road Sentinel Pine",
+      "visual": "TreePine",
+      "position": [27.0, 4.1, 20.0],
+      "scale": [2.8, 8.2, 2.8],
+      "color_rgb": [0.15, 0.32, 0.21],
+      "routine": []
+    },
+    {
+      "name": "Deep-Mine Ridge Pine (South)",
+      "visual": "TreePine",
+      "position": [47.0, 4.7, 14.0],
+      "scale": [3.2, 9.4, 3.2],
+      "color_rgb": [0.14, 0.29, 0.20],
+      "routine": []
+    },
+    {
+      "name": "Deep-Mine Crag Pine (North)",
+      "visual": "TreePine",
+      "position": [52.0, 5.1, -30.0],
+      "scale": [3.4, 10.2, 3.4],
+      "color_rgb": [0.13, 0.28, 0.19],
+      "routine": []
+    }
+  ],
+  "books": [
+    {
+      "id": "book_0005_durgan_uniform_charter",
+      "title": "Why Every Miner Wears the Coat",
+      "author": "Thane Durgan Ironbrow",
+      "era_years_ago": 1620,
+      "region_tag": "Durnwick",
+      "quest_clue_tag": "mining_charter_lore",
+      "body": "No Dwarf owns the mountain alone, nor any Human the loom. Put on the Miner's Outfit and pickaxe, shed your plate, and prove your nerve in the deep shafts—for ore belongs to whoever dares haul it home."
+    },
+    {
+      "id": "book_durnwick_switchback_siege",
+      "title": "Holding the Ironhollow Switchbacks",
+      "author": "Ironbreaker Captain Halgrim",
+      "era_years_ago": 815,
+      "region_tag": "Ironhollow Keep",
+      "quest_clue_tag": "ironhollow_siege_tactics",
+      "body": "Twelve Runestone Geomancers held Ironhollow's switchback against three allied guilds by raising stone fissure walls right beside the waterfall bend. Count seven paces past the western cairn to find where the old powder-kegs still rest sealed in dry slate."
+    },
+    {
+      "id": "book_0024_vaults_of_deepanvil",
+      "title": "Gold Takes Room: Ledger of the Deepanvil Vaults",
+      "author": "Vault-Master Brok Stoneledger",
+      "era_years_ago": 510,
+      "region_tag": "Deepanvil",
+      "quest_clue_tag": "durgans_shaft_false_wall",
+      "body": "Town bankers lock their ledgers once a chest grows too heavy, forcing rich guilds into open estates, Guild Halls, and castles where physical safes swell with every coin stored. Any Stonekin Vault-Spoiler who taps the third timber prop east of Durgan's Shaft hears a hollow echo worth a king's ransom."
+    }
+  ]
+}

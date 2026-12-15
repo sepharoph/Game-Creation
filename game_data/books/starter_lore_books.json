@@ -88,5 +88,140 @@
     "region_tag": "Kraghold",
     "quest_clue_tag": "olympiad_hero_lore",
     "body": "General Cassian and War-Chief Grommash forged fifty pedestals in the grand arena—one for every proud path of every race. Gold buys a tavern round, never a Hero's blade."
+  },
+  {
+    "id": "book_0011_aerindels_living_waters",
+    "title": "The Living Aqueducts of Queen Aerindel",
+    "author": "Tideweaver Lirien of Silverglade",
+    "era_years_ago": 4450,
+    "region_tag": "Thornwatch Bastion",
+    "quest_clue_tag": "aerindels_arch_keystone",
+    "body": "Queen Aerindel sang pure Water Elemental Magic into Silverglade's marble channels, sealing hydromancy to High Elf blood for four thousand years. Beneath the moss-hung keystone of Aerindel's Arch outside Elowen Reach lies a dry sluice-seal that only responds to a Tideweaver's surge."
+  },
+  {
+    "id": "book_0012_embers_of_alderwatch",
+    "title": "Of Flame, Tide, and Gale: The Three Elemental Monopolies",
+    "author": "Arch-Pyromancer Caelum",
+    "era_years_ago": 2610,
+    "region_tag": "Alderwatch",
+    "quest_clue_tag": "alderwatch_brazier_clue",
+    "body": "The High Elves guard Water, the Duskborn command the Wind, and only Human Solar Pyromancers of Alderwatch may call living Fire without turning to ash. Touch an unlit iron torch to the third hearth-stone in Alderwatch Square to wake the old pyromancer's trial."
+  },
+  {
+    "id": "book_0013_cinder_pact_of_malakor",
+    "title": "The Ash-Signed Vow of Prince Kaelen",
+    "author": "Pact-Mender Zareth",
+    "era_years_ago": 2980,
+    "region_tag": "Brimstone Gate",
+    "quest_clue_tag": "malakor_gate_plinth",
+    "body": "When frost-giants broke the southern wall, Prince Kaelen Malakor bound his bloodline to planar embers, birthing the horned Hellbound and raising Brimstone Gate from cooling slag. Even our darkest healers honor Forbidden Charity—drawing sharper focus whenever our blood-pacts mend an ally's wounds."
+  },
+  {
+    "id": "book_0014_five_bows_of_veldris",
+    "title": "Five Strings Across the Continent",
+    "author": "Fletcher-Master Aldric of Oakhaven",
+    "era_years_ago": 740,
+    "region_tag": "Redstone Bastion",
+    "quest_clue_tag": "redstone_archery_butts",
+    "body": "Five peoples forged true bowcraft: Human Crown Marksmen on siege walls, swift High Elf Starbow Sentinels, ambushing Dusk-Snipers, Ironhide Orc Warbow Ravagers hauling bone greatbows, and Graveborn Barrow-Hunters loosing cursed life-draining shafts. Behind Redstone Bastion's south stables, five notched arrows buried in an oak mark a hidden quiver cache."
+  },
+  {
+    "id": "book_0015_hymn_and_shadow_dance",
+    "title": "Blade-Cantor and Shadow-Dancer: The Unshielded Front",
+    "author": "Duelist-Scholar Veyra",
+    "era_years_ago": 1180,
+    "region_tag": "Nyxspire",
+    "quest_clue_tag": "moonlit_viaduct_duel",
+    "body": "Neither High Elf Blade-Cantors nor Duskborn Shadow-Dancers carry a tower shield, yet whole sieges turn upon their tempo—Sword Hymns hardening steel and evasion while twin-blade War-Dances whip allies into lethal fury. Seek the twin crossed blades carved into the collapsed viaduct between Elowen Reach and Nyxspire at dusk."
+  },
+  {
+    "id": "book_0016_draken_frost_and_hoards",
+    "title": "Scales of Rime: Chronicles of Wyrmcrest",
+    "author": "Glacier Invoker Soryx",
+    "era_years_ago": 1490,
+    "region_tag": "Wyrmcrest",
+    "quest_clue_tag": "wyrmcrest_frost_crest",
+    "body": "We Dragon-Blooded need neither flame nor gale—Wyrmcrest's Glacier Invokers shatter siege bridges with brittle ice while Scale-Templars hold the breach in natural plate. Carry at least a hundred gold pieces past the frozen dragon-crest on the Lyrhaven road if you wish to test a Draken's Hoard-Keeper's Eye."
+  },
+  {
+    "id": "book_0017_little_giants_of_bramblehill",
+    "title": "Why Orcs Step Around a Halfling's Shield",
+    "author": "Burrow-Shield Milo Oakfoot",
+    "era_years_ago": 590,
+    "region_tag": "Bramblehill",
+    "quest_clue_tag": "bramblehill_hollow_oak",
+    "body": "Outsiders laugh when a Brackenfolk hoists a tower shield taller than their hat, until Little Giant's Resolve plants their boots like ironwood roots against a charging Dread-Titan. Leave a fresh Hearth-Alchemist tonic inside the hollow oak behind Bramblehill's inn to earn the Trickster Mesmers' secret cipher."
+  },
+  {
+    "id": "book_0018_rotting_botanist_of_mournhaven",
+    "title": "Blooms That Only Open for the Dead",
+    "author": "Apothecary Morvath of Mournhaven",
+    "era_years_ago": 1340,
+    "region_tag": "Mournhaven",
+    "quest_clue_tag": "broken_crown_obelisk_herbs",
+    "body": "King Veyl's failed ritual cursed us Graveborn with pale blood and endless memory, yet it also granted our Rotting Botanists a quiet gift for harvesting pale night-herbs no warm hand can pick intact. Midnight dew around the Broken Crown Obelisk on the Valenford–Blackwater road still yields ghost-lotus petals."
+  },
+  {
+    "id": "book_0019_ancestral_whispers_of_kraghold",
+    "title": "When the War-Drum Falls Silent",
+    "author": "Ash-Sovereign Kragha",
+    "era_years_ago": 910,
+    "region_tag": "Kraghold",
+    "quest_clue_tag": "redtusk_arena_drumstone",
+    "body": "Every foe fears an Ironhide Orc's Blood-Fury when our wounds run deep, yet few expect the stillness of Ancestral Whisper—where a motionless War-Drummer or Ash-Sovereign draws torrents of mana straight from ancient spirit-fires. Strike the cracked drumstone outside Redtusk Arena twice at twilight to summon an old trial-keeper."
+  },
+  {
+    "id": "book_0020_sunvault_caravan_ledger",
+    "title": "Sandstone Tariffs of Sunvault Keep",
+    "author": "Caravan-Factor Nadira",
+    "era_years_ago": 470,
+    "region_tag": "Sunvault Keep",
+    "quest_clue_tag": "solmere_cistern_smugglers",
+    "body": "Raise the Auction House tax in Solmere by two points and half the spice and silk caravans detour north to Valenford before the week is out. Merchants dodging Sunvault Keep's collectors still drop coded tallies into the dry sandstone cistern beneath Solmere's third bazaar arch."
+  },
+  {
+    "id": "book_0021_basalt_beacons_of_ashencrown",
+    "title": "Amber Fires on the Blackwater Cliffs",
+    "author": "Harbormaster Vane",
+    "era_years_ago": 385,
+    "region_tag": "Ashencrown Fortress",
+    "quest_clue_tag": "blackwater_lighthouse_log",
+    "body": "Ashencrown Fortress's twin amber lighthouses guide mercenary galleys past the razor reefs of Blackwater Crossing—and warn the coast whenever a monthly Guild Hall siege drum sounds. The south beacon's keeper hides a waterproof chart of sunken war-chests beneath his loose hearth-tile."
+  },
+  {
+    "id": "book_0022_caldera_of_vaelors_anvil",
+    "title": "Ash Over the Obsidian Bridges",
+    "author": "Surveyor Darian of Highspire",
+    "era_years_ago": 150,
+    "region_tag": "Cinderfall Keep",
+    "quest_clue_tag": "expansion_03_vaelors_anvil_lore",
+    "body": "When the eastern caldera woke one hundred fifty years ago, molten fissures snapped the obsidian bridges to Cinderfall Keep and sealed Vaelor's Anvil from the world. Last month a Valenford smith pulled a cooling slag-shard from the river—proof that the richest volcanic veins in Veldris are stirring again."
+  },
+  {
+    "id": "book_0023_tavern_tables_of_valenford",
+    "title": "Three Games Where No Blade Draws Blood",
+    "author": "Innkeeper Marlowe of the Gilded Stag",
+    "era_years_ago": 95,
+    "region_tag": "Valenford",
+    "quest_clue_tag": "gilded_stag_card_rival",
+    "body": "Inside every safe-zone tavern, rival guilds settle grudges over 16-player four-round Card Tournaments, 5v5 enchanted War-Table lane battles, and 6v6 medieval bow-and-spear Skirmish queues where black powder has never existed. Ask the quiet scar-handed dealer by the Gilded Stag's hearth for his 'Fourth-Round Ante' to unlock a rare lore card."
+  },
+  {
+    "id": "book_0024_vaults_of_deepanvil",
+    "title": "Gold Takes Room: Ledger of the Deepanvil Vaults",
+    "author": "Vault-Master Brok Stoneledger",
+    "era_years_ago": 510,
+    "region_tag": "Deepanvil",
+    "quest_clue_tag": "durgans_shaft_false_wall",
+    "body": "Town bankers cap every private vault once the chests grow too heavy, driving thriving players into open-world houses, Guild Halls, and castles where physical safes swell with every coin stored. Any Stonekin Vault-Spoiler who taps the third timber prop east of Durgan's Shaft hears a hollow echo worth a king's ransom."
+  },
+  {
+    "id": "book_0025_glass_bridges_of_mirrorwater",
+    "title": "Reflections of the Three Cracking Seals",
+    "author": "Starlight Astromancer Elowyn",
+    "era_years_ago": 12,
+    "region_tag": "Mirrorwater Citadel",
+    "quest_clue_tag": "mirrorwater_canal_arch_omen",
+    "body": "From the white-and-blue-slate causeways of Mirrorwater Citadel, our astromancers watch the skies above Lyrhaven's glass canals and read bad omens on three horizons at once. Frostspire's glacier, Grimhollow's black fog, and Cinderfall's caldera all shuddered on the same solstice—inspect the submerged star-dial beneath Lyrhaven's west barge arch."
   }
 ]

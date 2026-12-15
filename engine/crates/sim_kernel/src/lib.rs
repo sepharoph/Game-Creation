@@ -784,4 +784,29 @@ mod tests {
         let refunded = world.complete_stat_reset_quest(hero).unwrap();
         assert_eq!(refunded, 2);
     }
+
+    #[test]
+    fn declarative_regions_and_25_lore_books_validate_against_rust_schema() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..")
+            .join("game_data");
+
+        for region in ["valenford_outskirts.json", "durnwick_ironhollow.json"] {
+            let path = root.join("regions").join(region);
+            let raw = std::fs::read_to_string(&path).expect("read region manifest");
+            let manifest: WorldManifest =
+                serde_json::from_str(&raw).expect("parse WorldManifest JSON");
+            assert!(manifest.entities.len() >= 20, "{} should have 20+ entities", region);
+            let mut w = SimWorld::new();
+            w.load_manifest(manifest);
+            assert!(w.ecs.entity_count() >= 20);
+        }
+
+        let books_raw = std::fs::read_to_string(root.join("books").join("starter_lore_books.json"))
+            .expect("read lore books");
+        let books: Vec<LoreBook> = serde_json::from_str(&books_raw).expect("parse LoreBook array");
+        assert_eq!(books.len(), 25);
+    }
 }

@@ -46,6 +46,22 @@
       "routine": []
     },
     {
+      "name": "Valenford Apothecary & Cottage",
+      "visual": "BuildingStoneHouse",
+      "position": [12.0, 2.6, 10.5],
+      "scale": [7.0, 5.2, 6.5],
+      "color_rgb": [0.60, 0.54, 0.45],
+      "routine": []
+    },
+    {
+      "name": "Merchant's Timber House",
+      "visual": "BuildingStoneHouse",
+      "position": [-2.0, 2.4, 15.0],
+      "scale": [6.8, 4.8, 6.2],
+      "color_rgb": [0.55, 0.50, 0.42],
+      "routine": []
+    },
+    {
       "name": "Highspire Citadel Spire (Distant Silhouette)",
       "visual": "CastleSpire",
       "position": [0.0, 18.0, -68.0],
@@ -78,6 +94,14 @@
       "routine": []
     },
     {
+      "name": "Redridge Rich Silver-Iron Vein",
+      "visual": "OreVein",
+      "position": [46.5, 1.3, -22.5],
+      "scale": [3.2, 2.6, 2.9],
+      "color_rgb": [0.44, 0.48, 0.56],
+      "routine": []
+    },
+    {
       "name": "Blacksmith Torin",
       "visual": "TownNpc",
       "position": [9.0, 0.9, -6.0],
@@ -100,6 +124,118 @@
         { "start_hour": 8.0, "label": "Patrol Tavern Square", "target_pos": [-5.0, 0.9, 2.0] },
         { "start_hour": 16.0, "label": "Guard Eastern Road", "target_pos": [20.0, 0.9, -8.0] }
       ]
+    },
+    {
+      "name": "Western Valley Pine",
+      "visual": "TreePine",
+      "position": [-28.0, 4.2, -24.0],
+      "scale": [2.8, 8.4, 2.8],
+      "color_rgb": [0.18, 0.36, 0.19],
+      "routine": []
+    },
+    {
+      "name": "Western Ridge Pine",
+      "visual": "TreePine",
+      "position": [-36.0, 4.8, -12.0],
+      "scale": [3.2, 9.6, 3.2],
+      "color_rgb": [0.16, 0.34, 0.18],
+      "routine": []
+    },
+    {
+      "name": "Dawnwood Border Pine",
+      "visual": "TreePine",
+      "position": [-32.0, 3.8, 6.0],
+      "scale": [2.6, 7.6, 2.6],
+      "color_rgb": [0.20, 0.39, 0.21],
+      "routine": []
+    },
+    {
+      "name": "Southern Grove Pine",
+      "visual": "TreePine",
+      "position": [-27.0, 4.5, 24.0],
+      "scale": [3.0, 9.0, 3.0],
+      "color_rgb": [0.17, 0.35, 0.18],
+      "routine": []
+    },
+    {
+      "name": "South Road Pine",
+      "visual": "TreePine",
+      "position": [-14.0, 4.0, 29.0],
+      "scale": [2.7, 8.0, 2.7],
+      "color_rgb": [0.21, 0.40, 0.21],
+      "routine": []
+    },
+    {
+      "name": "Meadow Edge Pine",
+      "visual": "TreePine",
+      "position": [6.0, 4.6, 28.0],
+      "scale": [3.1, 9.2, 3.1],
+      "color_rgb": [0.19, 0.38, 0.20],
+      "routine": []
+    },
+    {
+      "name": "Southeast Foothill Pine",
+      "visual": "TreePine",
+      "position": [22.0, 3.9, 25.0],
+      "scale": [2.6, 7.8, 2.6],
+      "color_rgb": [0.18, 0.37, 0.19],
+      "routine": []
+    },
+    {
+      "name": "Highspire Approach Pine (West)",
+      "visual": "TreePine",
+      "position": [-22.0, 4.4, -36.0],
+      "scale": [3.0, 8.8, 3.0],
+      "color_rgb": [0.16, 0.34, 0.19],
+      "routine": []
+    },
+    {
+      "name": "Citadel Bluff Pine (West)",
+      "visual": "TreePine",
+      "position": [-14.0, 5.0, -48.0],
+      "scale": [3.4, 10.0, 3.4],
+      "color_rgb": [0.15, 0.32, 0.18],
+      "routine": []
+    },
+    {
+      "name": "Citadel Bluff Pine (East)",
+      "visual": "TreePine",
+      "position": [16.0, 4.7, -45.0],
+      "scale": [3.2, 9.4, 3.2],
+      "color_rgb": [0.17, 0.35, 0.19],
+      "routine": []
+    },
+    {
+      "name": "North Mine Road Pine",
+      "visual": "TreePine",
+      "position": [24.0, 3.6, -29.0],
+      "scale": [2.5, 7.2, 2.5],
+      "color_rgb": [0.20, 0.39, 0.20],
+      "routine": []
+    },
+    {
+      "name": "Redridge Trailhead Pine",
+      "visual": "TreePine",
+      "position": [31.0, 4.1, 4.0],
+      "scale": [2.8, 8.2, 2.8],
+      "color_rgb": [0.18, 0.36, 0.19],
+      "routine": []
+    },
+    {
+      "name": "Redridge Southern Ridge Pine",
+      "visual": "TreePine",
+      "position": [41.0, 4.5, 9.0],
+      "scale": [3.0, 9.0, 3.0],
+      "color_rgb": [0.16, 0.33, 0.18],
+      "routine": []
+    },
+    {
+      "name": "Redridge Overlook Pine",
+      "visual": "TreePine",
+      "position": [52.0, 4.9, -6.0],
+      "scale": [3.3, 9.8, 3.3],
+      "color_rgb": [0.15, 0.32, 0.17],
+      "routine": []
     }
   ],
   "books": [
