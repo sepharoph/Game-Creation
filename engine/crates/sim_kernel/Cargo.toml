@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 core_ecs = { path = "../core_ecs" }
 world_schema = { path = "../world_schema" }
+housing_sim = { path = "../housing_sim" }
 glam.workspace = true
 serde.workspace = true
 thiserror.workspace = true

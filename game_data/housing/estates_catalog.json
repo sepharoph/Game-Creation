@@ -1,0 +1,221 @@
+{
+  "schema_version": 1,
+  "world_name": "Veldris",
+  "locked_ruleset": "1: A, A, A",
+  "banker_rules": {
+    "gold_cap": 10000,
+    "item_slot_cap": 40,
+    "safe_zone_only": true,
+    "policy": "Hard cap encourages owning Houses, Guild Halls, and Castles."
+  },
+  "criminal_robbery_rules": {
+    "instant_flag_on_failed_lockpick": true,
+    "instant_flag_on_guard_detection": true,
+    "flag_state": "PurpleToRedKarma",
+    "guard_tiers_hidden_until_combat": true
+  },
+  "property_tiers": [
+    {
+      "tier": "Cottage",
+      "acquisition_method": "Purchase",
+      "purchase_gold": 15000,
+      "max_safe_footprint_m2": 4.0,
+      "max_henchmen": 1,
+      "bookshelf_capacity": 25,
+      "town_protection_tax_rate": 0.04,
+      "description": "Modest open-world or village-edge timber-and-stone home for solo adventurers who have outgrown the 10,000-gold Town Banker cap."
+    },
+    {
+      "tier": "Townhouse",
+      "acquisition_method": "Purchase",
+      "purchase_gold": 45000,
+      "max_safe_footprint_m2": 10.0,
+      "max_henchmen": 2,
+      "bookshelf_capacity": 60,
+      "town_protection_tax_rate": 0.06,
+      "description": "Two-story cobbled-street residence close to town craft benches and markets, offering reinforced cellar joists for expanding safes."
+    },
+    {
+      "tier": "Manor",
+      "acquisition_method": "Purchase",
+      "purchase_gold": 120000,
+      "max_safe_footprint_m2": 24.0,
+      "max_henchmen": 4,
+      "bookshelf_capacity": 150,
+      "town_protection_tax_rate": 0.05,
+      "description": "Walled stone estate with dedicated treasury wing, library gallery, and layered patrol corridors for hidden anti-stealth guards."
+    },
+    {
+      "tier": "PurchasableGuildHall",
+      "acquisition_method": "Purchase",
+      "purchase_gold": 250000,
+      "max_safe_footprint_m2": 48.0,
+      "max_henchmen": 6,
+      "bookshelf_capacity": 300,
+      "town_protection_tax_rate": 0.08,
+      "description": "In-town guild headquarters offering safe-zone access and shared guild vault space while paying a mandatory town protection tax to the ruling castle guild."
+    },
+    {
+      "tier": "ConquerableGuildHall",
+      "acquisition_method": "MonthlySiege",
+      "purchase_gold": 0,
+      "max_safe_footprint_m2": 96.0,
+      "max_henchmen": 10,
+      "bookshelf_capacity": 600,
+      "town_protection_tax_rate": 0.0,
+      "description": "Fortified stronghold Guild Hall contested on a monthly scheduled siege timer, granting rising guilds sovereign treasury chambers free of town protection taxes."
+    },
+    {
+      "tier": "CastleVault",
+      "acquisition_method": "BiWeeklyCastleSiege",
+      "purchase_gold": 0,
+      "max_safe_footprint_m2": 250.0,
+      "max_henchmen": 24,
+      "bookshelf_capacity": 1000,
+      "town_protection_tax_rate": 0.0,
+      "description": "Sovereign treasury vault beneath one of the Ten Major Castles, storing regional city taxes, vast expanding gold hoards, and a full 1,000-volume continental library."
+    }
+  ],
+  "henchman_tiers": [
+    {
+      "tier": "MilitiaWatch",
+      "rank": 1,
+      "hire_gold": 1500,
+      "daily_upkeep_gold": 150,
+      "detects_stealth": false,
+      "public_disguise_label": "Estate Guard",
+      "stealth_detection_radius_m": 0.0,
+      "base_hp": 420,
+      "attack_power": 38,
+      "notes": "Standard spear-and-buckler watchman. Deters visible trespassers and responds to failed lockpicks, but cannot detect late-progression stealth."
+    },
+    {
+      "tier": "VeteranMercenary",
+      "rank": 2,
+      "hire_gold": 6000,
+      "daily_upkeep_gold": 550,
+      "detects_stealth": false,
+      "public_disguise_label": "Estate Guard",
+      "stealth_detection_radius_m": 0.0,
+      "base_hp": 980,
+      "attack_power": 84,
+      "notes": "Battle-hardened siege veteran in plain Estate Guard livery. Blind to deep stealth, but deals heavy melee burst once a thief slips or breaks cover."
+    },
+    {
+      "tier": "ArcaneSentinel",
+      "rank": 3,
+      "hire_gold": 18000,
+      "daily_upkeep_gold": 1650,
+      "detects_stealth": true,
+      "public_disguise_label": "Estate Guard",
+      "stealth_detection_radius_m": 9.5,
+      "base_hp": 1350,
+      "attack_power": 132,
+      "notes": "Disguised battlemage with Lyrhaven sight-threads sewn beneath a plain Militia cloak. Pierces stealth at mid-range and snares fleeing housebreakers."
+    },
+    {
+      "tier": "ShadowBaneElite",
+      "rank": 4,
+      "hire_gold": 45000,
+      "daily_upkeep_gold": 4200,
+      "detects_stealth": true,
+      "public_disguise_label": "Estate Guard",
+      "stealth_detection_radius_m": 16.0,
+      "base_hp": 2100,
+      "attack_power": 205,
+      "notes": "Master anti-stealth guardian sworn to the Codex of the Shadow-Bane Watch. Indistinguishable from a cheap watchman until combat erupts, instantly exposing robbers to criminal Karma."
+    }
+  ],
+  "starter_estates": [
+    {
+      "id": "estate_valenford_riverbend_cottage",
+      "name": "Riverbend Limestone Cottage",
+      "property_tier": "Cottage",
+      "region": "Valenford",
+      "controlling_castle": "Highspire Citadel",
+      "district": "South Ford Road (Near the Boundary Stone of Valenford)",
+      "purchase_gold": 15000,
+      "max_safe_footprint_m2": 4.0,
+      "max_henchmen": 1,
+      "bookshelf_capacity": 25,
+      "town_protection_tax_rate": 0.04,
+      "default_safe_lock_difficulty": 2,
+      "lore_note": "Built from quarried Golden Valley pale limestone overlooking the shallow river ford where Lord Vaelor first parleyed with the seven clans."
+    },
+    {
+      "id": "estate_valenford_staglane_townhouse",
+      "name": "Gilded Stag Lane Townhouse",
+      "property_tier": "Townhouse",
+      "region": "Valenford",
+      "controlling_castle": "Highspire Citadel",
+      "district": "Valenford Village Square (East of The Gilded Stag Tavern)",
+      "purchase_gold": 45000,
+      "max_safe_footprint_m2": 10.0,
+      "max_henchmen": 2,
+      "bookshelf_capacity": 60,
+      "town_protection_tax_rate": 0.06,
+      "default_safe_lock_difficulty": 3,
+      "lore_note": "A steep-gabled merchant residence steps from the Valenford Auction Square and tavern benches, equipped with oak-bolted cellar beams for Deepanvil iron safes."
+    },
+    {
+      "id": "estate_valenford_hall_of_the_dawn",
+      "name": "Guild Hall of the Dawn",
+      "property_tier": "PurchasableGuildHall",
+      "region": "Valenford",
+      "controlling_castle": "Highspire Citadel",
+      "district": "Valenford Highspire Sightline Quarter",
+      "purchase_gold": 250000,
+      "max_safe_footprint_m2": 48.0,
+      "max_henchmen": 6,
+      "bookshelf_capacity": 300,
+      "town_protection_tax_rate": 0.08,
+      "default_safe_lock_difficulty": 5,
+      "lore_note": "Prestigious in-town Guild Hall chartered beneath Highspire Citadel's bronze-tipped spires; enjoys safe-zone trade access while remitting an 8 percent protection tax to Highspire's ruling guild."
+    },
+    {
+      "id": "estate_durnwick_slagrow_cottage",
+      "name": "Slagrow Slate Cottage",
+      "property_tier": "Cottage",
+      "region": "Durnwick",
+      "controlling_castle": "Ironhollow Keep",
+      "district": "Lower Switchback Lane (Approach to Durgan's Shaft)",
+      "purchase_gold": 15000,
+      "max_safe_footprint_m2": 4.0,
+      "max_henchmen": 1,
+      "bookshelf_capacity": 25,
+      "town_protection_tax_rate": 0.04,
+      "default_safe_lock_difficulty": 2,
+      "lore_note": "Stout granite-and-slate miner's cottage warmed by runoff vents from Durnwick's lower bloomeries, favored by free-charter ore haulers wearing the Miner's Outfit."
+    },
+    {
+      "id": "estate_durnwick_ironbrow_terrace_manor",
+      "name": "Ironbrow Terrace Vault-Manor",
+      "property_tier": "Manor",
+      "region": "Durnwick",
+      "controlling_castle": "Ironhollow Keep",
+      "district": "Upper Forge Terrace (Above Durnwick Great Smeltery)",
+      "purchase_gold": 120000,
+      "max_safe_footprint_m2": 24.0,
+      "max_henchmen": 4,
+      "bookshelf_capacity": 150,
+      "town_protection_tax_rate": 0.05,
+      "default_safe_lock_difficulty": 4,
+      "lore_note": "Carved partly into the alpine granite ridge beneath Ironhollow Keep, with sunken bedrock foundations built to support sprawling bullion chests without buckling."
+    },
+    {
+      "id": "estate_durnwick_stonekin_miners_hall",
+      "name": "Stonekin Miners' Guild Hall",
+      "property_tier": "PurchasableGuildHall",
+      "region": "Durnwick",
+      "controlling_castle": "Ironhollow Keep",
+      "district": "Durnwick Forge Square",
+      "purchase_gold": 250000,
+      "max_safe_footprint_m2": 48.0,
+      "max_henchmen": 6,
+      "bookshelf_capacity": 300,
+      "town_protection_tax_rate": 0.065,
+      "default_safe_lock_difficulty": 5,
+      "lore_note": "Historic craft-charter hall raised in honor of Thane Durgan Ironbrow across from the Assayer's Counting House; open to any race and taxed at 6.5 percent by Ironhollow Keep's reigning guild."
+    }
+  ]
+}

@@ -681,6 +681,22 @@ impl SimWorld {
         self.world_hour < 6.0 || self.world_hour >= 20.0
     }
 
+    /// Applies an instant criminal PvP/Karma flag when a stealth robber fails a
+    /// lockpick or is detected by a hidden-tier estate guard (locked rule 1: A).
+    pub fn apply_robbery_criminal_flag(
+        &mut self,
+        thief: EntityId,
+        karma_penalty: u32,
+    ) -> Result<PvpFlagState, SimError> {
+        let sheet = self
+            .ecs
+            .get_mut::<CharacterSheet>(thief)
+            .ok_or(SimError::EntityNotFound(thief))?;
+        let next = housing_sim::apply_criminal_karma(sheet.pvp_state, karma_penalty);
+        sheet.pvp_state = next;
+        Ok(next)
+    }
+
     pub fn telemetry(&self) -> SimTelemetry {
         let mut active_pvp_flags = 0;
         let mut chaotic_pk_count = 0;
@@ -848,6 +864,78 @@ mod tests {
                 book.id,
                 book.pages.len()
             );
+        }
+    }
+
+    #[test]
+    fn housing_estates_catalog_books_and_robbery_karma_validate() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..")
+            .join("game_data");
+
+        // 1. Validate estates_catalog.json locked rules (1: A, A, A)
+        let catalog_raw = std::fs::read_to_string(root.join("housing").join("estates_catalog.json"))
+            .expect("read estates_catalog.json");
+        assert!(catalog_raw.is_ascii(), "estates_catalog.json must be pure ASCII");
+        let catalog: serde_json::Value =
+            serde_json::from_str(&catalog_raw).expect("parse estates_catalog.json");
+        assert_eq!(catalog["banker_rules"]["gold_cap"].as_u64(), Some(housing_sim::BANKER_GOLD_CAP));
+        assert_eq!(
+            catalog["banker_rules"]["item_slot_cap"].as_u64(),
+            Some(housing_sim::BANKER_ITEM_SLOT_CAP as u64)
+        );
+        assert_eq!(catalog["criminal_robbery_rules"]["instant_flag_on_failed_lockpick"].as_bool(), Some(true));
+        assert_eq!(catalog["criminal_robbery_rules"]["guard_tiers_hidden_until_combat"].as_bool(), Some(true));
+        assert_eq!(catalog["henchman_tiers"].as_array().map(|a| a.len()), Some(4));
+
+        // 2. Validate Books #26-#28 (strictly >= 10 pages each, pure ASCII)
+        let books_raw = std::fs::read_to_string(root.join("books").join("housing_thieves_books.json"))
+            .expect("read housing_thieves_books.json");
+        assert!(books_raw.is_ascii(), "housing_thieves_books.json must be pure ASCII");
+        let books: Vec<LoreBook> =
+            serde_json::from_str(&books_raw).expect("parse housing_thieves_books.json");
+        assert_eq!(books.len(), 3);
+        for book in &books {
+            assert!(
+                book.pages.len() >= 10,
+                "Housing lore book '{}' must have at least 10 pages (found {})",
+                book.id,
+                book.pages.len()
+            );
+        }
+
+        // 3. End-to-end stealth ambush -> instant Purple/Red Karma flag in live SimWorld ECS
+        let mut world = SimWorld::new();
+        let robber = world.spawn_player("Silas", BaseArchetype::Fighter, Vec3::new(15.0, 0.0, 10.0));
+        let mut manor = housing_sim::Estate::new("valenford_manor_01", "owner_alice", housing_sim::PropertyKind::Manor);
+        manor
+            .hire_henchman("guard_01", housing_sim::HenchmanTier::ShadowBaneElite)
+            .expect("hire shadow-bane elite");
+
+        // Before combat, robber sees only generic "Estate Guard" with tier hidden
+        let preview = manor.inspect_guards("robber_silas", false);
+        assert_eq!(preview.len(), 1);
+        assert!(!preview[0].tier_revealed);
+        assert!(preview[0].revealed_tier.is_none());
+
+        // Attempting stealth infiltration triggers ambush & instant criminal Karma flag
+        match manor.evaluate_infiltration("robber_silas", housing_sim::StealthTier::Master, 85) {
+            housing_sim::InfiltrationOutcome::Ambushed {
+                revealed_guards,
+                criminal_flag_triggered,
+                karma_penalty,
+            } => {
+                assert!(criminal_flag_triggered);
+                assert_eq!(revealed_guards[0].revealed_tier, Some(housing_sim::HenchmanTier::ShadowBaneElite));
+                let next_pvp = world
+                    .apply_robbery_criminal_flag(robber, karma_penalty)
+                    .expect("apply robbery karma");
+                assert!(matches!(next_pvp, PvpFlagState::Chaotic { karma, .. } if karma >= karma_penalty));
+                assert!(SimWorld::karma_item_drop_chance(next_pvp) > 0.0);
+            }
+            other => panic!("Expected ShadowBaneElite ambush, got {:?}", other),
         }
     }
 }

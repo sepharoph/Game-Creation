@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/core_ecs",
     "crates/world_schema",
+    "crates/housing_sim",
     "crates/sim_kernel",
     "crates/agent_bus",
     "crates/net_mmo",
