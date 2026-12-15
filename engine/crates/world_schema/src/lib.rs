@@ -177,7 +177,7 @@ pub struct RoutineStop {
     pub target_pos: Vec3,
 }
 
-/// Collectible Skyrim-style Lore Book (targeting ~1,000 unique books across 5,000 years of lore).
+/// Collectible Skyrim-style Multi-Page Lore Book (minimum 10 pages per book across ~1,000 books).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoreBook {
     pub id: String,
@@ -186,7 +186,7 @@ pub struct LoreBook {
     pub era_years_ago: u32,
     pub region_tag: String,
     pub quest_clue_tag: Option<String>,
-    pub body: String,
+    pub pages: Vec<String>,
 }
 
 /// Declarative spawn entry in a plain-text region manifest JSON.

@@ -38,7 +38,7 @@ pub struct HudSnapshot<'a> {
     pub network_status: &'a str,
     pub toast_message: &'a str,
     pub active_panel: ActiveHudPanel,
-    pub current_book: Option<(usize, usize, &'a LoreBook)>,
+    pub current_book: Option<(usize, usize, usize, &'a LoreBook)>,
 }
 
 pub struct HudBuilder {
@@ -234,44 +234,98 @@ impl HudBuilder {
         // 4. INTERACTIVE MODAL PANELS (Lore Book Reader OR Permanent 6-Stat Sheet)
         match hud.active_panel {
             ActiveHudPanel::LoreBookReader => {
-                let pw = 560.0_f32.min(w - 60.0);
-                let ph = 320.0;
+                // Skyrim-style Two-Page Open-Book Parchment Spread
+                let pw = 860.0_f32.min(w - 48.0);
+                let ph = 420.0_f32.min(h - 130.0);
                 let px = (w - pw) * 0.5;
                 let py = (h - ph) * 0.5;
-                let parchment = [0.89, 0.83, 0.69, 0.96];
+                let cover = [0.28, 0.17, 0.09, 0.98];
+                let parchment = [0.90, 0.84, 0.70, 0.97];
+                let spine_shadow = [0.64, 0.56, 0.42, 0.95];
                 let ink = [0.14, 0.10, 0.07, 1.0];
                 let accent = [0.46, 0.22, 0.10, 1.0];
-                b.push_panel(px, py, pw, ph, parchment, [0.44, 0.30, 0.14, 1.0]);
 
-                if let Some((idx, total, book)) = hud.current_book {
+                // Leather book cover & parchment spread
+                b.push_panel(px, py, pw, ph, parchment, cover);
+                let mid_x = px + pw * 0.5;
+                b.push_rect(mid_x - 5.0, py, 10.0, ph, spine_shadow);
+                b.push_rect(mid_x - 1.0, py, 2.0, ph, cover);
+
+                if let Some((idx, total_books, spread_start, book)) = hud.current_book {
+                    let total_pages = book.pages.len().max(1);
+                    let left_idx = spread_start.min(total_pages.saturating_sub(1));
+                    let right_idx = left_idx + 1;
+
+                    // Header bar across top of spread
                     b.push_text(
-                        px + 20.0,
-                        py + 18.0,
-                        1.6,
-                        &format!("VELDRIS LORE LIBRARY ({}/{})   [ / ] FLIP   [B] CLOSE", idx + 1, total),
-                        accent,
-                    );
-                    b.push_rect(px + 18.0, py + 38.0, pw - 36.0, 2.0, accent);
-                    b.push_text(px + 20.0, py + 50.0, 2.2, &book.title, ink);
-                    b.push_text(
-                        px + 20.0,
-                        py + 76.0,
-                        1.5,
+                        px + 18.0,
+                        py + 14.0,
+                        1.4,
                         &format!(
-                            "BY {}  |  {} YEARS AGO  |  {}",
-                            book.author, book.era_years_ago, book.region_tag
+                            "BOOK {}/{}   [ / ] SWITCH BOOK   , / . TURN PAGE   [B] CLOSE",
+                            idx + 1,
+                            total_books
                         ),
                         accent,
                     );
-                    b.push_wrapped_text(px + 20.0, py + 108.0, 48, 1.8, &book.body, ink);
-                    if let Some(clue) = &book.quest_clue_tag {
+                    b.push_rect(px + 16.0, py + 30.0, pw * 0.5 - 30.0, 2.0, accent);
+                    b.push_rect(mid_x + 14.0, py + 30.0, pw * 0.5 - 30.0, 2.0, accent);
+
+                    // LEFT PAGE
+                    let col_w_chars = ((pw * 0.5 - 36.0) / (6.0 * 1.45)).max(24.0) as usize;
+                    let mut left_y = py + 42.0;
+                    if left_idx == 0 {
+                        b.push_wrapped_text(px + 18.0, left_y, col_w_chars.saturating_sub(4), 1.6, &book.title, ink);
+                        left_y += 38.0;
                         b.push_text(
-                            px + 20.0,
-                            py + ph - 32.0,
-                            1.5,
-                            &format!("QUEST CLUE TAG: {}", clue),
-                            [0.12, 0.34, 0.20, 1.0],
+                            px + 18.0,
+                            left_y,
+                            1.25,
+                            &format!("BY {}", book.author),
+                            accent,
                         );
+                        left_y += 16.0;
+                        b.push_text(
+                            px + 18.0,
+                            left_y,
+                            1.2,
+                            &format!("{} YRS AGO | {}", book.era_years_ago, book.region_tag),
+                            accent,
+                        );
+                        left_y += 22.0;
+                    }
+                    if let Some(p_text) = book.pages.get(left_idx) {
+                        b.push_wrapped_text(px + 18.0, left_y, col_w_chars, 1.45, p_text, ink);
+                    }
+                    b.push_text(
+                        px + 18.0,
+                        py + ph - 24.0,
+                        1.3,
+                        &format!("PAGE {} OF {}", left_idx + 1, total_pages),
+                        accent,
+                    );
+
+                    // RIGHT PAGE
+                    if let Some(p_text) = book.pages.get(right_idx) {
+                        b.push_wrapped_text(mid_x + 16.0, py + 44.0, col_w_chars, 1.45, p_text, ink);
+                        b.push_text(
+                            mid_x + 16.0,
+                            py + ph - 24.0,
+                            1.3,
+                            &format!("PAGE {} OF {}", right_idx + 1, total_pages),
+                            accent,
+                        );
+                    }
+                    if right_idx + 1 >= total_pages {
+                        if let Some(clue) = &book.quest_clue_tag {
+                            b.push_text(
+                                mid_x + 16.0,
+                                py + ph - 44.0,
+                                1.3,
+                                &format!("CLUE: {}", clue),
+                                [0.12, 0.34, 0.20, 1.0],
+                            );
+                        }
                     }
                 } else {
                     b.push_text(px + 24.0, py + 40.0, 2.0, "NO LORE BOOKS LOADED YET.", ink);

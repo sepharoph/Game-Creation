@@ -189,8 +189,8 @@
   - **Tangible Impact on Towns & Townspeople:** Completing quests materially helps the town and its citizens (e.g., restoring supply lines, protecting caravans, rebuilding workshops, resolving local threats), unlocking tangible town improvements, NPC relationships/favors, better stock, or stronger town stability.
   - **World Synergy:** Because each of the 4 major towns is taxed by its adjacent castle, thriving towns become richer economic hubs—tying PvE storytelling directly into the guild/castle economy.
   - **Class Quests Included:** Branching class trials weave directly into real town/world crises rather than feeling like artificial grind checklists.
-- **Collectible Lore Books & Libraries (*Skyrim* Inspired — Target: ~1,000 Unique Books):**
-  - Roughly **1,000 unique, readable books** found across the world (towns, villages, ruins, dungeons, rare vendors, and quests).
+- **Collectible Lore Books & Libraries (*Skyrim* Inspired — Target: ~1,000 Unique Books, Minimum 10 Pages Each):**
+  - Roughly **1,000 unique, readable multi-page books** (every book **a minimum of 10 pages**, enforced by automated schema validation) found across the world (towns, villages, ruins, dungeons, rare vendors, and quests).
   - **Functional Lore:** Reading books reveals world history (including lore referencing all 10 castles/cities from day one), hidden clues that directly help solve **quests and missions**, regional secrets, and ancient legends.
   - **Physical Collection & Libraries:** Books are physical inventory items that can be **stored and displayed in player Houses, Guild Halls, and Castles**—turning Guild Hall and Castle libraries into shared knowledge vaults and collectible treasures (and naturally reinforcing housing progression alongside the capped Town Banker).
 - **Open-World Housing, Guild Halls & Stealth Robbery (*Ultima Online* Inspired):**

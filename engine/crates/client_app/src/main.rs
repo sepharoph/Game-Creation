@@ -99,6 +99,7 @@ struct ForgeClientApp {
     archetype: BaseArchetype,
     books: Vec<LoreBook>,
     book_index: usize,
+    book_page: usize,
     active_panel: ActiveHudPanel,
     toast_message: String,
     net_tx: Option<mpsc::UnboundedSender<ClientMessage>>,
@@ -133,6 +134,7 @@ impl ForgeClientApp {
             archetype,
             books,
             book_index: 0,
+            book_page: 0,
             active_panel: ActiveHudPanel::None,
             toast_message: "PRESS [B] FOR LORE BOOKS | [C] FOR 6-STATS | RIGHT-DRAG LOOK".into(),
             net_tx,
@@ -317,7 +319,7 @@ impl ForgeClientApp {
 
         let current_book = if !self.books.is_empty() {
             let idx = self.book_index % self.books.len();
-            Some((idx, self.books.len(), &self.books[idx]))
+            Some((idx, self.books.len(), self.book_page, &self.books[idx]))
         } else {
             None
         };
@@ -457,10 +459,22 @@ impl ApplicationHandler for ForgeClientApp {
                         }
                         KeyCode::BracketRight if !self.books.is_empty() => {
                             self.book_index = (self.book_index + 1) % self.books.len();
+                            self.book_page = 0;
                         }
                         KeyCode::BracketLeft if !self.books.is_empty() => {
                             self.book_index =
                                 (self.book_index + self.books.len() - 1) % self.books.len();
+                            self.book_page = 0;
+                        }
+                        KeyCode::Period if !self.books.is_empty() => {
+                            let idx = self.book_index % self.books.len();
+                            let total = self.books[idx].pages.len();
+                            if self.book_page + 2 < total {
+                                self.book_page += 2;
+                            }
+                        }
+                        KeyCode::Comma if !self.books.is_empty() => {
+                            self.book_page = self.book_page.saturating_sub(2);
                         }
                         KeyCode::F1 => self.allocate_stat(StatKind::Strength),
                         KeyCode::F2 => self.allocate_stat(StatKind::Dexterity),

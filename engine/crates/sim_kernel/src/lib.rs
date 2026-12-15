@@ -799,6 +799,15 @@ mod tests {
             let manifest: WorldManifest =
                 serde_json::from_str(&raw).expect("parse WorldManifest JSON");
             assert!(manifest.entities.len() >= 20, "{} should have 20+ entities", region);
+            for book in &manifest.books {
+                assert!(
+                    book.pages.len() >= 10,
+                    "Region book '{}' in {} must have at least 10 pages (found {})",
+                    book.id,
+                    region,
+                    book.pages.len()
+                );
+            }
             let mut w = SimWorld::new();
             w.load_manifest(manifest);
             assert!(w.ecs.entity_count() >= 20);
@@ -808,5 +817,13 @@ mod tests {
             .expect("read lore books");
         let books: Vec<LoreBook> = serde_json::from_str(&books_raw).expect("parse LoreBook array");
         assert_eq!(books.len(), 25);
+        for book in &books {
+            assert!(
+                book.pages.len() >= 10,
+                "Lore book '{}' must have at least 10 pages (found {})",
+                book.id,
+                book.pages.len()
+            );
+        }
     }
 }

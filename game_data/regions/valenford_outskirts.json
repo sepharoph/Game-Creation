@@ -1,240 +1,608 @@
 {
   "world_name": "Project Mythos (Working Title)",
   "region_name": "Valenford Outskirts & Highspire Sightline",
-  "start_hour": 10.0,
+  "start_hour": 10,
   "zones": [
     {
       "name": "Valenford Village Square",
       "kind": "SafeTown",
-      "center": [0.0, 0.0, 0.0],
-      "radius": 28.0,
+      "center": [
+        0,
+        0,
+        0
+      ],
+      "radius": 28,
       "controlling_castle": "Highspire Citadel",
-      "tax_rate_percent": 8.0
+      "tax_rate_percent": 8
     },
     {
       "name": "Redridge Iron Outcrop",
       "kind": "ContestedMine",
-      "center": [42.0, 0.0, -18.0],
-      "radius": 18.0,
+      "center": [
+        42,
+        0,
+        -18
+      ],
+      "radius": 18,
       "controlling_castle": "Highspire Citadel",
-      "tax_rate_percent": 0.0
+      "tax_rate_percent": 0
     }
   ],
   "entities": [
     {
       "name": "The Gilded Stag Tavern",
       "visual": "BuildingTavern",
-      "position": [-12.0, 3.0, -10.0],
-      "scale": [10.0, 6.0, 8.0],
-      "color_rgb": [0.58, 0.44, 0.30],
+      "position": [
+        -12,
+        3,
+        -10
+      ],
+      "scale": [
+        10,
+        6,
+        8
+      ],
+      "color_rgb": [
+        0.58,
+        0.44,
+        0.3
+      ],
       "routine": []
     },
     {
       "name": "Valenford Blacksmith Forge",
       "visual": "BuildingStoneHouse",
-      "position": [13.0, 2.5, -8.0],
-      "scale": [7.5, 5.0, 7.0],
-      "color_rgb": [0.46, 0.45, 0.44],
+      "position": [
+        13,
+        2.5,
+        -8
+      ],
+      "scale": [
+        7.5,
+        5,
+        7
+      ],
+      "color_rgb": [
+        0.46,
+        0.45,
+        0.44
+      ],
       "routine": []
     },
     {
       "name": "Guild Hall of the Dawn",
       "visual": "BuildingStoneHouse",
-      "position": [-14.0, 3.5, 11.0],
-      "scale": [9.0, 7.0, 9.0],
-      "color_rgb": [0.64, 0.62, 0.56],
+      "position": [
+        -14,
+        3.5,
+        11
+      ],
+      "scale": [
+        9,
+        7,
+        9
+      ],
+      "color_rgb": [
+        0.64,
+        0.62,
+        0.56
+      ],
       "routine": []
     },
     {
       "name": "Valenford Apothecary & Cottage",
       "visual": "BuildingStoneHouse",
-      "position": [12.0, 2.6, 10.5],
-      "scale": [7.0, 5.2, 6.5],
-      "color_rgb": [0.60, 0.54, 0.45],
+      "position": [
+        12,
+        2.6,
+        10.5
+      ],
+      "scale": [
+        7,
+        5.2,
+        6.5
+      ],
+      "color_rgb": [
+        0.6,
+        0.54,
+        0.45
+      ],
       "routine": []
     },
     {
       "name": "Merchant's Timber House",
       "visual": "BuildingStoneHouse",
-      "position": [-2.0, 2.4, 15.0],
-      "scale": [6.8, 4.8, 6.2],
-      "color_rgb": [0.55, 0.50, 0.42],
+      "position": [
+        -2,
+        2.4,
+        15
+      ],
+      "scale": [
+        6.8,
+        4.8,
+        6.2
+      ],
+      "color_rgb": [
+        0.55,
+        0.5,
+        0.42
+      ],
       "routine": []
     },
     {
       "name": "Highspire Citadel Spire (Distant Silhouette)",
       "visual": "CastleSpire",
-      "position": [0.0, 18.0, -68.0],
-      "scale": [18.0, 36.0, 18.0],
-      "color_rgb": [0.82, 0.80, 0.74],
+      "position": [
+        0,
+        18,
+        -68
+      ],
+      "scale": [
+        18,
+        36,
+        18
+      ],
+      "color_rgb": [
+        0.82,
+        0.8,
+        0.74
+      ],
       "routine": []
     },
     {
       "name": "Statue of Lord Vaelor (4,120 Years Ago)",
       "visual": "AncientStatue",
-      "position": [0.0, 2.2, -3.0],
-      "scale": [1.8, 4.4, 1.8],
-      "color_rgb": [0.72, 0.72, 0.70],
+      "position": [
+        0,
+        2.2,
+        -3
+      ],
+      "scale": [
+        1.8,
+        4.4,
+        1.8
+      ],
+      "color_rgb": [
+        0.72,
+        0.72,
+        0.7
+      ],
       "routine": []
     },
     {
       "name": "Guild Treasury Physical Safe",
       "visual": "PhysicalSafe",
-      "position": [-10.5, 0.6, 11.0],
-      "scale": [1.2, 1.1, 1.2],
-      "color_rgb": [0.78, 0.64, 0.24],
+      "position": [
+        -10.5,
+        0.6,
+        11
+      ],
+      "scale": [
+        1.2,
+        1.1,
+        1.2
+      ],
+      "color_rgb": [
+        0.78,
+        0.64,
+        0.24
+      ],
       "routine": []
     },
     {
       "name": "Contested Iron Ore Vein",
       "visual": "OreVein",
-      "position": [36.0, 1.1, -14.0],
-      "scale": [2.8, 2.2, 2.6],
-      "color_rgb": [0.36, 0.38, 0.44],
+      "position": [
+        36,
+        1.1,
+        -14
+      ],
+      "scale": [
+        2.8,
+        2.2,
+        2.6
+      ],
+      "color_rgb": [
+        0.36,
+        0.38,
+        0.44
+      ],
       "routine": []
     },
     {
       "name": "Redridge Rich Silver-Iron Vein",
       "visual": "OreVein",
-      "position": [46.5, 1.3, -22.5],
-      "scale": [3.2, 2.6, 2.9],
-      "color_rgb": [0.44, 0.48, 0.56],
+      "position": [
+        46.5,
+        1.3,
+        -22.5
+      ],
+      "scale": [
+        3.2,
+        2.6,
+        2.9
+      ],
+      "color_rgb": [
+        0.44,
+        0.48,
+        0.56
+      ],
       "routine": []
     },
     {
       "name": "Blacksmith Torin",
       "visual": "TownNpc",
-      "position": [9.0, 0.9, -6.0],
-      "scale": [0.8, 1.8, 0.8],
-      "color_rgb": [0.72, 0.36, 0.24],
+      "position": [
+        9,
+        0.9,
+        -6
+      ],
+      "scale": [
+        0.8,
+        1.8,
+        0.8
+      ],
+      "color_rgb": [
+        0.72,
+        0.36,
+        0.24
+      ],
       "routine": [
-        { "start_hour": 6.0, "label": "Open the Forge", "target_pos": [9.0, 0.9, -6.0] },
-        { "start_hour": 13.0, "label": "Inspect Statue Square", "target_pos": [3.0, 0.9, -1.0] },
-        { "start_hour": 19.0, "label": "Evening Ale at Gilded Stag", "target_pos": [-7.0, 0.9, -8.0] }
+        {
+          "start_hour": 6,
+          "label": "Open the Forge",
+          "target_pos": [
+            9,
+            0.9,
+            -6
+          ]
+        },
+        {
+          "start_hour": 13,
+          "label": "Inspect Statue Square",
+          "target_pos": [
+            3,
+            0.9,
+            -1
+          ]
+        },
+        {
+          "start_hour": 19,
+          "label": "Evening Ale at Gilded Stag",
+          "target_pos": [
+            -7,
+            0.9,
+            -8
+          ]
+        }
       ]
     },
     {
       "name": "Captain Elara (Town Guard)",
       "visual": "TownGuard",
-      "position": [4.0, 0.9, 6.0],
-      "scale": [0.85, 1.9, 0.85],
-      "color_rgb": [0.78, 0.78, 0.84],
+      "position": [
+        4,
+        0.9,
+        6
+      ],
+      "scale": [
+        0.85,
+        1.9,
+        0.85
+      ],
+      "color_rgb": [
+        0.78,
+        0.78,
+        0.84
+      ],
       "routine": [
-        { "start_hour": 0.0, "label": "Night Gate Watch", "target_pos": [18.0, 0.9, -2.0] },
-        { "start_hour": 8.0, "label": "Patrol Tavern Square", "target_pos": [-5.0, 0.9, 2.0] },
-        { "start_hour": 16.0, "label": "Guard Eastern Road", "target_pos": [20.0, 0.9, -8.0] }
+        {
+          "start_hour": 0,
+          "label": "Night Gate Watch",
+          "target_pos": [
+            18,
+            0.9,
+            -2
+          ]
+        },
+        {
+          "start_hour": 8,
+          "label": "Patrol Tavern Square",
+          "target_pos": [
+            -5,
+            0.9,
+            2
+          ]
+        },
+        {
+          "start_hour": 16,
+          "label": "Guard Eastern Road",
+          "target_pos": [
+            20,
+            0.9,
+            -8
+          ]
+        }
       ]
     },
     {
       "name": "Western Valley Pine",
       "visual": "TreePine",
-      "position": [-28.0, 4.2, -24.0],
-      "scale": [2.8, 8.4, 2.8],
-      "color_rgb": [0.18, 0.36, 0.19],
+      "position": [
+        -28,
+        4.2,
+        -24
+      ],
+      "scale": [
+        2.8,
+        8.4,
+        2.8
+      ],
+      "color_rgb": [
+        0.18,
+        0.36,
+        0.19
+      ],
       "routine": []
     },
     {
       "name": "Western Ridge Pine",
       "visual": "TreePine",
-      "position": [-36.0, 4.8, -12.0],
-      "scale": [3.2, 9.6, 3.2],
-      "color_rgb": [0.16, 0.34, 0.18],
+      "position": [
+        -36,
+        4.8,
+        -12
+      ],
+      "scale": [
+        3.2,
+        9.6,
+        3.2
+      ],
+      "color_rgb": [
+        0.16,
+        0.34,
+        0.18
+      ],
       "routine": []
     },
     {
       "name": "Dawnwood Border Pine",
       "visual": "TreePine",
-      "position": [-32.0, 3.8, 6.0],
-      "scale": [2.6, 7.6, 2.6],
-      "color_rgb": [0.20, 0.39, 0.21],
+      "position": [
+        -32,
+        3.8,
+        6
+      ],
+      "scale": [
+        2.6,
+        7.6,
+        2.6
+      ],
+      "color_rgb": [
+        0.2,
+        0.39,
+        0.21
+      ],
       "routine": []
     },
     {
       "name": "Southern Grove Pine",
       "visual": "TreePine",
-      "position": [-27.0, 4.5, 24.0],
-      "scale": [3.0, 9.0, 3.0],
-      "color_rgb": [0.17, 0.35, 0.18],
+      "position": [
+        -27,
+        4.5,
+        24
+      ],
+      "scale": [
+        3,
+        9,
+        3
+      ],
+      "color_rgb": [
+        0.17,
+        0.35,
+        0.18
+      ],
       "routine": []
     },
     {
       "name": "South Road Pine",
       "visual": "TreePine",
-      "position": [-14.0, 4.0, 29.0],
-      "scale": [2.7, 8.0, 2.7],
-      "color_rgb": [0.21, 0.40, 0.21],
+      "position": [
+        -14,
+        4,
+        29
+      ],
+      "scale": [
+        2.7,
+        8,
+        2.7
+      ],
+      "color_rgb": [
+        0.21,
+        0.4,
+        0.21
+      ],
       "routine": []
     },
     {
       "name": "Meadow Edge Pine",
       "visual": "TreePine",
-      "position": [6.0, 4.6, 28.0],
-      "scale": [3.1, 9.2, 3.1],
-      "color_rgb": [0.19, 0.38, 0.20],
+      "position": [
+        6,
+        4.6,
+        28
+      ],
+      "scale": [
+        3.1,
+        9.2,
+        3.1
+      ],
+      "color_rgb": [
+        0.19,
+        0.38,
+        0.2
+      ],
       "routine": []
     },
     {
       "name": "Southeast Foothill Pine",
       "visual": "TreePine",
-      "position": [22.0, 3.9, 25.0],
-      "scale": [2.6, 7.8, 2.6],
-      "color_rgb": [0.18, 0.37, 0.19],
+      "position": [
+        22,
+        3.9,
+        25
+      ],
+      "scale": [
+        2.6,
+        7.8,
+        2.6
+      ],
+      "color_rgb": [
+        0.18,
+        0.37,
+        0.19
+      ],
       "routine": []
     },
     {
       "name": "Highspire Approach Pine (West)",
       "visual": "TreePine",
-      "position": [-22.0, 4.4, -36.0],
-      "scale": [3.0, 8.8, 3.0],
-      "color_rgb": [0.16, 0.34, 0.19],
+      "position": [
+        -22,
+        4.4,
+        -36
+      ],
+      "scale": [
+        3,
+        8.8,
+        3
+      ],
+      "color_rgb": [
+        0.16,
+        0.34,
+        0.19
+      ],
       "routine": []
     },
     {
       "name": "Citadel Bluff Pine (West)",
       "visual": "TreePine",
-      "position": [-14.0, 5.0, -48.0],
-      "scale": [3.4, 10.0, 3.4],
-      "color_rgb": [0.15, 0.32, 0.18],
+      "position": [
+        -14,
+        5,
+        -48
+      ],
+      "scale": [
+        3.4,
+        10,
+        3.4
+      ],
+      "color_rgb": [
+        0.15,
+        0.32,
+        0.18
+      ],
       "routine": []
     },
     {
       "name": "Citadel Bluff Pine (East)",
       "visual": "TreePine",
-      "position": [16.0, 4.7, -45.0],
-      "scale": [3.2, 9.4, 3.2],
-      "color_rgb": [0.17, 0.35, 0.19],
+      "position": [
+        16,
+        4.7,
+        -45
+      ],
+      "scale": [
+        3.2,
+        9.4,
+        3.2
+      ],
+      "color_rgb": [
+        0.17,
+        0.35,
+        0.19
+      ],
       "routine": []
     },
     {
       "name": "North Mine Road Pine",
       "visual": "TreePine",
-      "position": [24.0, 3.6, -29.0],
-      "scale": [2.5, 7.2, 2.5],
-      "color_rgb": [0.20, 0.39, 0.20],
+      "position": [
+        24,
+        3.6,
+        -29
+      ],
+      "scale": [
+        2.5,
+        7.2,
+        2.5
+      ],
+      "color_rgb": [
+        0.2,
+        0.39,
+        0.2
+      ],
       "routine": []
     },
     {
       "name": "Redridge Trailhead Pine",
       "visual": "TreePine",
-      "position": [31.0, 4.1, 4.0],
-      "scale": [2.8, 8.2, 2.8],
-      "color_rgb": [0.18, 0.36, 0.19],
+      "position": [
+        31,
+        4.1,
+        4
+      ],
+      "scale": [
+        2.8,
+        8.2,
+        2.8
+      ],
+      "color_rgb": [
+        0.18,
+        0.36,
+        0.19
+      ],
       "routine": []
     },
     {
       "name": "Redridge Southern Ridge Pine",
       "visual": "TreePine",
-      "position": [41.0, 4.5, 9.0],
-      "scale": [3.0, 9.0, 3.0],
-      "color_rgb": [0.16, 0.33, 0.18],
+      "position": [
+        41,
+        4.5,
+        9
+      ],
+      "scale": [
+        3,
+        9,
+        3
+      ],
+      "color_rgb": [
+        0.16,
+        0.33,
+        0.18
+      ],
       "routine": []
     },
     {
       "name": "Redridge Overlook Pine",
       "visual": "TreePine",
-      "position": [52.0, 4.9, -6.0],
-      "scale": [3.3, 9.8, 3.3],
-      "color_rgb": [0.15, 0.32, 0.17],
+      "position": [
+        52,
+        4.9,
+        -6
+      ],
+      "scale": [
+        3.3,
+        9.8,
+        3.3
+      ],
+      "color_rgb": [
+        0.15,
+        0.32,
+        0.17
+      ],
       "routine": []
     }
   ],
@@ -246,16 +614,40 @@
       "era_years_ago": 4120,
       "region_tag": "Valenford",
       "quest_clue_tag": "vaelor_statue_inscription",
-      "body": "Four millennia before the Ten Castles stood, Vaelor forged the first boundary stone of the Golden Valley—and swore no crown should rule without the consent of steel."
+      "pages": [
+        "Long before the Ten Castles crowned the trade roads of Veldris, the Golden Valley knew neither banner nor border. Seven river clans quarreled over every shallow ford, burning each other's granaries whenever the autumn rains thinned. Above their petty fires, ancient dragons wheeled over the eastern ridges, casting cold shadows across fields where no harvest stayed safe for two summers.",
+        "From the archives of Silverglade, we watched those mortal seasons flicker like tallow candles. Yet in the year we mark as four thousand one hundred and twenty before the present reckoning, a smith named Vaelor stepped out of the ash-lands. He bore no silver circlet and claimed no noble house, only a soot-darkened hammer and forearms scarred white by ten thousand quenchings.",
+        "Men who saw him at the river parley swore Vaelor carried the stillness of deep granite. He summoned all seven clan chieftains to a bare limestone bluff overlooking the central ford--the very ridge where Highspire Citadel rises today. One condition governed his invitation: every lord had to leave his crown and war-banner in the mud below, bringing only his blade and his word.",
+        "Three chieftains laughed and came armed for slaughter; four came because winter had already stripped their storehouses bare. Vaelor did not duel the proudest warlord with vanity or flourish. Instead, he planted his iron anvil beside the spring, challenged the loudest chief to shatter a wagon-axle in one blow, and when the chief's bronze axe snapped, Vaelor welded the halves clean before sunset.",
+        "By week's end, the seven clans were hauling pale limestone blocks up the ridge side by side. Vaelor raised the first watchtower not to tax the valley, but to watch the dragon-haunted passes to the east. Hearthblood masons worked through sleet until mortar froze on their trowels, discovering for the first time that steel laid for shelter endures longer than steel swung in spite.",
+        "When the tower stood tall enough to catch the morning mist, Vaelor quarried a slab of river-blue slate from the lower shoals. He bound its corners with thick iron straps heated in a roaring pit, aided by early Solar Pyromancers whose mortal fire rivaled the dry lightning of summer. That slab became the Boundary Stone of Valenford, marking the first lawful ground of the valley.",
+        "Before seven hundred witnesses, Vaelor rested his scarred palm upon the cooling iron and spoke the words our Silverglade elders set down beside Queen Aerindel's older water-charters. He swore the First Oath aloud: 'No crown shall rule Veldris without the consent of steel.' The chieftains struck their shields in answer, binding sword to law and smith to town.",
+        "Many chroniclers among men ask why Vaelor refused the throne the clans pressed upon him that very winter. He told them a smith belongs beside the bellows, not behind velvet curtains where flatterers soften the temper of iron. He unpinned his leather apron, laid his war-hammer across the Boundary Stone, and left the valley's governance to a council of free townsmen.",
+        "At the thawing of the next snows, Lord Vaelor walked alone toward the smoking obsidian peaks on the eastern horizon. Scouts followed his tracks across the black scree for three days until sulfur fog swallowed both road and footprint. He left no tomb and no heir, yet every smith in the realm still names those fiery mountains Vaelor's Anvil.",
+        "Centuries later, when Valenford grew from timber palisade into a crossroads of guilds and caravans, master carvers raised the Weathered Statue of Lord Vaelor in Valenford Square. They cast him leaning upon his great hammer, eyes turned eastward toward the volcanic peaks. Four millennia of rain and lichen have softened his stone cloak and worn half the plinth's letters nearly smooth.",
+        "Yet the elder masons left a dry note in the Silverglade margins for careful readers. The true oath-key was never chiseled on the front face where kings and heralds boast. Walk to Valenford Square when the sun strikes straight overhead at high noon, and look beneath the left heel of Vaelor's statue--for noon strips the shadow from his iron boot and reveals what the stone remembers."
+      ]
     },
     {
       "id": "book_0002_frozen_pass_rumors",
       "title": "Letters From Karngard Before the Snows Sealed It",
-      "author": "Merchant Halvar",
+      "author": "Captain Halvar the Frostbound",
       "era_years_ago": 310,
       "region_tag": "Frostspire Hold",
       "quest_clue_tag": "expansion_01_frostspire_lore",
-      "body": "The northern pass beyond Karngard froze shut in a single night, yet travelers swear the frost-forges still glow beneath the glacier."
+      "pages": [
+        "Twelfth of Frostfall, Year -310. To Factor Bren of Valenford: The northern switchbacks remain clear, though the sleet cuts sideways off the ridges. My escort brought fourteen Stonekin ore-sleds through the toll-gate before dusk, with six Crown Marksmen riding point. Tell the guildhall our iron shipments will hold steady through midwinter if the timber-bridges stay braced.",
+        "Nineteenth of Frostfall. I rode up to Karngard's upper yard this morning to inspect the cold-forges inside Frostspire Hold. I have served twenty winters on mountain garrisons, Bren, and never seen fire burn pale blue like glacial ice. Stonekin hammer-masters and Draken Glacier Invokers work the same bellows up there, tempering blades that hum like tight bowstrings in the frost.",
+        "Twenty-Fourth of Frostfall. Something has shifted along the high peaks. Not a hawk or snow-crow has crossed the gorge in four days, and the wind died completely at noon. Old Durnwick teamsters call this quiet 'the lungs of the mountain holding breath.' Even the pack-mules refuse to drink from the glacier creek, stamping against their tethers until their shoes spark on stone.",
+        "Twenty-Eighth of Frostfall. Three supply wagons from Alderwatch are overdue past the lower marker. I sent Corporal Renn and a scout forward at first light to check the bridge pilings. By dusk only Renn's horse wandered back to the gatehouse, saddle empty, its mane braided stiff with hoarfrost despite clear skies above the timberline.",
+        "First of Deepwinter. The sky turned bone-white an hour after sundown--no clouds, no falling flakes, only a bitter dry haze sinking straight down from the summit. Boiled oil cracked our iron lantern-glasses before the watch could relight the wicks. From inside Frostspire Hold, the horn-blowers sounded the treble blast for rockfall, though the peaks stood dead still.",
+        "Second of Deepwinter, written by tallow stub in the gate-shed. Ice shelves above the northern canyon began groaning like breaking ship-hulls before dawn. The castellan ordered all southern traders and my escort down the gorge at once. I rallied forty riders, six Dwarf cart-drivers, and every spare mount we could saddle before the white mist reached the outer walls.",
+        "We never made the second switchback together. The pass beyond Karngard froze shut in a single night, faster than any avalanche I have witnessed. A sheet of pale fog rolled across the road and locked wagon wheels to cobbles in three breaths. Two horses beside my stirrup froze mid-stride, white rime crawling up their flanks while their riders threw themselves into the ditch.",
+        "I dragged two frostbitten marksmen over the southern shale ridge by their cloak-straps, leaving our pack-train, our silver-chest, and half my good company behind in that silent canyon. When my boots hit the dry scree on the south slope, my beard shattered like glass against my gorget. No man who breathed the heart of that mist came back out alive.",
+        "At dawn I crawled back to the ridge-lip above the old signal-cairn--the crag the couriers already call Halvar's Watch. Where the high road once wound toward Karngard, nothing remained but a sheer cliff of blue-veined ice sealing the valley from wall to wall. Not a bell, not a shout, not a chimney-plume broke the White Silence.",
+        "Yet I swear on my sword and my dead men's names what I saw before the cloud-deck dropped. Deep within the translucent belly of the glacier, far back inside the stone throat of Frostspire Hold, the cold-forges had not died. A steady blue glow pulsed beneath forty fathoms of frozen stone, feeding on frost as mortal hearths feed on coal.",
+        "Keep this packet sealed in your Valenford strongbox, Bren, and pay no heed to merchants who call Karngard a dead tomb. Glaciers crack in time, and seals grow brittle when the mountain wakes. If any bold company ever sees thaw-water running beneath Halvar's Watch, bid them climb for the eastern chimney-vent above the old toll-marker--whatever tends those blue fires is still waiting."
+      ]
     }
   ]
 }
