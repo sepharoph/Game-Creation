@@ -1,16 +1,17 @@
-# Engine Architecture Blueprint (Working Name: TBD)
+# Engine Architecture Blueprint — Hybrid UE5 Photorealistic Client + Open-Source Rust MMO & AI-Agent Engine
 
-> **Mission:** Build a **100% original, open-source, AI-Agent-Native 3D Game & MMO Engine** combining the realism and living-world simulation principles of modern open-world engines (ECS crowd routines, PBR dynamic day/night, seamless world streaming, high-FPS optimization) with authoritative multiplayer MMO networking—designed from day one for **fast, structured AI Agent-to-Engine and Agent-to-Agent communication**.
+> **Mission:** Deliver true ***GTA 6 × Lineage 2 × Lord of the Rings* photorealism** via an **Unreal Engine 5 (C++) Client** (Nanite, Lumen, Quixel Megascans medieval castles/forests, MetaHumans, World Partition, Mass Entity NPCs) driven by a **100% original, open-source MIT Rust MMO & AI-Agent-Native Backend** (`core_ecs`, `world_schema`, `sim_kernel`, 25,000-player `net_mmo`, and `agent_bus`).
 
 ---
 
-## 1. Core Language & Foundation (Recommended: Rust)
+## 1. Hybrid Architecture Split (Zero Vendor Lock-In, Maximum Visual Realism)
 
-**Why Rust is the optimal core language for this engine:**
-- **AI-Agent Velocity + Safety:** Compile-time memory safety and thread-safety catch crashes, race conditions, and MMO server security exploits immediately—allowing multiple AI agents to write engine subsystems and netcode rapidly without silent memory bugs.
-- **Native Zero-GC Performance:** Predictable frame times (no garbage-collection stutters during 100+ player Castle Sieges or crowded towns).
-- **Single Unified Toolchain (`cargo`):** Clean multi-crate workspace across **Windows (DX12/Vulkan)**, **Linux (Vulkan — X11/Wayland)**, and **macOS (Metal)** with automated 3-OS CI builds (`.github/workflows/ci.yml`) and effortless headless testing.
-- **Clean Open-Source Ownership:** 100% MIT / Apache-2.0 ecosystem with zero engine royalties or vendor lock-in.
+- **Unreal Engine 5 Client (`ue5_client/` + `Plugins/ForgeBridge/`):**
+  - Handles AAA photorealistic rendering (Lumen GI, Nanite geometry, volumetric clouds/fog, water, MetaHuman skeletal animations, Quixel Megascans medieval architecture & vast instanced forests).
+  - Handles native `Spacebar` jumping, toggleable 1st/3rd-person camera, **1–6 WoW skill bars**, **Enhanced Input full custom keybind UI**, **Graphics Scalability (`Low / Medium / High / Epic / Cinematic`)**, and the **Skyrim-style Two-Page 10+ Page Lore Book Reader**.
+  - Connects live over TCP/UDP via our open-source **`ForgeBridge` C++ Plugin** directly to our Rust `mmo_server` (`:8000`) and `agent_bus` (`:7777`).
+- **Open-Source Rust Backend (`engine/`, MIT Licensed):**
+  - **Zero-GC Authoritative MMO Engine:** All game rules, 6 permanent stats + 3-day reset quest, L2 Flag/Karma, Last Kingdom uniforms (Miner/Lumberjack/Skinner/Weaver), Physical Safes, Castle Taxes, 25,000-player multi-zone routing (`net_mmo`), and our **AI-Agent-Native Communication Bus (`agent_bus`)** live in clean, memory-safe Rust—keeping the backend completely decoupled from UE5.
 
 ---
 

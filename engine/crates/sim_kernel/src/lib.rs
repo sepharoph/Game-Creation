@@ -21,6 +21,8 @@ pub enum SimError {
     SafeZoneProtected(String),
     #[error("cannot mine while wearing {0:?}; equip MinersOutfit first")]
     MinerOutfitRequired(ProfessionUniform),
+    #[error("cannot chop trees while wearing {0:?}; equip LumberjackGear first")]
+    LumberjackGearRequired(ProfessionUniform),
     #[error("3-day stat reset quest not yet complete (completed days: {0}/3)")]
     ResetQuestIncomplete(u8),
     #[error("target is out of range ({distance:.1}m > {max_range:.1}m)")]
@@ -59,6 +61,7 @@ pub struct CharacterSheet {
     pub uniform: ProfessionUniform,
     pub pvp_state: PvpFlagState,
     pub ore_mined: u32,
+    pub lumber_chopped: u32,
     pub gold: u64,
     /// Progress on the mandatory 3-day "Pilgrimage of Unbinding" stat reset quest (0..=3).
     pub stat_reset_days_completed: u8,
@@ -96,6 +99,7 @@ impl CharacterSheet {
             uniform: ProfessionUniform::CombatArmor,
             pvp_state: PvpFlagState::Neutral,
             ore_mined: 0,
+            lumber_chopped: 0,
             gold: 100,
             stat_reset_days_completed: 0,
         }
@@ -366,6 +370,7 @@ impl SimWorld {
             vis.color_rgb = match uniform {
                 ProfessionUniform::CombatArmor => [0.22, 0.48, 0.86],
                 ProfessionUniform::MinersOutfit => [0.78, 0.56, 0.22],
+                ProfessionUniform::LumberjackGear => [0.68, 0.24, 0.20],
                 ProfessionUniform::SkinnersGear => [0.46, 0.34, 0.22],
                 ProfessionUniform::BlacksmithApron => [0.32, 0.28, 0.30],
                 ProfessionUniform::WeaversRobes => [0.68, 0.62, 0.82],
@@ -385,6 +390,19 @@ impl SimWorld {
         }
         sheet.ore_mined += 1;
         Ok(sheet.ore_mined)
+    }
+
+    /// Perform a Lumberjack chopping action in vast forests — requires equipping LumberjackGear!
+    pub fn attempt_chop_lumber(&mut self, entity: EntityId) -> Result<u32, SimError> {
+        let sheet = self
+            .ecs
+            .get_mut::<CharacterSheet>(entity)
+            .ok_or(SimError::EntityNotFound(entity))?;
+        if sheet.uniform != ProfessionUniform::LumberjackGear {
+            return Err(SimError::LumberjackGearRequired(sheet.uniform));
+        }
+        sheet.lumber_chopped += 1;
+        Ok(sheet.lumber_chopped)
     }
 
     /// Apply a Lineage 2–style open-world PvP attack (enforcing strict Safe Towns & Karma).
@@ -758,6 +776,12 @@ mod tests {
         assert!(world.attempt_mine(miner).is_err());
         world.equip_uniform(miner, ProfessionUniform::MinersOutfit).unwrap();
         assert_eq!(world.attempt_mine(miner).unwrap(), 1);
+
+        // Cannot chop lumber in MinersOutfit — must equip LumberjackGear!
+        assert!(world.attempt_chop_lumber(miner).is_err());
+        world.equip_uniform(miner, ProfessionUniform::LumberjackGear).unwrap();
+        assert_eq!(world.attempt_chop_lumber(miner).unwrap(), 1);
+        world.equip_uniform(miner, ProfessionUniform::MinersOutfit).unwrap();
 
         // Killing unflagged miner in wilderness makes raider Chaotic (Red) with Karma & drop risk
         let state = world.apply_pvp_attack(raider, miner, true, false).unwrap();

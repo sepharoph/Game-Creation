@@ -1,0 +1,30 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "1.0.0",
+	"FriendlyName": "ForgeBridge",
+	"Description": "Open-source MIT plugin bridging Unreal Engine 5.5 to the Rust Authoritative Multi-Zone MMO Server & AI-Agent World Data.",
+	"Category": "Networking",
+	"CreatedBy": "Veldris Open Forge",
+	"CreatedByURL": "https://github.com/veldris-open-forge",
+	"DocsURL": "",
+	"MarketplaceURL": "",
+	"SupportURL": "",
+	"CanContainContent": true,
+	"IsBetaVersion": false,
+	"IsExperimentalVersion": false,
+	"Installed": false,
+	"Modules": [
+		{
+			"Name": "ForgeBridge",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "EnhancedInput",
+			"Enabled": true
+		}
+	]
+}

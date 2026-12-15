@@ -124,6 +124,7 @@ impl Default for PvpFlagState {
 pub enum ProfessionUniform {
     CombatArmor,
     MinersOutfit,
+    LumberjackGear,
     SkinnersGear,
     BlacksmithApron,
     WeaversRobes,

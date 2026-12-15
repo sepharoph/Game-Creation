@@ -1,0 +1,395 @@
+// Copyright Veldris Open Forge. MIT License.
+
+#include "ForgePlayerCharacter.h"
+#include "ForgeBridgeModule.h"
+#include "ForgeMmoSubsystem.h"
+
+#include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/InputComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/GameInstance.h"
+#include "Engine/LocalPlayer.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/Controller.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/SpringArmComponent.h"
+
+AForgePlayerCharacter::AForgePlayerCharacter()
+{
+	PrimaryActorTick.bCanEverTick = true;
+
+	GetCapsuleComponent()->InitCapsuleSize(42.0f, 96.0f);
+
+	// Third-person default: character rotates toward movement direction, camera orbits freely.
+	bUseControllerRotationPitch = false;
+	bUseControllerRotationYaw = false;
+	bUseControllerRotationRoll = false;
+
+	UCharacterMovementComponent* MoveComp = GetCharacterMovement();
+	MoveComp->bOrientRotationToMovement = true;
+	MoveComp->RotationRate = FRotator(0.0f, 540.0f, 0.0f);
+	MoveComp->JumpZVelocity = 560.0f;
+	MoveComp->AirControl = 0.35f;
+	MoveComp->MaxWalkSpeed = 520.0f;
+	MoveComp->MinAnalogWalkSpeed = 20.0f;
+	MoveComp->BrakingDecelerationWalking = 2000.0f;
+	MoveComp->BrakingDecelerationFalling = 1500.0f;
+
+	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
+	CameraBoom->SetupAttachment(RootComponent);
+	CameraBoom->TargetArmLength = DefaultThirdPersonArmLength;
+	CameraBoom->SocketOffset = ThirdPersonSocketOffset;
+	CameraBoom->bUsePawnControlRotation = true;
+	CameraBoom->bEnableCameraLag = true;
+	CameraBoom->CameraLagSpeed = 12.0f;
+
+	FollowCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FollowCamera"));
+	FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
+	FollowCamera->bUsePawnControlRotation = false;
+
+	DesiredArmLength = DefaultThirdPersonArmLength;
+	LastThirdPersonArmLength = DefaultThirdPersonArmLength;
+}
+
+void AForgePlayerCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+
+	DesiredArmLength = DefaultThirdPersonArmLength;
+	LastThirdPersonArmLength = DefaultThirdPersonArmLength;
+
+	if (CameraBoom)
+	{
+		CameraBoom->TargetArmLength = DesiredArmLength;
+		CameraBoom->SocketOffset = ThirdPersonSocketOffset;
+	}
+
+	if (APlayerController* PC = Cast<APlayerController>(Controller))
+	{
+		if (UEnhancedInputLocalPlayerSubsystem* InputSubsystem =
+			ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
+		{
+			if (DefaultMappingContext)
+			{
+				InputSubsystem->AddMappingContext(DefaultMappingContext, 0);
+			}
+		}
+	}
+}
+
+void AForgePlayerCharacter::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+	// Smoothly interpolate Third-Person <-> First-Person zoom arm & socket offset.
+	if (CameraBoom)
+	{
+		const float TargetLen = bIsFirstPerson ? 0.0f : DesiredArmLength;
+		CameraBoom->TargetArmLength = FMath::FInterpTo(CameraBoom->TargetArmLength, TargetLen, DeltaTime, ZoomInterpSpeed);
+
+		const FVector TargetOffset = bIsFirstPerson ? FirstPersonSocketOffset : ThirdPersonSocketOffset;
+		CameraBoom->SocketOffset = FMath::VInterpTo(CameraBoom->SocketOffset, TargetOffset, DeltaTime, ZoomInterpSpeed);
+	}
+
+	// Throttled authoritative movement sync to the Rust MMO server.
+	if (bAutoSyncMmoMovement && IsLocallyControlled())
+	{
+		TimeSinceLastMmoSync += DeltaTime;
+		if (TimeSinceLastMmoSync >= MmoSyncIntervalSeconds)
+		{
+			TimeSinceLastMmoSync = 0.0f;
+			SyncMovementToMmoServer(false);
+		}
+	}
+}
+
+void AForgePlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+{
+	Super::SetupPlayerInputComponent(PlayerInputComponent);
+
+	if (UEnhancedInputComponent* EnhancedInput = Cast<UEnhancedInputComponent>(PlayerInputComponent))
+	{
+		if (JumpAction)
+		{
+			EnhancedInput->BindAction(JumpAction, ETriggerEvent::Started, this, &ACharacter::Jump);
+			EnhancedInput->BindAction(JumpAction, ETriggerEvent::Completed, this, &ACharacter::StopJumping);
+		}
+
+		if (MoveAction)
+		{
+			EnhancedInput->BindAction(MoveAction, ETriggerEvent::Triggered, this, &AForgePlayerCharacter::HandleMove);
+		}
+
+		if (LookAction)
+		{
+			EnhancedInput->BindAction(LookAction, ETriggerEvent::Triggered, this, &AForgePlayerCharacter::HandleLook);
+		}
+
+		if (ZoomAction)
+		{
+			EnhancedInput->BindAction(ZoomAction, ETriggerEvent::Triggered, this, &AForgePlayerCharacter::HandleZoom);
+		}
+
+		if (ToggleCameraAction)
+		{
+			EnhancedInput->BindAction(ToggleCameraAction, ETriggerEvent::Started, this, &AForgePlayerCharacter::ToggleFirstThirdPerson);
+		}
+	}
+
+	// Zero-config fallback bindings so Spacebar Jump, WASD, Mouse Look, Scroll Zoom, and V Toggle
+	// work immediately before Enhanced Input DataAssets are assigned in a Blueprint subclass.
+	if (PlayerInputComponent)
+	{
+		if (!JumpAction)
+		{
+			PlayerInputComponent->BindAction(TEXT("Jump"), IE_Pressed, this, &ACharacter::Jump);
+			PlayerInputComponent->BindAction(TEXT("Jump"), IE_Released, this, &ACharacter::StopJumping);
+		}
+
+		if (!ToggleCameraAction)
+		{
+			PlayerInputComponent->BindAction(TEXT("ToggleCameraPerspective"), IE_Pressed, this, &AForgePlayerCharacter::ToggleFirstThirdPerson);
+		}
+
+		if (!MoveAction)
+		{
+			PlayerInputComponent->BindAxis(TEXT("MoveForward"), this, &AForgePlayerCharacter::LegacyMoveForward);
+			PlayerInputComponent->BindAxis(TEXT("MoveRight"), this, &AForgePlayerCharacter::LegacyMoveRight);
+		}
+
+		if (!LookAction)
+		{
+			PlayerInputComponent->BindAxis(TEXT("Turn"), this, &APawn::AddControllerYawInput);
+			PlayerInputComponent->BindAxis(TEXT("LookUp"), this, &APawn::AddControllerPitchInput);
+		}
+
+		if (!ZoomAction)
+		{
+			PlayerInputComponent->BindAxis(TEXT("CameraZoom"), this, &AForgePlayerCharacter::LegacyCameraZoom);
+		}
+	}
+}
+
+void AForgePlayerCharacter::HandleMove(const FInputActionValue& Value)
+{
+	const FVector2D MovementVector = Value.Get<FVector2D>();
+	ApplyMovementInput(MovementVector.Y, MovementVector.X);
+}
+
+void AForgePlayerCharacter::HandleLook(const FInputActionValue& Value)
+{
+	const FVector2D LookAxisVector = Value.Get<FVector2D>();
+	if (Controller != nullptr)
+	{
+		AddControllerYawInput(LookAxisVector.X);
+		AddControllerPitchInput(LookAxisVector.Y);
+	}
+}
+
+void AForgePlayerCharacter::HandleZoom(const FInputActionValue& Value)
+{
+	AdjustCameraZoom(Value.Get<float>());
+}
+
+void AForgePlayerCharacter::LegacyMoveForward(float Value)
+{
+	if (!FMath::IsNearlyZero(Value))
+	{
+		ApplyMovementInput(Value, 0.0f);
+	}
+}
+
+void AForgePlayerCharacter::LegacyMoveRight(float Value)
+{
+	if (!FMath::IsNearlyZero(Value))
+	{
+		ApplyMovementInput(0.0f, Value);
+	}
+}
+
+void AForgePlayerCharacter::LegacyCameraZoom(float Value)
+{
+	if (!FMath::IsNearlyZero(Value))
+	{
+		AdjustCameraZoom(Value);
+	}
+}
+
+void AForgePlayerCharacter::ApplyMovementInput(float ForwardAxis, float RightAxis)
+{
+	if (Controller == nullptr)
+	{
+		return;
+	}
+
+	const FRotator ControlRot = Controller->GetControlRotation();
+	const FRotator YawRot(0.0f, ControlRot.Yaw, 0.0f);
+
+	const FVector ForwardDir = FRotationMatrix(YawRot).GetUnitAxis(EAxis::X);
+	const FVector RightDir = FRotationMatrix(YawRot).GetUnitAxis(EAxis::Y);
+
+	if (!FMath::IsNearlyZero(ForwardAxis))
+	{
+		AddMovementInput(ForwardDir, ForwardAxis);
+	}
+	if (!FMath::IsNearlyZero(RightAxis))
+	{
+		AddMovementInput(RightDir, RightAxis);
+	}
+}
+
+void AForgePlayerCharacter::AdjustCameraZoom(float WheelDelta)
+{
+	if (FMath::IsNearlyZero(WheelDelta))
+	{
+		return;
+	}
+
+	// Positive scroll wheel zooms IN (reduces arm length); negative zooms OUT.
+	if (bIsFirstPerson)
+	{
+		if (WheelDelta < 0.0f)
+		{
+			DesiredArmLength = FMath::Clamp(MinThirdPersonArmLength, MinThirdPersonArmLength, MaxThirdPersonArmLength);
+			LastThirdPersonArmLength = DesiredArmLength;
+			SetFirstPersonMode(false);
+		}
+		return;
+	}
+
+	const float NextLength = DesiredArmLength - (WheelDelta * ZoomStepSize);
+	if (NextLength <= FirstPersonSnapThreshold)
+	{
+		SetFirstPersonMode(true);
+	}
+	else
+	{
+		DesiredArmLength = FMath::Clamp(NextLength, MinThirdPersonArmLength, MaxThirdPersonArmLength);
+		LastThirdPersonArmLength = DesiredArmLength;
+	}
+}
+
+void AForgePlayerCharacter::ToggleFirstThirdPerson()
+{
+	SetFirstPersonMode(!bIsFirstPerson);
+}
+
+void AForgePlayerCharacter::SetFirstPersonMode(bool bEnableFirstPerson)
+{
+	if (bIsFirstPerson == bEnableFirstPerson)
+	{
+		return;
+	}
+
+	bIsFirstPerson = bEnableFirstPerson;
+
+	if (bIsFirstPerson)
+	{
+		if (DesiredArmLength >= MinThirdPersonArmLength)
+		{
+			LastThirdPersonArmLength = DesiredArmLength;
+		}
+		DesiredArmLength = 0.0f;
+
+		if (CameraBoom)
+		{
+			CameraBoom->bDoCollisionTest = false;
+			CameraBoom->bEnableCameraLag = false;
+		}
+
+		bUseControllerRotationYaw = true;
+		if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+		{
+			MoveComp->bOrientRotationToMovement = false;
+		}
+
+		ApplyFirstPersonVisibility(true);
+	}
+	else
+	{
+		DesiredArmLength = FMath::Clamp(LastThirdPersonArmLength, MinThirdPersonArmLength, MaxThirdPersonArmLength);
+
+		if (CameraBoom)
+		{
+			CameraBoom->bDoCollisionTest = true;
+			CameraBoom->bEnableCameraLag = true;
+		}
+
+		bUseControllerRotationYaw = false;
+		if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+		{
+			MoveComp->bOrientRotationToMovement = true;
+		}
+
+		ApplyFirstPersonVisibility(false);
+	}
+
+	OnCameraPerspectiveChanged(bIsFirstPerson);
+	OnPerspectiveChanged.Broadcast(bIsFirstPerson);
+}
+
+void AForgePlayerCharacter::RegisterMetaHumanMeshes(
+	USkeletalMeshComponent* BodyMesh,
+	USkeletalMeshComponent* FaceMesh,
+	USkeletalMeshComponent* HairMesh)
+{
+	MetaHumanBodyMesh = BodyMesh;
+	MetaHumanFaceMesh = FaceMesh;
+	MetaHumanHairMesh = HairMesh;
+
+	ApplyFirstPersonVisibility(bIsFirstPerson);
+	OnMetaHumanRigBound();
+}
+
+void AForgePlayerCharacter::ApplyFirstPersonVisibility(bool bHideHead)
+{
+	if (!bHideHeadInFirstPerson)
+	{
+		return;
+	}
+
+	if (MetaHumanFaceMesh)
+	{
+		MetaHumanFaceMesh->SetOwnerNoSee(bHideHead);
+	}
+	if (MetaHumanHairMesh)
+	{
+		MetaHumanHairMesh->SetOwnerNoSee(bHideHead);
+	}
+}
+
+UForgeMmoSubsystem* AForgePlayerCharacter::GetMmoSubsystem() const
+{
+	if (const UGameInstance* GI = GetGameInstance())
+	{
+		return GI->GetSubsystem<UForgeMmoSubsystem>();
+	}
+	return nullptr;
+}
+
+bool AForgePlayerCharacter::SyncMovementToMmoServer(bool bForceSend)
+{
+	UForgeMmoSubsystem* Mmo = GetMmoSubsystem();
+	if (!Mmo || !Mmo->IsConnected() || !Mmo->HasJoined())
+	{
+		return false;
+	}
+
+	const FVector CurrentLoc = GetActorLocation();
+	const float CurrentYaw = GetActorRotation().Yaw;
+
+	const bool bMoved = FVector::DistSquared(CurrentLoc, LastSyncedLocation) > 4.0f;
+	const bool bTurned = FMath::Abs(FMath::FindDeltaAngleDegrees(CurrentYaw, LastSyncedYaw)) > 1.0f;
+
+	if (!bForceSend && !bMoved && !bTurned)
+	{
+		return false;
+	}
+
+	LastSyncedLocation = CurrentLoc;
+	LastSyncedYaw = CurrentYaw;
+	return Mmo->SendMoveInputFromUnreal(CurrentLoc, CurrentYaw);
+}

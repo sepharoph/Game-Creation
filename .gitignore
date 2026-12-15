@@ -13,6 +13,16 @@
 /game_data/assets/sky/
 /game_data/assets/models/
 
+# Unreal Engine 5 build & editor artifacts
+/ue5_client/Binaries/
+/ue5_client/DerivedDataCache/
+/ue5_client/Intermediate/
+/ue5_client/Saved/
+/ue5_client/Plugins/*/Binaries/
+/ue5_client/Plugins/*/Intermediate/
+/ue5_client/*.sln
+/ue5_client/.vs/
+
 # OS & Editor clutter
 .DS_Store
 Thumbs.db

@@ -12,10 +12,9 @@
 - **Setting & Era:** Grounded mythic high fantasy in a medieval/ancient timeline (swords, sorcery, ancient kingdoms, epic conflicts—*no* futuristic sci-fi or cyberpunk).
 - **Perspective & Camera:** **3D** with player-selectable **Third-Person and First-Person view** (toggleable / smooth zoom between over-the-shoulder/third-person and first-person).
 - **Fidelity & Performance Target:** **GTA 6–caliber realism, living world immersion, and frame-rate optimization** combined with the **large-scale multiplayer world & siege performance** of *Lineage 2* and *World of Warcraft* (PBR realism, seamless open-world streaming, NPC daily routines, aggressive LOD/culling & spatial networking for high-player-count cities and castle sieges).
-- **Tech Stack / Engine (Custom Open-Source, AI-Agent-Native 3D Engine):**
-  - **100% Original & Open-Source (MIT / Apache-2.0):** Custom engine architecture inspired by the best principles of modern open-world engines (ECS crowd simulation, seamless world streaming, PBR lighting/day-night realism, weighted physics/animation, and high-scale authoritative MMO networking).
-  - **AI-Agent-Native Architecture:** Built from day one with **streamlined structured I/O** (declarative plain-text world/asset schemas, headless deterministic simulation mode, live engine telemetry/query API, and a fast **Agent-to-Agent & Agent-to-Engine communication bus**) so multiple AI agents can build, test, balance, optimize, and coordinate rapidly inside the engine.
-  - *Core implementation language (C++20 vs. Rust) and modular architecture to be finalized in `ENGINE_ARCHITECTURE.md`.*
+- **Tech Stack / Engine (Hybrid Architecture — Unreal Engine 5 Client + Open-Source Rust MMO & AI-Agent Backend):**
+  - **Photorealistic 3D Client (Unreal Engine 5 C++):** Delivers true *GTA 6 × Lineage 2 × Lord of the Rings* fidelity via Nanite, Lumen, World Partition, Quixel Megascans medieval stone/forests, MetaHuman rigged characters, skeletal animation, Enhanced Input custom keybinds, 1–6 WoW skill bars, and built-in scalability (`Low` → `Cinematic`)—while retaining **100% IP ownership of the game** (free to develop; Epic's 5% royalty only applies after \$1M gross revenue).
+  - **Custom Open-Source Rust MMO & AI-Agent Brain (`engine/`, MIT Licensed):** Houses all authoritative world logic (`core_ecs`, `sim_kernel`, `world_schema`), 25,000-player multi-zone networking (`net_mmo`), and our **AI-Agent-Native I/O & Agent-to-Agent Communication Bus (`agent_bus`)** connected to Unreal Engine 5 through our open-source `ForgeBridge` C++ plugin.
 
 ---
 
@@ -182,9 +181,10 @@
     - **Uniform & Tools Requirement (*Last Kingdom* Heritage):** Anyone who equips the required **job uniform and tools** can perform and level up that profession (creating strong visual identity in towns and genuine open-world PvP risk when gathering outside combat armor).
     - **Tactile Gathering → Crafting Pipelines:**
       - **Mining** *(Miner's Outfit + Pickaxe)* → **Blacksmithing** *(Smith's Apron + Hammer)* — heavy armor & metal weapons.
+      - **Lumberjack** *(Lumberjack's Uniform + Axe)* → **Carpentry / Bowyery / Siege-Craft** — harvesting timber across **vast open-world forests** (around *Thornwatch / Elowen Reach*, *Valenford*, and northern timberlands) to craft bows/greatbows, staves, player housing, bookshelves, and siege equipment.
       - **Skinning** *(Skinner's Gear + Knife)* → **Leatherworking** — light/medium armor, cloaks, quivers & leather goods.
       - **Cloth / Fiber Gathering** *(tiered cloth similar to classic WoW)* → **Weaving** *(Weaver's Uniform + Tools)* — caster robes, vestments, pouches & banners.
-      - Parallel open pipelines for remaining crafts (e.g., Woodcutting/Bowyery, Herbalism/Alchemy, Jewelcrafting/Enchanting)—all leveled by practice with their matching uniforms & tools.
+      - Parallel open pipelines for remaining crafts (e.g., Herbalism/Alchemy, Jewelcrafting/Enchanting)—all leveled by practice with their matching uniforms & tools.
     - Racial passives may offer subtle situational perks (e.g., ore/herb yield flavor), but **any race** can master any or all professions.
   - *Enchanting/glow rules and world-boss drop tables TBD.*
 - **Mining & Gathering (*Last Kingdom* Signature System):**

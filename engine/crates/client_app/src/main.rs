@@ -825,6 +825,7 @@ fn uniform_color(u: ProfessionUniform) -> [f32; 3] {
     match u {
         ProfessionUniform::CombatArmor => [0.26, 0.50, 0.86],
         ProfessionUniform::MinersOutfit => [0.84, 0.62, 0.24],
+        ProfessionUniform::LumberjackGear => [0.74, 0.26, 0.22],
         ProfessionUniform::SkinnersGear => [0.50, 0.36, 0.24],
         ProfessionUniform::BlacksmithApron => [0.36, 0.32, 0.34],
         ProfessionUniform::WeaversRobes => [0.70, 0.64, 0.84],
