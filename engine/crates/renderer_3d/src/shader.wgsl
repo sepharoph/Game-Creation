@@ -1,52 +1,76 @@
-// Forge Engine Milestone 3 Shader — PBR-Inspired Lighting, Slope/Elevation Highland Terrain,
-// Specular Highlights, Sky Fresnel Rim & L2 x LOTR Atmospheric Distance Haze
+// Forge Engine Path B PBR Shader:
+//   - Real 2048x2048 Directional 3x3 PCF Soft Shadow Mapping
+//   - 512x512 Albedo + Roughness + Tangent-Space Normal Map Texture2DArray Sampling
+//   - Multi-Biome Blended Highland Terrain (Grass, Cobblestone Plaza, Alpine Cliffs, Chalk Bluff, Dirt Road)
+//   - GGX/Blinn PBR Specular, Sky Hemisphere IBL, Atmospheric Horizon Haze & ACES Filmic Tone Mapping
 
 struct CameraUniform {
     view_proj: mat4x4<f32>,
+    light_view_proj: mat4x4<f32>,
     camera_pos: vec4<f32>,
     sun_dir: vec4<f32>,
     sun_color: vec4<f32>,
-    sky_ambient: vec4<f32>,
+    sky_zenith: vec4<f32>,
+    sky_horizon: vec4<f32>,
 };
 
-@group(0) @binding(0)
-var<uniform> camera: CameraUniform;
+@group(0) @binding(0) var<uniform> camera: CameraUniform;
+@group(0) @binding(1) var mat_albedo: texture_2d_array<f32>;
+@group(0) @binding(2) var mat_normal: texture_2d_array<f32>;
+@group(0) @binding(3) var mat_sampler: sampler;
+@group(0) @binding(4) var shadow_map: texture_depth_2d;
+@group(0) @binding(5) var shadow_sampler: sampler_comparison;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
-    @location(2) local_tint: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) local_tint: vec3<f32>,
+    @location(4) mat_layer: f32,
 };
 
 struct InstanceInput {
-    @location(3) model_pos: vec3<f32>,
-    @location(4) model_scale: vec3<f32>,
-    @location(5) yaw: f32,
-    @location(6) color: vec3<f32>,
-    @location(7) flags: f32, // 1.0 = highland terrain procedural biome blend, 0.0 = standard prop/mesh
+    @location(5) model_pos: vec3<f32>,
+    @location(6) model_scale: vec3<f32>,
+    @location(7) yaw: f32,
+    @location(8) color: vec3<f32>,
+    @location(9) flags: f32, // 1.0 = highland terrain, 0.0 = standard prop/mesh
 };
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) world_normal: vec3<f32>,
-    @location(1) base_color: vec3<f32>,
-    @location(2) world_pos: vec3<f32>,
-    @location(3) flags: f32,
+    @location(1) world_pos: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) tint: vec3<f32>,
+    @location(4) mat_layer: f32,
+    @location(5) flags: f32,
+    @location(6) light_clip_pos: vec4<f32>,
 };
 
-@vertex
-fn vs_main(v: VertexInput, inst: InstanceInput) -> VertexOutput {
+fn compute_world(v: VertexInput, inst: InstanceInput) -> vec3<f32> {
     let c = cos(inst.yaw);
     let s = sin(inst.yaw);
-
     let scaled = v.position * inst.model_scale;
     let rotated = vec3<f32>(
         scaled.x * c + scaled.z * s,
         scaled.y,
         -scaled.x * s + scaled.z * c
     );
-    let world_pos = rotated + inst.model_pos;
+    return rotated + inst.model_pos;
+}
 
+@vertex
+fn vs_shadow(v: VertexInput, inst: InstanceInput) -> @builtin(position) vec4<f32> {
+    let world_pos = compute_world(v, inst);
+    return camera.light_view_proj * vec4<f32>(world_pos, 1.0);
+}
+
+@vertex
+fn vs_main(v: VertexInput, inst: InstanceInput) -> VertexOutput {
+    let c = cos(inst.yaw);
+    let s = sin(inst.yaw);
+    let world_pos = compute_world(v, inst);
     let rot_normal = normalize(vec3<f32>(
         v.normal.x * c + v.normal.z * s,
         v.normal.y,
@@ -56,59 +80,129 @@ fn vs_main(v: VertexInput, inst: InstanceInput) -> VertexOutput {
     var out: VertexOutput;
     out.clip_position = camera.view_proj * vec4<f32>(world_pos, 1.0);
     out.world_normal = rot_normal;
-    out.base_color = inst.color * v.local_tint;
     out.world_pos = world_pos;
+    out.uv = v.uv;
+    out.tint = inst.color * v.local_tint;
+    out.mat_layer = v.mat_layer;
     out.flags = inst.flags;
+    out.light_clip_pos = camera.light_view_proj * vec4<f32>(world_pos + rot_normal * 0.14, 1.0);
     return out;
+}
+
+fn sample_pcf_shadow(light_clip: vec4<f32>) -> f32 {
+    let ndc = light_clip.xyz / light_clip.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (uv.x < 0.01 || uv.x > 0.99 || uv.y < 0.01 || uv.y > 0.99 || ndc.z < 0.0 || ndc.z > 1.0) {
+        return 1.0;
+    }
+    let texel = 1.0 / 2048.0;
+    let bias = 0.0018;
+    var vis = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            vis += textureSampleCompare(
+                shadow_map,
+                shadow_sampler,
+                uv + vec2<f32>(f32(x), f32(y)) * texel,
+                ndc.z - bias
+            );
+        }
+    }
+    return vis / 9.0;
+}
+
+fn perturb_normal(n: vec3<f32>, map_n: vec3<f32>, strength: f32) -> vec3<f32> {
+    let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.y) > 0.95);
+    let t = normalize(cross(up, n));
+    let b = cross(n, t);
+    let local = normalize(vec3<f32>(map_n.x * strength, map_n.y * strength, map_n.z));
+    return normalize(t * local.x + b * local.y + n * local.z);
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let n = normalize(in.world_normal);
+    let base_n = normalize(in.world_normal);
     let l = normalize(camera.sun_dir.xyz);
     let v = normalize(camera.camera_pos.xyz - in.world_pos);
-    let h = normalize(l + v);
 
-    var albedo = in.base_color;
+    var albedo: vec3<f32>;
+    var roughness: f32;
+    var n: vec3<f32>;
 
-    // Procedural LOTR highland terrain biome shading (mossy valley grass -> granite cliffs -> chalk bluff)
     if (in.flags > 0.5) {
-        let slope = 1.0 - clamp(n.y, 0.0, 1.0);
-        let grain = 0.92 + 0.08 * sin(in.world_pos.x * 0.45) * cos(in.world_pos.z * 0.45);
-        let grass = vec3<f32>(0.26, 0.38, 0.20) * grain;
-        let alpine_rock = vec3<f32>(0.42, 0.42, 0.44);
-        let chalk_bluff = vec3<f32>(0.68, 0.66, 0.60);
+        // Real Textured Highland Terrain: blend 512x512 Grass, Cobblestone Plaza, Alpine Granite & Dirt Road
+        let tuv = in.world_pos.xz * 0.14;
+        let grass_s = textureSample(mat_albedo, mat_sampler, tuv, 0i);
+        let rock_s = textureSample(mat_albedo, mat_sampler, tuv * 0.75, 2i);
+        let stone_s = textureSample(mat_albedo, mat_sampler, in.world_pos.xz * 0.28, 1i);
 
-        var t_col = mix(grass, alpine_rock, smoothstep(0.08, 0.28, slope));
-        t_col = mix(t_col, chalk_bluff, smoothstep(5.5, 11.5, in.world_pos.y));
+        let grass_n = textureSample(mat_normal, mat_sampler, tuv, 0i).xyz * 2.0 - 1.0;
+        let rock_n = textureSample(mat_normal, mat_sampler, tuv * 0.75, 2i).xyz * 2.0 - 1.0;
+        let stone_n = textureSample(mat_normal, mat_sampler, in.world_pos.xz * 0.28, 1i).xyz * 2.0 - 1.0;
 
-        // Dirt trade road running East from Valenford (+X) toward the Redridge Iron Mine
-        let road_dist = abs(in.world_pos.z + in.world_pos.x * 0.22);
-        if (in.world_pos.x > 16.0 && in.world_pos.x < 48.0 && road_dist < 3.6) {
-            let road_blend = 1.0 - smoothstep(1.8, 3.6, road_dist);
-            t_col = mix(t_col, vec3<f32>(0.46, 0.39, 0.30), road_blend);
+        let slope = 1.0 - clamp(base_n.y, 0.0, 1.0);
+        let rock_blend = smoothstep(0.07, 0.24, slope);
+        let bluff_blend = smoothstep(5.5, 11.5, in.world_pos.y);
+
+        // Smooth circular Cobblestone Safe Town Square at center!
+        let dist_sq = length(in.world_pos.xz);
+        let cobble_blend = 1.0 - smoothstep(18.5, 21.5, dist_sq);
+
+        var col = mix(grass_s.rgb, rock_s.rgb, rock_blend);
+        col = mix(col, stone_s.rgb * vec3<f32>(1.04, 1.01, 0.94), bluff_blend * 0.75);
+        col = mix(col, stone_s.rgb * vec3<f32>(0.88, 0.85, 0.79), cobble_blend);
+
+        // Worn dirt mine road heading East (+X) out of town
+        let road_d = abs(in.world_pos.z + in.world_pos.x * 0.22);
+        if (in.world_pos.x > 17.0 && in.world_pos.x < 52.0 && road_d < 3.6) {
+            let rb = 1.0 - smoothstep(1.6, 3.6, road_d);
+            col = mix(col, rock_s.rgb * vec3<f32>(0.82, 0.68, 0.50), rb * 0.85);
         }
-        albedo = t_col;
+
+        let blended_mn = normalize(mix(mix(grass_n, rock_n, rock_blend), stone_n, cobble_blend));
+        albedo = col;
+        roughness = mix(grass_s.a, rock_s.a, rock_blend);
+        n = perturb_normal(base_n, blended_mn, 0.85);
+    } else {
+        let layer = i32(clamp(round(in.mat_layer), 0.0, 5.0));
+        let tex = textureSample(mat_albedo, mat_sampler, in.uv, layer);
+        let map_n = textureSample(mat_normal, mat_sampler, in.uv, layer).xyz * 2.0 - 1.0;
+        albedo = tex.rgb * in.tint;
+        roughness = tex.a;
+        n = perturb_normal(base_n, map_n, 0.95);
     }
 
+    let shadow = sample_pcf_shadow(in.light_clip_pos);
     let n_dot_l = max(dot(n, l), 0.0);
+    let h = normalize(l + v);
+
+    // Sky hemisphere IBL + shadowed direct sunlight
     let hemi = 0.5 + 0.5 * n.y;
-    let ambient = mix(camera.sky_ambient.rgb * 0.38, camera.sky_ambient.rgb * 0.95, hemi);
-    let diffuse = camera.sun_color.rgb * n_dot_l;
+    let ambient_light = mix(camera.sky_horizon.rgb * 0.32, camera.sky_zenith.rgb * 0.85 + vec3<f32>(0.08), hemi);
+    let direct_diffuse = camera.sun_color.rgb * n_dot_l * shadow * 1.35;
 
-    // Subtle Blinn-Phong specular glint on armor, stone spires, safes & ore seams
-    let spec_pow = select(28.0, 6.0, in.flags > 0.5);
-    let spec_strength = select(0.28, 0.04, in.flags > 0.5);
-    let spec = pow(max(dot(n, h), 0.0), spec_pow) * spec_strength * camera.sun_color.rgb;
+    // Roughness-driven PBR specular highlight
+    let smooth_f = clamp(1.0 - roughness, 0.05, 0.95);
+    let spec_pow = mix(8.0, 96.0, smooth_f * smooth_f);
+    let spec_int = mix(0.04, 0.85, smooth_f * smooth_f);
+    let specular = pow(max(dot(n, h), 0.0), spec_pow) * spec_int * camera.sun_color.rgb * shadow;
 
-    // Crisp atmospheric Fresnel rim
-    let fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.14 * camera.sky_ambient.rgb;
+    // Subtle atmospheric Fresnel rim
+    let fresnel = pow(1.0 - max(dot(n, v), 0.0), 4.0) * 0.16 * camera.sky_horizon.rgb;
 
-    // Sweeping distance haze toward horizon
+    var lit = albedo * (ambient_light + direct_diffuse) + specular + fresnel;
+
+    // Distance atmospheric scattering toward sky horizon
     let dist = length(camera.camera_pos.xyz - in.world_pos);
-    let fog_factor = clamp((dist - 55.0) / 145.0, 0.0, 0.62);
+    let fog = clamp((dist - 48.0) / 155.0, 0.0, 0.72);
+    lit = mix(lit, camera.sky_horizon.rgb, fog);
 
-    let lit = albedo * (ambient + diffuse) + spec + fresnel;
-    let final_rgb = mix(lit, camera.sky_ambient.rgb, fog_factor);
-    return vec4<f32>(final_rgb, 1.0);
+    // ACES Filmic Tone Mapping for rich cinema contrast
+    let a = 2.51;
+    let b = 0.03;
+    let c = 2.43;
+    let d = 0.59;
+    let e = 0.14;
+    let mapped = clamp((lit * (a * lit + b)) / (lit * (c * lit + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(mapped, 1.0);
 }

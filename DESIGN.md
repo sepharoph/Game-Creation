@@ -44,6 +44,9 @@
    - **No pay-to-win in any form.** Zero paid power, gear, gold, stat-reset skips, XP/drop boosts, guard/housing advantages, or Olympiad/Siege perks. Every ounce of strength, wealth, territory, and Hero status is 100% earned in-game.
 8. **Tavern & Inn Multiplayer Mini-Games (Living Social Hubs)**
    - Players discover and learn **3 distinct multiplayer mini-games** organically by interacting with NPCs inside taverns and inns/hotels—a fantasy **TCG** (*MTG/Hearthstone*-style), a **Tactical Lane Battle** (*Dota 2/LoL*-style), and a **period-correct medieval skirmish arena** (*CS/CoD*-style using bows, spears, javelins, and medieval weapons—zero guns).
+9. **Adaptive *Skyrim*-Caliber Musical Score & Seamless Audio (Top Priority)**
+   - Deep, diverse orchestral & folk score rivaling *Skyrim*, *Lineage 2*, and *Lord of the Rings*—with distinct musical identities for every castle, city, racial homeland, mine, tavern, and biome.
+   - **Seamless Adaptive Crossfading:** Smooth, beat/stem-aware transitions across Day/Night cycles, Safe Town → Wilderness borders, Stealth House Heists → Hidden Guard ambushes, Olympiad finals, and Bi-Weekly Castle Sieges (zero jarring audio cuts; 100% original owned score).
 
 ---
 
@@ -150,7 +153,10 @@
 
 ## 5. Combat, Progression & Economy
 
-- **Combat Mechanics:** Hybrid *Lineage 2* / *World of Warcraft* style *(specifics TBD: tab-target, resources, crowd control, movement)*.
+- **Combat Mechanics & Controls:** Hybrid *Lineage 2* / *World of Warcraft* style *(specifics TBD: tab-target, resources, crowd control, movement)*.
+  - **Responsive 3D Movement & Jumping:** Full character movement including **`Spacebar` jumping** (gravity, terrain/obstacle traversal, high-ground positioning).
+  - **Classic *World of Warcraft* Skill Bars:** Multi-slot numbered action bars (`1`–`=`, secondary bars) supporting skills, buffs, Dota-style active relics, consumables, and quick-swap profession uniforms (e.g., Miner's Outfit) with live cooldown feedback.
+  - **Full Custom Hotkey / Keybind UI:** Every single action, movement key, jump, camera mode, skill-bar slot, and UI panel is **fully rebindable by the player** through an in-game Keybinds menu (saved per-user).
   - **Asymmetric Party Buffs:** Buffs granted by race-specific classes target **different types of stats**, avoiding homogenized party kits and encouraging varied, multi-racial groups so every party feels unique.
 - **Leveling & Stat System (Classic *Last Kingdom* Inspired):**
   - **Manual Stat Allocation (Permanent):** Players earn manual stat points on level-up; once confirmed, **spent stat points cannot be freely reversed**.
@@ -221,6 +227,10 @@
 
 - **Visual Style & Atmosphere (*Lineage 2* × *Lord of the Rings* Hybrid):**
   - Combines the **grounded, mythic medieval realism** of *Lord of the Rings* (weathered ancient stonework, sweeping natural biomes, believable timber-and-stone towns, deep history) with the **soaring gothic/high-fantasy grandeur** of *Lineage 2* (iconic silhouettes visible from miles away, ornate carved arches, tiered siege walls, glowing banners, and rich fantasy gear aesthetics).
+- **Musical Score & Seamless Adaptive Audio (*Skyrim* × *Lineage 2* × *LOTR* Priority):**
+  - **Location Diversity:** Unique musical leitmotifs & instrumentation for all 10 Castles/Cities, all 9 Racial Homelands, Contested Mines, Dungeons, and lively Tavern folk-music suites (e.g., sunlit horns/strings in Valenford, deep alpine brass/anvils/choir in Durnwick, misty harp/flute in Elowen Reach, stormy coastal drums in Ashencrown, haunting subterranean strings/choir in Nyxspire & Mournhaven).
+  - **Seamless State Machine (`audio_engine`):** Multi-stem vertical layering & smooth horizontal crossfading tied directly to the 24h Day/Night clock, Zone borders, Stealth/Heist tension, PvP/Hidden Guard ambushes, Olympiad 1v1s, and Castle Sieges.
+  - **100% Original Ownership:** All shipped music composed/licensed cleanly with full IP ownership.
 - **The 10 Major Castles & Adjacent Cities (80%–100% Scale — 7 at Launch, 3 via Expansions):**
   - *All 10 castles/cities are referenced in launch lore, NPC dialogue, maps, and trade rumors from day one; **7 release at launch**, with the final **3 slow-rolled one per major expansion**.*
   - **Launch Castles & Cities (7):**

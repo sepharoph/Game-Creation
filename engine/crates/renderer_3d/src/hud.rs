@@ -1,7 +1,9 @@
-//! Hardware-Accelerated 2D In-Game HUD Overlay (Classic L2/WoW Unit Frames,
-//! Skyrim-Style Collectible Lore Book Reader & Permanent 6-Stat Character Panel).
-//!
-//! Zero external font/UI dependencies — 100% cross-platform Windows DX12 / Linux Vulkan / macOS Metal.
+//! Hardware-Accelerated 2D In-Game HUD Overlay:
+//!   - Classic L2/WoW Character Unit Frame (HP, MP, PvP Flag, Uniform)
+//!   - Classic World of Warcraft 12-Slot Action Skill Bar (live cooldowns, active glows, custom keybind tags)
+//!   - Full Custom Keybind / Hotkey Remapping Menu (rebind every action live!)
+//!   - Skyrim-Style Two-Page Open-Book Parchment Lore Reader (10+ page books)
+//!   - Permanent 6-Stat Allocation Sheet
 
 use bytemuck::{Pod, Zeroable};
 use world_schema::{BaseArchetype, CameraViewMode, CoreStats, LoreBook, ProfessionUniform, PvpFlagState};
@@ -18,9 +20,26 @@ pub enum ActiveHudPanel {
     None,
     LoreBookReader,
     CharacterStats,
+    Keybinds,
 }
 
-/// Complete HUD frame state passed from `client_app` each frame.
+/// One slot on the World of Warcraft–style bottom action skill bar.
+#[derive(Debug, Clone)]
+pub struct SkillBarSlot {
+    pub key_label: String,
+    pub short_name: String,
+    pub accent_rgb: [f32; 3],
+    pub cooldown_frac: f32, // 0.0 = ready, 1.0 = full cooldown
+    pub is_active: bool,
+}
+
+/// One editable row inside the Custom Keybinds UI.
+#[derive(Debug, Clone)]
+pub struct KeybindRowHud {
+    pub action_label: String,
+    pub key_label: String,
+}
+
 pub struct HudSnapshot<'a> {
     pub player_name: &'a str,
     pub archetype: BaseArchetype,
@@ -39,6 +58,10 @@ pub struct HudSnapshot<'a> {
     pub toast_message: &'a str,
     pub active_panel: ActiveHudPanel,
     pub current_book: Option<(usize, usize, usize, &'a LoreBook)>,
+    pub skill_bar: &'a [SkillBarSlot],
+    pub keybind_rows: &'a [KeybindRowHud],
+    pub selected_keybind_row: usize,
+    pub awaiting_rebind: bool,
 }
 
 pub struct HudBuilder {
@@ -52,7 +75,7 @@ impl HudBuilder {
         Self {
             width: width.max(1) as f32,
             height: height.max(1) as f32,
-            vertices: Vec::with_capacity(4096),
+            vertices: Vec::with_capacity(6144),
         }
     }
 
@@ -126,13 +149,13 @@ impl HudBuilder {
         let w = width.max(1) as f32;
         let h = height.max(1) as f32;
 
-        let dark_bg = [0.06, 0.07, 0.09, 0.84];
-        let gold_border = [0.72, 0.58, 0.28, 0.92];
+        let dark_bg = [0.05, 0.06, 0.08, 0.86];
+        let gold_border = [0.74, 0.60, 0.28, 0.94];
         let cream = [0.95, 0.92, 0.84, 1.0];
-        let muted = [0.72, 0.72, 0.74, 1.0];
+        let muted = [0.72, 0.72, 0.75, 1.0];
 
         // 1. TOP-LEFT: Classic L2 / WoW Character Unit Frame
-        b.push_panel(16.0, 16.0, 290.0, 114.0, dark_bg, gold_border);
+        b.push_panel(16.0, 16.0, 294.0, 114.0, dark_bg, gold_border);
         let header = format!(
             "{}  LV.{}  {:?}",
             hud.player_name.to_uppercase(),
@@ -141,29 +164,26 @@ impl HudBuilder {
         );
         b.push_text(28.0, 26.0, 2.0, &header, cream);
 
-        // HP Bar (Crimson)
-        b.push_rect(28.0, 48.0, 266.0, 16.0, [0.18, 0.06, 0.06, 0.95]);
+        b.push_rect(28.0, 48.0, 270.0, 16.0, [0.18, 0.05, 0.05, 0.95]);
         b.push_rect(
             28.0,
             48.0,
-            266.0 * hud.hp_fraction.clamp(0.0, 1.0),
+            270.0 * hud.hp_fraction.clamp(0.0, 1.0),
             16.0,
-            [0.78, 0.16, 0.16, 1.0],
+            [0.78, 0.15, 0.15, 1.0],
         );
         b.push_text(34.0, 50.0, 1.6, &format!("HP {:.0}%", hud.hp_fraction * 100.0), cream);
 
-        // MP Bar (Sapphire)
-        b.push_rect(28.0, 68.0, 266.0, 14.0, [0.06, 0.09, 0.20, 0.95]);
+        b.push_rect(28.0, 68.0, 270.0, 14.0, [0.05, 0.09, 0.20, 0.95]);
         b.push_rect(
             28.0,
             68.0,
-            266.0 * hud.mp_fraction.clamp(0.0, 1.0),
+            270.0 * hud.mp_fraction.clamp(0.0, 1.0),
             14.0,
             [0.18, 0.42, 0.86, 1.0],
         );
         b.push_text(34.0, 69.5, 1.4, &format!("MP {:.0}%", hud.mp_fraction * 100.0), cream);
 
-        // PvP Flag Badge + Uniform Status
         let (flag_label, flag_col) = match hud.pvp_state {
             PvpFlagState::Neutral => ("PVP: NEUTRAL".to_string(), [0.85, 0.88, 0.92, 1.0]),
             PvpFlagState::Flagged { remaining_secs } => (
@@ -176,12 +196,17 @@ impl HudBuilder {
             ),
         };
         b.push_text(28.0, 90.0, 1.6, &flag_label, flag_col);
-        let gear_txt = format!("GEAR: {:?}  ORE: {}", hud.uniform, hud.ore_mined);
-        b.push_text(28.0, 108.0, 1.5, &gear_txt, [0.92, 0.78, 0.44, 1.0]);
+        b.push_text(
+            28.0,
+            108.0,
+            1.5,
+            &format!("GEAR: {:?}  ORE: {}", hud.uniform, hud.ore_mined),
+            [0.92, 0.78, 0.44, 1.0],
+        );
 
         // 2. TOP-RIGHT: Zone Status, 24h Day/Night Clock & Network Banner
-        let rw = 310.0;
-        let rx = (w - rw - 16.0).max(320.0);
+        let rw = 316.0;
+        let rx = (w - rw - 16.0).max(324.0);
         b.push_panel(rx, 16.0, rw, 84.0, dark_bg, gold_border);
         let zone_col = if hud.is_safe_zone {
             [0.92, 0.80, 0.40, 1.0]
@@ -198,54 +223,97 @@ impl HudBuilder {
             CameraViewMode::FirstPerson => "1ST-PERSON",
             CameraViewMode::ThirdPerson { .. } => "3RD-PERSON",
         };
-        let clock_txt = format!(
-            "TIME {:02}:{:02} {}  |  {}",
-            hud.world_hour as u32,
-            ((hud.world_hour.fract()) * 60.0) as u32,
-            day_tag,
-            cam_tag
+        b.push_text(
+            rx + 12.0,
+            48.0,
+            1.6,
+            &format!(
+                "TIME {:02}:{:02} {}  |  {}",
+                hud.world_hour as u32,
+                ((hud.world_hour.fract()) * 60.0) as u32,
+                day_tag,
+                cam_tag
+            ),
+            cream,
         );
-        b.push_text(rx + 12.0, 48.0, 1.6, &clock_txt, cream);
         b.push_text(rx + 12.0, 70.0, 1.5, hud.network_status, muted);
 
-        // Optional Toast Notification Banner (top center)
+        // Toast Banner (Top Center)
         if !hud.toast_message.is_empty() {
-            let tw = (hud.toast_message.len() as f32 * 10.2 + 32.0).clamp(240.0, 560.0);
+            let tw = (hud.toast_message.len() as f32 * 9.5 + 32.0).clamp(240.0, 560.0);
             let tx = (w - tw) * 0.5;
             b.push_panel(tx, 16.0, tw, 30.0, [0.12, 0.10, 0.06, 0.90], gold_border);
-            b.push_text(tx + 14.0, 24.0, 1.6, hud.toast_message, [1.0, 0.90, 0.55, 1.0]);
+            b.push_text(tx + 14.0, 24.0, 1.5, hud.toast_message, [1.0, 0.90, 0.55, 1.0]);
         }
 
-        // 3. BOTTOM-CENTER: Classic MMO Action Hotbar
-        let bar_w = 720.0_f32.min(w - 32.0);
-        let bar_x = (w - bar_w) * 0.5;
-        let bar_y = h - 54.0;
-        b.push_panel(bar_x, bar_y, bar_w, 38.0, dark_bg, gold_border);
-        let skill_lbl = match hud.archetype {
-            BaseArchetype::Fighter => "[1] STRIKE",
-            BaseArchetype::Mage => "[1] BOLT",
-        };
-        let bar_text = format!(
-            "{}  [M] MINER  [E] MINE  [B] BOOKS  [C] STATS  [V] CAM  [T] +2H  [G] SAFE",
-            skill_lbl
-        );
-        b.push_text(bar_x + 14.0, bar_y + 13.0, 1.6, &bar_text, cream);
+        // 3. BOTTOM-CENTER: Classic World of Warcraft 12-Slot Action Skill Bar!
+        let slot_count = hud.skill_bar.len().max(1);
+        let slot_w = 56.0_f32.min((w - 80.0) / slot_count as f32 - 4.0);
+        let slot_h = 54.0;
+        let gap = 5.0;
+        let total_w = slot_count as f32 * (slot_w + gap) - gap;
+        let bar_x = (w - total_w) * 0.5;
+        let bar_y = h - slot_h - 18.0;
 
-        // 4. INTERACTIVE MODAL PANELS (Lore Book Reader OR Permanent 6-Stat Sheet)
+        // Ornate bar backing
+        b.push_panel(
+            bar_x - 8.0,
+            bar_y - 8.0,
+            total_w + 16.0,
+            slot_h + 16.0,
+            [0.04, 0.05, 0.07, 0.90],
+            gold_border,
+        );
+
+        for (i, slot) in hud.skill_bar.iter().enumerate() {
+            let sx = bar_x + i as f32 * (slot_w + gap);
+            let border = if slot.is_active {
+                [1.0, 0.88, 0.35, 1.0]
+            } else {
+                [0.44, 0.38, 0.24, 0.95]
+            };
+            let bg = [
+                slot.accent_rgb[0] * 0.32 + 0.05,
+                slot.accent_rgb[1] * 0.32 + 0.05,
+                slot.accent_rgb[2] * 0.32 + 0.06,
+                0.95,
+            ];
+            b.push_panel(sx, bar_y, slot_w, slot_h, bg, border);
+
+            // Inner colored icon crest
+            b.push_rect(
+                sx + 6.0,
+                bar_y + 16.0,
+                slot_w - 12.0,
+                18.0,
+                [slot.accent_rgb[0], slot.accent_rgb[1], slot.accent_rgb[2], 0.85],
+            );
+
+            // Visual cooldown sweep curtain
+            if slot.cooldown_frac > 0.01 {
+                let cd_h = slot_h * slot.cooldown_frac.clamp(0.0, 1.0);
+                b.push_rect(sx, bar_y + (slot_h - cd_h), slot_w, cd_h, [0.02, 0.02, 0.04, 0.72]);
+            }
+
+            // Custom rebindable keybind tag (top-left of slot)
+            b.push_text(sx + 4.0, bar_y + 4.0, 1.25, &slot.key_label, [1.0, 0.92, 0.56, 1.0]);
+            // Skill short name (bottom of slot)
+            b.push_text(sx + 4.0, bar_y + slot_h - 14.0, 1.15, &slot.short_name, cream);
+        }
+
+        // 4. INTERACTIVE MODAL PANELS
         match hud.active_panel {
             ActiveHudPanel::LoreBookReader => {
-                // Skyrim-style Two-Page Open-Book Parchment Spread
                 let pw = 860.0_f32.min(w - 48.0);
-                let ph = 420.0_f32.min(h - 130.0);
+                let ph = 420.0_f32.min(h - 150.0);
                 let px = (w - pw) * 0.5;
-                let py = (h - ph) * 0.5;
+                let py = (h - ph) * 0.5 - 16.0;
                 let cover = [0.28, 0.17, 0.09, 0.98];
                 let parchment = [0.90, 0.84, 0.70, 0.97];
                 let spine_shadow = [0.64, 0.56, 0.42, 0.95];
                 let ink = [0.14, 0.10, 0.07, 1.0];
                 let accent = [0.46, 0.22, 0.10, 1.0];
 
-                // Leather book cover & parchment spread
                 b.push_panel(px, py, pw, ph, parchment, cover);
                 let mid_x = px + pw * 0.5;
                 b.push_rect(mid_x - 5.0, py, 10.0, ph, spine_shadow);
@@ -256,13 +324,12 @@ impl HudBuilder {
                     let left_idx = spread_start.min(total_pages.saturating_sub(1));
                     let right_idx = left_idx + 1;
 
-                    // Header bar across top of spread
                     b.push_text(
                         px + 18.0,
                         py + 14.0,
                         1.4,
                         &format!(
-                            "BOOK {}/{}   [ / ] SWITCH BOOK   , / . TURN PAGE   [B] CLOSE",
+                            "BOOK {}/{}   [ / ] SWITCH BOOK   , / . TURN PAGE   ESC CLOSE",
                             idx + 1,
                             total_books
                         ),
@@ -271,19 +338,12 @@ impl HudBuilder {
                     b.push_rect(px + 16.0, py + 30.0, pw * 0.5 - 30.0, 2.0, accent);
                     b.push_rect(mid_x + 14.0, py + 30.0, pw * 0.5 - 30.0, 2.0, accent);
 
-                    // LEFT PAGE
                     let col_w_chars = ((pw * 0.5 - 36.0) / (6.0 * 1.45)).max(24.0) as usize;
                     let mut left_y = py + 42.0;
                     if left_idx == 0 {
                         b.push_wrapped_text(px + 18.0, left_y, col_w_chars.saturating_sub(4), 1.6, &book.title, ink);
                         left_y += 38.0;
-                        b.push_text(
-                            px + 18.0,
-                            left_y,
-                            1.25,
-                            &format!("BY {}", book.author),
-                            accent,
-                        );
+                        b.push_text(px + 18.0, left_y, 1.25, &format!("BY {}", book.author), accent);
                         left_y += 16.0;
                         b.push_text(
                             px + 18.0,
@@ -305,7 +365,6 @@ impl HudBuilder {
                         accent,
                     );
 
-                    // RIGHT PAGE
                     if let Some(p_text) = book.pages.get(right_idx) {
                         b.push_wrapped_text(mid_x + 16.0, py + 44.0, col_w_chars, 1.45, p_text, ink);
                         b.push_text(
@@ -327,27 +386,25 @@ impl HudBuilder {
                             );
                         }
                     }
-                } else {
-                    b.push_text(px + 24.0, py + 40.0, 2.0, "NO LORE BOOKS LOADED YET.", ink);
                 }
             }
             ActiveHudPanel::CharacterStats => {
-                let pw = 500.0_f32.min(w - 60.0);
+                let pw = 510.0_f32.min(w - 60.0);
                 let ph = 330.0;
                 let px = (w - pw) * 0.5;
-                let py = (h - ph) * 0.5;
-                b.push_panel(px, py, pw, ph, [0.07, 0.08, 0.11, 0.94], gold_border);
+                let py = (h - ph) * 0.5 - 16.0;
+                b.push_panel(px, py, pw, ph, [0.06, 0.07, 0.10, 0.95], gold_border);
                 b.push_text(
                     px + 20.0,
                     py + 18.0,
                     2.0,
-                    &format!("6-STAT SHEET  |  UNSPENT POINTS: {}", hud.stats.unspent_points),
+                    &format!("6-STAT SHEET  |  UNSPENT: {}", hud.stats.unspent_points),
                     [0.98, 0.85, 0.45, 1.0],
                 );
                 b.push_text(
                     px + 20.0,
                     py + 42.0,
-                    1.4,
+                    1.35,
                     "PERMANENT ALLOCATION (3-DAY PILGRIMAGE QUEST REQUIRED TO RESET)",
                     [0.95, 0.48, 0.36, 1.0],
                 );
@@ -361,15 +418,66 @@ impl HudBuilder {
                     format!("[F6] FOCUS        : {:>3}   (CAST SPD {:.2})", hud.stats.focus, derived.cast_speed),
                 ];
                 for (i, line) in rows.iter().enumerate() {
-                    b.push_text(px + 22.0, py + 76.0 + i as f32 * 34.0, 1.7, line, cream);
+                    b.push_text(px + 22.0, py + 76.0 + i as f32 * 34.0, 1.65, line, cream);
                 }
                 b.push_text(
                     px + 20.0,
-                    py + ph - 30.0,
-                    1.5,
-                    "PRESS F1-F6 TO LOCK IN 1 PERMANENT STAT POINT  |  [C] CLOSE",
+                    py + ph - 28.0,
+                    1.4,
+                    "PRESS F1-F6 TO LOCK IN 1 PERMANENT STAT POINT  |  ESC CLOSE",
                     muted,
                 );
+            }
+            ActiveHudPanel::Keybinds => {
+                let pw = 560.0_f32.min(w - 60.0);
+                let ph = 420.0_f32.min(h - 140.0);
+                let px = (w - pw) * 0.5;
+                let py = (h - ph) * 0.5 - 16.0;
+                b.push_panel(px, py, pw, ph, [0.06, 0.07, 0.10, 0.96], gold_border);
+                b.push_text(
+                    px + 20.0,
+                    py + 16.0,
+                    1.9,
+                    "KEYBINDINGS & HOTKEYS (SAVED TO KEYBINDS.JSON)",
+                    [0.98, 0.85, 0.45, 1.0],
+                );
+                b.push_text(
+                    px + 20.0,
+                    py + 38.0,
+                    1.35,
+                    "UP/DOWN SELECT  |  ENTER REBIND  |  BACKSPACE RESET DEFAULTS  |  ESC CLOSE",
+                    muted,
+                );
+
+                let start_y = py + 62.0;
+                let row_h = 23.0;
+                for (idx, row) in hud.keybind_rows.iter().enumerate() {
+                    let ry = start_y + idx as f32 * row_h;
+                    if ry + row_h > py + ph - 28.0 {
+                        break;
+                    }
+                    let is_sel = idx == hud.selected_keybind_row;
+                    if is_sel {
+                        let sel_bg = if hud.awaiting_rebind {
+                            [0.42, 0.18, 0.08, 0.95]
+                        } else {
+                            [0.18, 0.24, 0.34, 0.90]
+                        };
+                        b.push_rect(px + 14.0, ry - 2.0, pw - 28.0, row_h - 1.0, sel_bg);
+                    }
+                    b.push_text(px + 24.0, ry + 4.0, 1.5, &row.action_label, cream);
+                    let key_txt = if is_sel && hud.awaiting_rebind {
+                        "PRESS ANY KEY...".to_string()
+                    } else {
+                        format!("[{}]", row.key_label)
+                    };
+                    let key_col = if is_sel && hud.awaiting_rebind {
+                        [1.0, 0.78, 0.26, 1.0]
+                    } else {
+                        [0.86, 0.92, 1.0, 1.0]
+                    };
+                    b.push_text(px + pw - 190.0, ry + 4.0, 1.5, &key_txt, key_col);
+                }
             }
             ActiveHudPanel::None => {}
         }
@@ -378,7 +486,6 @@ impl HudBuilder {
     }
 }
 
-/// Crisp embedded 5x7 bitmap font for uppercase ASCII, digits & punctuation.
 fn glyph_5x7(c: char) -> [u8; 7] {
     match c {
         'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
@@ -422,6 +529,7 @@ fn glyph_5x7(c: char) -> [u8; 7] {
         ',' => [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08],
         '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
         '+' => [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
+        '=' => [0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00],
         '/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
         '(' => [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
         ')' => [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],

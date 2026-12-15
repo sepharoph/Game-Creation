@@ -1,17 +1,24 @@
-//! Forge Engine Milestone 3 — Cross-Platform 3D Client (Windows DX12 / Linux Vulkan / macOS Metal).
+//! Forge Engine Path B Custom PBR 3D Client (Windows DX12 / Linux Vulkan / macOS Metal).
 //!
 //! Features:
-//!   - 8 GPU-baked medieval 3D meshes + procedural LOTR highland terrain + Day/Night PBR lighting
-//!   - Hardware-accelerated 2D In-Game HUD (HP/MP frames, Zone clock, Hotbar)
-//!   - Interactive Skyrim-Style Lore Book Reader ([B] open/close, [ / ] flip across 25+ Lore Books)
-//!   - Interactive Permanent 6-Stat Sheet ([C] open/close, [F1]-[F6] permanently allocate points)
-//!   - Authoritative Multiplayer Mode (--connect 127.0.0.1:8000) & Region Selection (--region valenford_outskirts.json)
+//!   - 4-Pass Real-Time PBR Renderer (2048x2048 PCF Soft Shadows, Atmospheric Sky Dome + Clouds + Stars,
+//!     512x512 Albedo + Normal Map Texture Arrays, Smooth Sculpted Medieval Meshes & `.glb` Loader)
+//!   - Responsive `Spacebar` Jumping & Gravity Physics on Rolling 3D Highland Terrain
+//!   - Classic World of Warcraft 12-Slot Action Skill Bar with Live Cooldowns & Active Highlights
+//!   - Full Custom Keybind / Hotkey Remapping UI ([K] key — rebind everything, saved to `keybinds.json`)
+//!   - Skyrim-Style Two-Page Parchment Lore Book Reader ([B] key — 25 books x 10-12 pages)
+//!   - Permanent 6-Stat Allocation Sheet ([C] key — F1-F6 lock in permanent stats)
+
+mod keybinds;
 
 use agent_bus::AgentBusHub;
 use core_ecs::{EntityId, SpatialPosition};
 use glam::Vec3;
+use keybinds::{GameAction, KeybindManager};
 use net_mmo::{ClientMessage, ReplicatedPlayer, ServerMessage};
-use renderer_3d::{terrain_height_at, ActiveHudPanel, CameraRig, HudSnapshot, Renderer3D};
+use renderer_3d::{
+    terrain_height_at, ActiveHudPanel, CameraRig, HudSnapshot, Renderer3D, SkillBarSlot,
+};
 use sim_kernel::{CharacterSheet, EntitySnapshot, PhysicalSafe, SimWorld, VisualMesh};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -26,9 +33,12 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 use world_schema::{
-    BaseArchetype, CoreStats, EntityVisualKind, LoreBook, ProfessionUniform, StarterSkill,
-    StatKind, WorldManifest, ZoneKind,
+    BaseArchetype, EntityVisualKind, LoreBook, ProfessionUniform, StarterSkill, StatKind,
+    WorldManifest, ZoneKind,
 };
+
+const GRAVITY: f32 = -25.0;
+const JUMP_VELOCITY: f32 = 10.2;
 
 struct ClientConfig {
     connect_addr: Option<String>,
@@ -102,6 +112,17 @@ struct ForgeClientApp {
     book_page: usize,
     active_panel: ActiveHudPanel,
     toast_message: String,
+    keybinds: KeybindManager,
+    selected_keybind_row: usize,
+    awaiting_rebind: bool,
+    // Vertical jump physics & skill cooldowns
+    vel_y: f32,
+    is_grounded: bool,
+    sprint_buff_secs: f32,
+    cd_skill1: f32,
+    cd_skill2: f32,
+    cd_skill3: f32,
+    cd_skill4: f32,
     net_tx: Option<mpsc::UnboundedSender<ClientMessage>>,
     net_state: Arc<Mutex<NetSharedState>>,
     window: Option<Arc<Window>>,
@@ -136,7 +157,17 @@ impl ForgeClientApp {
             book_index: 0,
             book_page: 0,
             active_panel: ActiveHudPanel::None,
-            toast_message: "PRESS [B] FOR LORE BOOKS | [C] FOR 6-STATS | RIGHT-DRAG LOOK".into(),
+            toast_message: "SPACE TO JUMP | [K] CUSTOM KEYBINDS | [B] 10-PAGE BOOKS | RIGHT-DRAG LOOK".into(),
+            keybinds: KeybindManager::load_or_default(),
+            selected_keybind_row: 0,
+            awaiting_rebind: false,
+            vel_y: 0.0,
+            is_grounded: true,
+            sprint_buff_secs: 0.0,
+            cd_skill1: 0.0,
+            cd_skill2: 0.0,
+            cd_skill3: 0.0,
+            cd_skill4: 0.0,
             net_tx,
             net_state,
             window: None,
@@ -159,60 +190,305 @@ impl ForgeClientApp {
     fn allocate_stat(&mut self, kind: StatKind) {
         let mut world = self.world.lock().expect("world lock");
         match world.allocate_stat_permanent(self.player_id, kind) {
-            Ok(()) => {
-                self.toast_message = format!("LOCKED +1 PERMANENT {:?}", kind);
-            }
-            Err(err) => {
-                self.toast_message = format!("{}", err);
-            }
+            Ok(()) => self.toast_message = format!("LOCKED +1 PERMANENT {:?}", kind),
+            Err(err) => self.toast_message = format!("{}", err),
         }
+    }
+
+    fn trigger_action(&mut self, action: GameAction) {
+        match action {
+            GameAction::Jump => {
+                if self.is_grounded {
+                    self.vel_y = JUMP_VELOCITY;
+                    self.is_grounded = false;
+                }
+            }
+            GameAction::Skill1 => {
+                if self.cd_skill1 > 0.0 {
+                    return;
+                }
+                self.cd_skill1 = 1.5;
+                let skill = match self.archetype {
+                    BaseArchetype::Fighter => StarterSkill::FighterStrike,
+                    BaseArchetype::Mage => StarterSkill::MageBolt,
+                };
+                if self.net_tx.is_some() {
+                    self.send_net(ClientMessage::CastStarterSkill { target: None, skill });
+                } else {
+                    self.toast_message = format!("CAST {:?}!", skill);
+                }
+            }
+            GameAction::Skill2 => {
+                if self.cd_skill2 > 0.0 {
+                    return;
+                }
+                self.cd_skill2 = 8.0;
+                self.sprint_buff_secs = 4.0;
+                self.toast_message = "SPRINT SURGE ACTIVE (+55% SPEED FOR 4S)!".into();
+            }
+            GameAction::Skill3 => {
+                if self.cd_skill3 > 0.0 {
+                    return;
+                }
+                self.cd_skill3 = 10.0;
+                self.toast_message = "BATTLE CRY! PARTY MORALE EMPOWERED!".into();
+            }
+            GameAction::Skill4 => {
+                if self.cd_skill4 > 0.0 {
+                    return;
+                }
+                self.cd_skill4 = 6.0;
+                let mut world = self.world.lock().expect("world lock");
+                if let Some(sheet) = world.ecs.get_mut::<CharacterSheet>(self.player_id) {
+                    let derived = sheet.stats.derive(sheet.level);
+                    sheet.hp = (sheet.hp + derived.max_hp * 0.25).min(derived.max_hp);
+                    sheet.mp = (sheet.mp + derived.max_mp * 0.20).min(derived.max_mp);
+                }
+                self.toast_message = "MENDED +25% HP & +20% MP!".into();
+            }
+            GameAction::MinerOutfit => {
+                let next = {
+                    let mut world = self.world.lock().expect("world lock");
+                    let next = match world
+                        .ecs
+                        .get::<CharacterSheet>(self.player_id)
+                        .map(|s| s.uniform)
+                    {
+                        Some(ProfessionUniform::MinersOutfit) => ProfessionUniform::CombatArmor,
+                        _ => ProfessionUniform::MinersOutfit,
+                    };
+                    let _ = world.equip_uniform(self.player_id, next);
+                    next
+                };
+                self.toast_message = format!("EQUIPPED {:?}", next);
+                self.send_net(ClientMessage::EquipUniform { uniform: next });
+            }
+            GameAction::MineOre => {
+                if self.net_tx.is_some() {
+                    self.send_net(ClientMessage::AttemptMine);
+                } else {
+                    let mut world = self.world.lock().expect("world lock");
+                    match world.attempt_mine(self.player_id) {
+                        Ok(total) => self.toast_message = format!("MINED ORE! TOTAL: {}", total),
+                        Err(err) => self.toast_message = format!("{}", err),
+                    }
+                }
+            }
+            GameAction::LoreBooks => {
+                self.active_panel = if self.active_panel == ActiveHudPanel::LoreBookReader {
+                    ActiveHudPanel::None
+                } else {
+                    ActiveHudPanel::LoreBookReader
+                };
+            }
+            GameAction::CharacterStats => {
+                self.active_panel = if self.active_panel == ActiveHudPanel::CharacterStats {
+                    ActiveHudPanel::None
+                } else {
+                    ActiveHudPanel::CharacterStats
+                };
+            }
+            GameAction::KeybindsMenu => {
+                self.awaiting_rebind = false;
+                self.active_panel = if self.active_panel == ActiveHudPanel::Keybinds {
+                    ActiveHudPanel::None
+                } else {
+                    ActiveHudPanel::Keybinds
+                };
+            }
+            GameAction::ToggleCamera => {
+                self.camera.toggle_view();
+                self.toast_message = format!("CAMERA: {:?}", self.camera.mode);
+            }
+            GameAction::AdvanceTime => {
+                if self.net_tx.is_some() {
+                    self.send_net(ClientMessage::AdvanceClock { hours: 2.0 });
+                } else {
+                    let mut world = self.world.lock().expect("world lock");
+                    world.world_hour = (world.world_hour + 2.0).rem_euclid(24.0);
+                    self.toast_message = format!("WORLD CLOCK: {:02}:00", world.world_hour as u32);
+                }
+            }
+            GameAction::DepositSafe => {
+                if self.net_tx.is_some() {
+                    self.send_net(ClientMessage::DepositSafe { gold: 250_000 });
+                } else if let Some(safe_id) = self.safe_id {
+                    let mut world = self.world.lock().expect("world lock");
+                    if let Ok(scale) = world.deposit_into_safe(safe_id, 250_000) {
+                        self.toast_message = format!(
+                            "DEPOSITED 250,000G! SAFE SIZE: {:.1}X{:.1}",
+                            scale.x, scale.z
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn build_wow_skill_bar(&self, uniform: ProfessionUniform) -> Vec<SkillBarSlot> {
+        let s1_name = match self.archetype {
+            BaseArchetype::Fighter => "STRIKE",
+            BaseArchetype::Mage => "BOLT",
+        };
+        vec![
+            SkillBarSlot {
+                key_label: self.keybinds.key_name(GameAction::Skill1),
+                short_name: s1_name.into(),
+                accent_rgb: [0.85, 0.24, 0.20],
+                cooldown_frac: (self.cd_skill1 / 1.5).clamp(0.0, 1.0),
+                is_active: false,
+            },
+            SkillBarSlot {
+                key_label: self.keybinds.key_name(GameAction::Skill2),
+                short_name: "SPRINT".into(),
+                accent_rgb: [0.22, 0.72, 0.88],
+                cooldown_frac: (self.cd_skill2 / 8.0).clamp(0.0, 1.0),
+                is_active: self.sprint_buff_secs > 0.0,
+            },
+            SkillBarSlot {
+                key_label: self.keybinds.key_name(GameAction::Skill3),
+                short_name: "WARCRY".into(),
+                accent_rgb: [0.92, 0.56, 0.16],
+                cooldown_frac: (self.cd_skill3 / 10.0).clamp(0.0, 1.0),
+                is_active: false,
+            },
+            SkillBarSlot {
+                key_label: self.keybinds.key_name(GameAction::Skill4),
+                short_name: "MEND".into(),
+                accent_rgb: [0.24, 0.78, 0.36],
+                cooldown_frac: (self.cd_skill4 / 6.0).clamp(0.0, 1.0),
+                is_active: false,
+            },
+            SkillBarSlot {
+                key_label: self.keybinds.key_name(GameAction::MinerOutfit),
+                short_name: "MINER".into(),
+                accent_rgb: [0.82, 0.62, 0.24],
+                cooldown_frac: 0.0,
+                is_active: uniform == ProfessionUniform::MinersOutfit,
+            },
+            SkillBarSlot {
+                key_label: self.keybinds.key_name(GameAction::MineOre),
+                short_name: "MINE".into(),
+                accent_rgb: [0.58, 0.64, 0.76],
+                cooldown_frac: 0.0,
+                is_active: false,
+            },
+            SkillBarSlot {
+                key_label: self.keybinds.key_name(GameAction::Jump),
+                short_name: "JUMP".into(),
+                accent_rgb: [0.40, 0.76, 0.56],
+                cooldown_frac: 0.0,
+                is_active: !self.is_grounded,
+            },
+            SkillBarSlot {
+                key_label: self.keybinds.key_name(GameAction::LoreBooks),
+                short_name: "BOOKS".into(),
+                accent_rgb: [0.76, 0.66, 0.44],
+                cooldown_frac: 0.0,
+                is_active: self.active_panel == ActiveHudPanel::LoreBookReader,
+            },
+            SkillBarSlot {
+                key_label: self.keybinds.key_name(GameAction::CharacterStats),
+                short_name: "STATS".into(),
+                accent_rgb: [0.54, 0.44, 0.84],
+                cooldown_frac: 0.0,
+                is_active: self.active_panel == ActiveHudPanel::CharacterStats,
+            },
+            SkillBarSlot {
+                key_label: self.keybinds.key_name(GameAction::ToggleCamera),
+                short_name: "VIEW".into(),
+                accent_rgb: [0.34, 0.60, 0.82],
+                cooldown_frac: 0.0,
+                is_active: false,
+            },
+            SkillBarSlot {
+                key_label: self.keybinds.key_name(GameAction::DepositSafe),
+                short_name: "SAFE".into(),
+                accent_rgb: [0.90, 0.76, 0.24],
+                cooldown_frac: 0.0,
+                is_active: false,
+            },
+            SkillBarSlot {
+                key_label: self.keybinds.key_name(GameAction::KeybindsMenu),
+                short_name: "KEYS".into(),
+                accent_rgb: [0.68, 0.70, 0.74],
+                cooldown_frac: 0.0,
+                is_active: self.active_panel == ActiveHudPanel::Keybinds,
+            },
+        ]
     }
 
     fn update_and_render(&mut self) {
         let now = Instant::now();
-        let dt = (now - self.last_frame).as_secs_f32().min(0.1);
+        let dt = (now - self.last_frame).as_secs_f32().min(0.08);
         self.last_frame = now;
 
+        // Tick skill cooldowns & buffs
+        self.cd_skill1 = (self.cd_skill1 - dt).max(0.0);
+        self.cd_skill2 = (self.cd_skill2 - dt).max(0.0);
+        self.cd_skill3 = (self.cd_skill3 - dt).max(0.0);
+        self.cd_skill4 = (self.cd_skill4 - dt).max(0.0);
+        self.sprint_buff_secs = (self.sprint_buff_secs - dt).max(0.0);
+
         let turn_speed = 2.0 * dt;
-        if self.keys.contains(&KeyCode::ArrowLeft) {
-            self.camera.yaw -= turn_speed;
-        }
-        if self.keys.contains(&KeyCode::ArrowRight) {
-            self.camera.yaw += turn_speed;
-        }
-        if self.keys.contains(&KeyCode::ArrowUp) {
-            self.camera.pitch = (self.camera.pitch + turn_speed * 0.75).clamp(-1.25, 0.95);
-        }
-        if self.keys.contains(&KeyCode::ArrowDown) {
-            self.camera.pitch = (self.camera.pitch - turn_speed * 0.75).clamp(-1.25, 0.95);
+        if self.active_panel != ActiveHudPanel::Keybinds {
+            if self.keys.contains(&KeyCode::ArrowLeft) {
+                self.camera.yaw -= turn_speed;
+            }
+            if self.keys.contains(&KeyCode::ArrowRight) {
+                self.camera.yaw += turn_speed;
+            }
+            if self.keys.contains(&KeyCode::ArrowUp) {
+                self.camera.pitch = (self.camera.pitch + turn_speed * 0.75).clamp(-1.25, 0.95);
+            }
+            if self.keys.contains(&KeyCode::ArrowDown) {
+                self.camera.pitch = (self.camera.pitch - turn_speed * 0.75).clamp(-1.25, 0.95);
+            }
         }
 
         let mut move_vec = Vec3::ZERO;
-        if self.keys.contains(&KeyCode::KeyW) {
-            move_vec += self.camera.forward_xz();
+        if self.active_panel != ActiveHudPanel::Keybinds {
+            if self.keybinds.is_held(GameAction::MoveForward, &self.keys) {
+                move_vec += self.camera.forward_xz();
+            }
+            if self.keybinds.is_held(GameAction::MoveBackward, &self.keys) {
+                move_vec -= self.camera.forward_xz();
+            }
+            if self.keybinds.is_held(GameAction::MoveRight, &self.keys) {
+                move_vec += self.camera.right_xz();
+            }
+            if self.keybinds.is_held(GameAction::MoveLeft, &self.keys) {
+                move_vec -= self.camera.right_xz();
+            }
         }
-        if self.keys.contains(&KeyCode::KeyS) {
-            move_vec -= self.camera.forward_xz();
-        }
-        if self.keys.contains(&KeyCode::KeyD) {
-            move_vec += self.camera.right_xz();
-        }
-        if self.keys.contains(&KeyCode::KeyA) {
-            move_vec -= self.camera.right_xz();
-        }
+
+        let speed = if self.sprint_buff_secs > 0.0 { 15.5 } else { 10.0 };
 
         let (player_pos, mut world_hour, mut snapshots, local_sheet, mut zone_label, mut is_safe_zone) = {
             let mut world = self.world.lock().expect("world lock");
-            if move_vec.length_squared() > 0.001 {
-                let step = move_vec.normalize() * 10.0 * dt;
-                if let Some(sp) = world.ecs.get_mut::<SpatialPosition>(self.player_id) {
+            if let Some(sp) = world.ecs.get_mut::<SpatialPosition>(self.player_id) {
+                if move_vec.length_squared() > 0.001 {
+                    let step = move_vec.normalize() * speed * dt;
                     sp.pos.x += step.x;
                     sp.pos.z += step.z;
-                    sp.pos.y = terrain_height_at(sp.pos.x, sp.pos.z) + 0.9;
                     sp.yaw = self.camera.yaw;
                 }
-            } else if let Some(sp) = world.ecs.get_mut::<SpatialPosition>(self.player_id) {
-                sp.pos.y = terrain_height_at(sp.pos.x, sp.pos.z) + 0.9;
+                // Vertical Spacebar Jump + Gravity Integration!
+                let ground_center_y = terrain_height_at(sp.pos.x, sp.pos.z) + 0.9;
+                if !self.is_grounded || sp.pos.y > ground_center_y + 0.02 {
+                    self.vel_y += GRAVITY * dt;
+                    sp.pos.y += self.vel_y * dt;
+                    if sp.pos.y <= ground_center_y {
+                        sp.pos.y = ground_center_y;
+                        self.vel_y = 0.0;
+                        self.is_grounded = true;
+                    }
+                } else {
+                    sp.pos.y = ground_center_y;
+                    self.vel_y = 0.0;
+                    self.is_grounded = true;
+                }
             }
             world.step(dt);
 
@@ -323,6 +599,8 @@ impl ForgeClientApp {
         } else {
             None
         };
+        let skill_bar = self.build_wow_skill_bar(uniform);
+        let keybind_rows = self.keybinds.to_hud_rows();
 
         let hud = HudSnapshot {
             player_name: &self.player_name,
@@ -342,6 +620,10 @@ impl ForgeClientApp {
             toast_message: &toast,
             active_panel: self.active_panel,
             current_book,
+            skill_bar: &skill_bar,
+            keybind_rows: &keybind_rows,
+            selected_keybind_row: self.selected_keybind_row,
+            awaiting_rebind: self.awaiting_rebind,
         };
 
         if let Some(renderer) = &mut self.renderer {
@@ -368,11 +650,11 @@ impl ForgeClientApp {
 
 fn uniform_color(u: ProfessionUniform) -> [f32; 3] {
     match u {
-        ProfessionUniform::CombatArmor => [0.22, 0.48, 0.86],
-        ProfessionUniform::MinersOutfit => [0.78, 0.56, 0.22],
-        ProfessionUniform::SkinnersGear => [0.46, 0.34, 0.22],
-        ProfessionUniform::BlacksmithApron => [0.32, 0.28, 0.30],
-        ProfessionUniform::WeaversRobes => [0.68, 0.62, 0.82],
+        ProfessionUniform::CombatArmor => [0.26, 0.50, 0.86],
+        ProfessionUniform::MinersOutfit => [0.84, 0.62, 0.24],
+        ProfessionUniform::SkinnersGear => [0.50, 0.36, 0.24],
+        ProfessionUniform::BlacksmithApron => [0.36, 0.32, 0.34],
+        ProfessionUniform::WeaversRobes => [0.70, 0.64, 0.84],
     }
 }
 
@@ -380,7 +662,7 @@ impl ApplicationHandler for ForgeClientApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
             let attrs = Window::default_attributes()
-                .with_title("Forge Engine — Veldris 3D (Milestone 3)");
+                .with_title("Forge Engine — Veldris 3D PBR (Shadows, Sky, Jump, WoW Skill Bar & Keybinds)");
             let win = Arc::new(event_loop.create_window(attrs).expect("create window"));
             let renderer = Renderer3D::new(win.clone());
             self.window = Some(win);
@@ -435,6 +717,55 @@ impl ApplicationHandler for ForgeClientApp {
             } => match state {
                 ElementState::Pressed => {
                     self.keys.insert(code);
+
+                    // 1. Live Keybind Listening Mode inside the Keybinds UI
+                    if self.active_panel == ActiveHudPanel::Keybinds {
+                        if self.awaiting_rebind {
+                            if code == KeyCode::Escape {
+                                self.awaiting_rebind = false;
+                                return;
+                            }
+                            let act = GameAction::ALL[self.selected_keybind_row];
+                            if let Some(bound_name) = self.keybinds.rebind(act, code) {
+                                self.toast_message =
+                                    format!("REBOUND {} -> [{}]", act.display_name(), bound_name);
+                                self.awaiting_rebind = false;
+                            } else {
+                                self.toast_message = "KEY NOT SUPPORTED — PRESS A-Z, 0-9, SPACE, TAB, SHIFT, CTRL, ALT".into();
+                            }
+                            return;
+                        }
+                        match code {
+                            KeyCode::Escape => {
+                                self.active_panel = ActiveHudPanel::None;
+                                return;
+                            }
+                            KeyCode::ArrowDown => {
+                                self.selected_keybind_row =
+                                    (self.selected_keybind_row + 1) % GameAction::ALL.len();
+                                return;
+                            }
+                            KeyCode::ArrowUp => {
+                                self.selected_keybind_row = (self.selected_keybind_row
+                                    + GameAction::ALL.len()
+                                    - 1)
+                                    % GameAction::ALL.len();
+                                return;
+                            }
+                            KeyCode::Enter => {
+                                self.awaiting_rebind = true;
+                                return;
+                            }
+                            KeyCode::Backspace => {
+                                self.keybinds.reset_defaults();
+                                self.toast_message = "KEYBINDS RESET TO DEFAULTS!".into();
+                                return;
+                            }
+                            _ => {}
+                        }
+                    }
+
+                    // 2. Global Escape, Book Page Turning & Stat Allocation Keys
                     match code {
                         KeyCode::Escape => {
                             if self.active_panel != ActiveHudPanel::None {
@@ -442,29 +773,18 @@ impl ApplicationHandler for ForgeClientApp {
                             } else {
                                 event_loop.exit();
                             }
-                        }
-                        KeyCode::KeyB => {
-                            self.active_panel = if self.active_panel == ActiveHudPanel::LoreBookReader {
-                                ActiveHudPanel::None
-                            } else {
-                                ActiveHudPanel::LoreBookReader
-                            };
-                        }
-                        KeyCode::KeyC => {
-                            self.active_panel = if self.active_panel == ActiveHudPanel::CharacterStats {
-                                ActiveHudPanel::None
-                            } else {
-                                ActiveHudPanel::CharacterStats
-                            };
+                            return;
                         }
                         KeyCode::BracketRight if !self.books.is_empty() => {
                             self.book_index = (self.book_index + 1) % self.books.len();
                             self.book_page = 0;
+                            return;
                         }
                         KeyCode::BracketLeft if !self.books.is_empty() => {
                             self.book_index =
                                 (self.book_index + self.books.len() - 1) % self.books.len();
                             self.book_page = 0;
+                            return;
                         }
                         KeyCode::Period if !self.books.is_empty() => {
                             let idx = self.book_index % self.books.len();
@@ -472,93 +792,35 @@ impl ApplicationHandler for ForgeClientApp {
                             if self.book_page + 2 < total {
                                 self.book_page += 2;
                             }
+                            return;
                         }
                         KeyCode::Comma if !self.books.is_empty() => {
                             self.book_page = self.book_page.saturating_sub(2);
+                            return;
                         }
-                        KeyCode::F1 => self.allocate_stat(StatKind::Strength),
-                        KeyCode::F2 => self.allocate_stat(StatKind::Dexterity),
-                        KeyCode::F3 => self.allocate_stat(StatKind::Constitution),
-                        KeyCode::F4 => self.allocate_stat(StatKind::Intelligence),
-                        KeyCode::F5 => self.allocate_stat(StatKind::Wisdom),
-                        KeyCode::F6 => self.allocate_stat(StatKind::Focus),
-                        KeyCode::KeyV => {
-                            self.camera.toggle_view();
-                            self.toast_message = format!("CAMERA: {:?}", self.camera.mode);
-                        }
-                        KeyCode::Digit1 => {
-                            let skill = match self.archetype {
-                                BaseArchetype::Fighter => StarterSkill::FighterStrike,
-                                BaseArchetype::Mage => StarterSkill::MageBolt,
-                            };
-                            if self.net_tx.is_some() {
-                                self.send_net(ClientMessage::CastStarterSkill {
-                                    target: None,
-                                    skill,
-                                });
-                            } else {
-                                self.toast_message =
-                                    format!("CAST {:?} (USE RUN_MULTIPLAYER_TEST FOR LIVE PVP)", skill);
-                            }
-                        }
-                        KeyCode::KeyM => {
-                            let next = {
-                                let mut world = self.world.lock().expect("world lock");
-                                let next = match world
-                                    .ecs
-                                    .get::<CharacterSheet>(self.player_id)
-                                    .map(|s| s.uniform)
-                                {
-                                    Some(ProfessionUniform::MinersOutfit) => {
-                                        ProfessionUniform::CombatArmor
-                                    }
-                                    _ => ProfessionUniform::MinersOutfit,
-                                };
-                                let _ = world.equip_uniform(self.player_id, next);
-                                next
-                            };
-                            self.toast_message = format!("EQUIPPED {:?}", next);
-                            self.send_net(ClientMessage::EquipUniform { uniform: next });
-                        }
-                        KeyCode::KeyE => {
-                            if self.net_tx.is_some() {
-                                self.send_net(ClientMessage::AttemptMine);
-                            } else {
-                                let mut world = self.world.lock().expect("world lock");
-                                match world.attempt_mine(self.player_id) {
-                                    Ok(total) => {
-                                        self.toast_message = format!("MINED ORE! TOTAL: {}", total);
-                                    }
-                                    Err(err) => {
-                                        self.toast_message = format!("{}", err);
-                                    }
-                                }
-                            }
-                        }
-                        KeyCode::KeyT => {
-                            if self.net_tx.is_some() {
-                                self.send_net(ClientMessage::AdvanceClock { hours: 2.0 });
-                            } else {
-                                let mut world = self.world.lock().expect("world lock");
-                                world.world_hour = (world.world_hour + 2.0).rem_euclid(24.0);
-                                self.toast_message =
-                                    format!("WORLD CLOCK: {:02}:00", world.world_hour as u32);
-                            }
-                        }
-                        KeyCode::KeyG => {
-                            if self.net_tx.is_some() {
-                                self.send_net(ClientMessage::DepositSafe { gold: 250_000 });
-                            } else if let Some(safe_id) = self.safe_id {
-                                let mut world = self.world.lock().expect("world lock");
-                                if let Ok(scale) = world.deposit_into_safe(safe_id, 250_000) {
-                                    self.toast_message = format!(
-                                        "DEPOSITED 250,000G! SAFE SIZE: {:.1}X{:.1}",
-                                        scale.x, scale.z
-                                    );
-                                }
-                            }
-                        }
+                        KeyCode::F1 => { self.allocate_stat(StatKind::Strength); return; }
+                        KeyCode::F2 => { self.allocate_stat(StatKind::Dexterity); return; }
+                        KeyCode::F3 => { self.allocate_stat(StatKind::Constitution); return; }
+                        KeyCode::F4 => { self.allocate_stat(StatKind::Intelligence); return; }
+                        KeyCode::F5 => { self.allocate_stat(StatKind::Wisdom); return; }
+                        KeyCode::F6 => { self.allocate_stat(StatKind::Focus); return; }
                         _ => {}
+                    }
+
+                    // 3. Dispatch Any Custom-Rebound Action!
+                    for &action in GameAction::ALL {
+                        if matches!(
+                            action,
+                            GameAction::MoveForward
+                                | GameAction::MoveBackward
+                                | GameAction::MoveLeft
+                                | GameAction::MoveRight
+                        ) {
+                            continue;
+                        }
+                        if self.keybinds.matches(action, code) {
+                            self.trigger_action(action);
+                        }
                     }
                 }
                 ElementState::Released => {
@@ -707,12 +969,11 @@ fn load_world_and_books(
         }
     }
 
-    // Load the collectible Skyrim-style Lore Book library
     let mut books = Vec::new();
     if let Some(bpath) = resolve_game_data_path(&["books", "starter_lore_books.json"]) {
         if let Ok(raw) = std::fs::read_to_string(&bpath) {
             if let Ok(parsed) = serde_json::from_str::<Vec<LoreBook>>(&raw) {
-                log::info!("Loaded {} collectible Lore Books from {}", parsed.len(), bpath.display());
+                log::info!("Loaded {} multi-page Lore Books", parsed.len());
                 books = parsed;
             }
         }
@@ -727,7 +988,6 @@ fn load_world_and_books(
         .first()
         .map(|(e, _)| *e);
     let player_id = world.spawn_player(name, archetype, Vec3::new(0.0, 0.9, 8.0));
-    let _ = CoreStats::default();
     (world, player_id, safe_id, books)
 }
 

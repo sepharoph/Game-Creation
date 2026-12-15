@@ -23,8 +23,9 @@ engine/
 │   ├── world_schema/      # Declarative plain-text JSON/TOML schemas (towns, castles, classes, ~1,000 books)
 │   ├── sim_kernel/        # Deterministic headless simulation loop (combat, stats, Karma, taxes, housing, AI)
 │   ├── physics_3d/        # 3D collision, high-ground raycasts, movement & weighted physics (Rapier3D)
-│   ├── renderer_3d/       # PBR 3D renderer on wgpu (DX12/Vulkan), Day/Night lighting, LOD & chunk streaming
-│   ├── net_mmo/           # Authoritative UDP dedicated server, spatial interest management & siege culling
+│   ├── renderer_3d/       # PBR 3D renderer on wgpu (DX12/Vulkan/Metal), Day/Night lighting, LOD & HUD
+│   ├── audio_engine/      # Seamless adaptive music crossfader (Day/Night/Biome/Stealth/Siege stems) + 3D spatial audio
+│   ├── net_mmo/           # Authoritative multi-zone server, spatial interest management & siege culling
 │   ├── agent_bus/         # AI-Agent-Native I/O protocol (JSON-RPC / IPC / WebSocket / MCP + Pub/Sub Blackboard)
 │   └── client_app/        # Playable 3D client (toggleable 1st/3rd-person camera, UI, input)
 └── game_data/             # Proprietary game content (Valenford, 10 castles, 9 races, ~50 classes, 5,000-yr lore)

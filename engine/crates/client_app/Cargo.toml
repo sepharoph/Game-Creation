@@ -12,6 +12,7 @@ agent_bus = { path = "../agent_bus" }
 net_mmo = { path = "../net_mmo" }
 renderer_3d = { path = "../renderer_3d" }
 glam.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 winit.workspace = true
