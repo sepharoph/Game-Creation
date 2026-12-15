@@ -1,6 +1,7 @@
 // Copyright Veldris Open Forge. MIT License.
 
 #include "ForgeBridgeModule.h"
+#include "ForgeLoreLibrary.h"
 
 DEFINE_LOG_CATEGORY(LogForgeBridge);
 
@@ -11,6 +12,7 @@ void FForgeBridgeModule::StartupModule()
 
 void FForgeBridgeModule::ShutdownModule()
 {
+	UForgeLoreLibrary::ClearCache();
 	UE_LOG(LogForgeBridge, Log, TEXT("ForgeBridge module shut down."));
 }
 

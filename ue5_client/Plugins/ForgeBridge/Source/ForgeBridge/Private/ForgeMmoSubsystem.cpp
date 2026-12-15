@@ -3,8 +3,10 @@
 #include "ForgeMmoSubsystem.h"
 #include "ForgeBridgeModule.h"
 
+#include "Containers/StringConv.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "Engine/World.h"
 #include "IPAddress.h"
 #include "Interfaces/IPv4/IPv4Address.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
@@ -12,7 +14,9 @@
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "SocketSubsystem.h"
+#include "SocketTypes.h"
 #include "Sockets.h"
+#include "Stats/Stats.h"
 
 void UForgeMmoSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
@@ -59,18 +63,6 @@ bool UForgeMmoSubsystem::ConnectToServer(FString Host, int32 Port)
 		return false;
 	}
 
-	Socket = SocketSubsystem->CreateSocket(NAME_Stream, TEXT("ForgeMmoTcpClient"), false);
-	if (!Socket)
-	{
-		UE_LOG(LogForgeBridge, Error, TEXT("Failed to allocate TCP FSocket."));
-		OnConnectionChanged.Broadcast(false, TEXT("Failed to create TCP socket"));
-		return false;
-	}
-
-	Socket->SetNonBlocking(true);
-	Socket->SetNoDelay(true);
-	Socket->SetReuseAddr(true);
-
 	TSharedRef<FInternetAddr> RemoteAddr = SocketSubsystem->CreateInternetAddr();
 	FIPv4Address ParsedIp;
 	bool bAddrValid = false;
@@ -86,7 +78,17 @@ bool UForgeMmoSubsystem::ConnectToServer(FString Host, int32 Port)
 		FAddressInfoResult GAIResult = SocketSubsystem->GetAddressInfo(*Host, nullptr, EAddressInfoFlags::Default, NAME_None);
 		if (GAIResult.ReturnCode == SE_NO_ERROR && GAIResult.Results.Num() > 0)
 		{
-			RemoteAddr = GAIResult.Results[0].Address;
+			// Prefer IPv4 (e.g. when resolving "localhost") to match Rust gateway 127.0.0.1:8000.
+			TSharedPtr<FInternetAddr> SelectedAddr;
+			for (const FAddressInfoResultData& Result : GAIResult.Results)
+			{
+				if (Result.Address->GetProtocolType() == FNetworkProtocolTypes::IPv4)
+				{
+					SelectedAddr = Result.Address;
+					break;
+				}
+			}
+			RemoteAddr = SelectedAddr.IsValid() ? SelectedAddr.ToSharedRef() : GAIResult.Results[0].Address;
 			RemoteAddr->SetPort(Port);
 			bAddrValid = true;
 		}
@@ -95,10 +97,21 @@ bool UForgeMmoSubsystem::ConnectToServer(FString Host, int32 Port)
 	if (!bAddrValid)
 	{
 		UE_LOG(LogForgeBridge, Error, TEXT("Invalid MMO server host: %s"), *Host);
-		Disconnect();
 		OnConnectionChanged.Broadcast(false, FString::Printf(TEXT("Invalid host: %s"), *Host));
 		return false;
 	}
+
+	Socket = SocketSubsystem->CreateSocket(NAME_Stream, TEXT("ForgeMmoTcpClient"), RemoteAddr->GetProtocolType());
+	if (!Socket)
+	{
+		UE_LOG(LogForgeBridge, Error, TEXT("Failed to allocate TCP FSocket."));
+		OnConnectionChanged.Broadcast(false, TEXT("Failed to create TCP socket"));
+		return false;
+	}
+
+	Socket->SetNonBlocking(true);
+	Socket->SetNoDelay(true);
+	Socket->SetReuseAddr(true);
 
 	ConnectedHost = Host;
 	ConnectedPort = Port;
@@ -112,7 +125,7 @@ bool UForgeMmoSubsystem::ConnectToServer(FString Host, int32 Port)
 	if (!bStarted && LastError != SE_NO_ERROR && LastError != SE_EWOULDBLOCK && LastError != SE_EINPROGRESS)
 	{
 		UE_LOG(LogForgeBridge, Warning, TEXT("TCP connect to %s:%d failed immediately (SocketError=%d)."), *Host, Port, static_cast<int32>(LastError));
-		Disconnect();
+		CloseSocketInternal();
 		OnConnectionChanged.Broadcast(false, FString::Printf(TEXT("Connect failed to %s:%d"), *Host, Port));
 		return false;
 	}
@@ -121,10 +134,8 @@ bool UForgeMmoSubsystem::ConnectToServer(FString Host, int32 Port)
 	return true;
 }
 
-void UForgeMmoSubsystem::Disconnect()
+void UForgeMmoSubsystem::CloseSocketInternal()
 {
-	const bool bWasOpen = (Socket != nullptr) || bIsConnected || bIsConnecting;
-
 	if (Socket)
 	{
 		Socket->Close();
@@ -140,6 +151,12 @@ void UForgeMmoSubsystem::Disconnect()
 	LocalEntityId = FForgeEntityId();
 	PendingOutboundBytes.Reset();
 	InboundByteBuffer.Reset();
+}
+
+void UForgeMmoSubsystem::Disconnect()
+{
+	const bool bWasOpen = (Socket != nullptr) || bIsConnected || bIsConnecting;
+	CloseSocketInternal();
 
 	if (bWasOpen)
 	{
@@ -163,15 +180,8 @@ void UForgeMmoSubsystem::Tick(float DeltaTime)
 			return;
 		}
 
-		// WaitForWrite with zero timeout signals non-blocking TCP handshake completion.
-		if (State == SCS_Connected || Socket->Wait(ESocketWaitConditions::WaitForWrite, FTimespan::Zero()))
+		if (State == SCS_Connected)
 		{
-			if (Socket->GetConnectionState() == SCS_ConnectionError)
-			{
-				HandleSocketError(FString::Printf(TEXT("Handshake error with %s:%d"), *ConnectedHost, ConnectedPort));
-				return;
-			}
-
 			bIsConnecting = false;
 			bIsConnected = true;
 			UE_LOG(LogForgeBridge, Log, TEXT("Connected to Rust MMO Gateway at tcp://%s:%d"), *ConnectedHost, ConnectedPort);
@@ -189,23 +199,7 @@ void UForgeMmoSubsystem::Tick(float DeltaTime)
 void UForgeMmoSubsystem::HandleSocketError(const FString& Reason)
 {
 	UE_LOG(LogForgeBridge, Warning, TEXT("ForgeMmoSubsystem socket error: %s"), *Reason);
-
-	if (Socket)
-	{
-		Socket->Close();
-		if (ISocketSubsystem* SocketSubsystem = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM))
-		{
-			SocketSubsystem->DestroySocket(Socket);
-		}
-		Socket = nullptr;
-	}
-
-	bIsConnecting = false;
-	bIsConnected = false;
-	LocalEntityId = FForgeEntityId();
-	PendingOutboundBytes.Reset();
-	InboundByteBuffer.Reset();
-
+	CloseSocketInternal();
 	OnConnectionChanged.Broadcast(false, Reason);
 }
 
@@ -292,7 +286,7 @@ void UForgeMmoSubsystem::PollInboundSocket()
 	uint32 PendingSize = 0;
 	while (Socket && Socket->HasPendingData(PendingSize) && PendingSize > 0)
 	{
-		const int32 ReadCap = FMath::Min<int32>(static_cast<int32>(PendingSize), 65536);
+		const int32 ReadCap = static_cast<int32>(FMath::Min<uint32>(PendingSize, 65536u));
 		const int32 OldNum = InboundByteBuffer.Num();
 		InboundByteBuffer.AddUninitialized(ReadCap);
 
@@ -344,16 +338,45 @@ void UForgeMmoSubsystem::PollInboundSocket()
 		{
 			const ANSICHAR* RawPtr = reinterpret_cast<const ANSICHAR*>(InboundByteBuffer.GetData() + SearchStart);
 			FUTF8ToTCHAR Utf8Converter(RawPtr, LineLen);
-			FString Line(Utf8Converter.Length(), Utf8Converter.Get());
+			FString Line(FStringView(Utf8Converter.Get(), Utf8Converter.Length()));
 			ProcessNdjsonLine(Line);
+
+			// Guard against re-entrant Disconnect() triggered by a Blueprint event handler.
+			if (!bIsConnected || !Socket)
+			{
+				return;
+			}
 		}
 
 		SearchStart = NewlineIndex + 1;
 	}
 
-	if (SearchStart > 0)
+	if (SearchStart > 0 && SearchStart <= InboundByteBuffer.Num())
 	{
 		InboundByteBuffer.RemoveAt(0, SearchStart, EAllowShrinking::No);
+	}
+
+	// Detect graceful peer FIN (readable socket with 0 bytes pending) or socket error.
+	if (Socket && Socket->Wait(ESocketWaitConditions::WaitForRead, FTimespan::Zero()))
+	{
+		uint8 PeekByte = 0;
+		int32 PeekRead = 0;
+		const bool bPeekOk = Socket->Recv(&PeekByte, 1, PeekRead, ESocketReceiveFlags::Peek);
+		if (!bPeekOk)
+		{
+			ISocketSubsystem* SocketSubsystem = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+			const ESocketErrors Err = SocketSubsystem ? SocketSubsystem->GetLastErrorCode() : SE_NO_ERROR;
+			if (Err != SE_EWOULDBLOCK)
+			{
+				HandleSocketError(TEXT("Lost connection to MMO server"));
+				return;
+			}
+		}
+		else if (PeekRead == 0)
+		{
+			HandleSocketError(TEXT("Server closed connection"));
+			return;
+		}
 	}
 
 	// Detect silent peer drop when socket reports ConnectionError.
@@ -397,7 +420,7 @@ void UForgeMmoSubsystem::ProcessNdjsonLine(const FString& Line)
 
 		LocalEntityId = Entity;
 		CurrentZone = Zone;
-		UE_LOG(LogForgeBridge, Log, TEXT("MMO Welcome: Entity=%lld (gen %d) Zone=%s"), Entity.Id, Entity.Generation, *Zone.Name);
+		UE_LOG(LogForgeBridge, Log, TEXT("MMO Welcome: Entity=%lld (gen %d) Zone=%s"), static_cast<long long>(Entity.Id), Entity.Generation, *Zone.Name);
 		OnWelcome.Broadcast(Entity, Zone);
 	}
 	else if (MsgType == TEXT("ZoneHandoff"))
@@ -445,8 +468,11 @@ void UForgeMmoSubsystem::ProcessNdjsonLine(const FString& Line)
 
 		if (TSharedPtr<FJsonValue> SafeScaleVal = RootObj->TryGetField(TEXT("safe_scale")))
 		{
-			if (SafeScaleVal->Type != EJson::Null && ParseVec3Json(SafeScaleVal, Delta.SafeScale))
+			FVector RustSafeScale = FVector::OneVector;
+			if (SafeScaleVal->Type != EJson::Null && ParseVec3Json(SafeScaleVal, RustSafeScale))
 			{
+				// Convert Rust Y-up scale (X, Y, Z) to Unreal Z-up scale (X, Z, Y).
+				Delta.SafeScale = FVector(RustSafeScale.X, RustSafeScale.Z, RustSafeScale.Y);
 				Delta.bHasSafeScale = true;
 			}
 		}
@@ -574,7 +600,8 @@ bool UForgeMmoSubsystem::SendDepositSafe(int64 Gold)
 {
 	TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
 	Obj->SetStringField(TEXT("type"), TEXT("DepositSafe"));
-	Obj->SetNumberField(TEXT("gold"), static_cast<double>(FMath::Max<int64>(0, Gold)));
+	// Emit exact JSON integer token so Rust serde_json u64 never sees a float like 100.0.
+	Obj->SetField(TEXT("gold"), MakeShared<FJsonValueNumberString>(LexToString(FMath::Max<int64>(0, Gold))));
 	return EnqueueJsonObject(Obj);
 }
 
@@ -652,8 +679,9 @@ EForgeProfessionUniform UForgeMmoSubsystem::StringToUniform(const FString& Value
 TSharedRef<FJsonObject> UForgeMmoSubsystem::MakeEntityIdJson(const FForgeEntityId& Entity)
 {
 	TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
-	Obj->SetNumberField(TEXT("id"), static_cast<double>(Entity.Id));
-	Obj->SetNumberField(TEXT("generation"), Entity.Generation);
+	// Emit exact JSON integer tokens for Rust core_ecs::EntityId { id: u64, generation: u32 }.
+	Obj->SetField(TEXT("id"), MakeShared<FJsonValueNumberString>(LexToString(FMath::Max<int64>(0, Entity.Id))));
+	Obj->SetField(TEXT("generation"), MakeShared<FJsonValueNumberString>(LexToString(FMath::Max<int32>(0, Entity.Generation))));
 	return Obj;
 }
 
@@ -701,7 +729,7 @@ bool UForgeMmoSubsystem::ParseVec3Json(const TSharedPtr<FJsonValue>& Val, FVecto
 	if (Val->Type == EJson::Array)
 	{
 		const TArray<TSharedPtr<FJsonValue>>& Arr = Val->AsArray();
-		if (Arr.Num() >= 3)
+		if (Arr.Num() >= 3 && Arr[0].IsValid() && Arr[1].IsValid() && Arr[2].IsValid())
 		{
 			OutVec.X = Arr[0]->AsNumber();
 			OutVec.Y = Arr[1]->AsNumber();
@@ -712,12 +740,15 @@ bool UForgeMmoSubsystem::ParseVec3Json(const TSharedPtr<FJsonValue>& Val, FVecto
 	else if (Val->Type == EJson::Object)
 	{
 		const TSharedPtr<FJsonObject>& Obj = Val->AsObject();
-		double X = 0.0, Y = 0.0, Z = 0.0;
-		Obj->TryGetNumberField(TEXT("x"), X);
-		Obj->TryGetNumberField(TEXT("y"), Y);
-		Obj->TryGetNumberField(TEXT("z"), Z);
-		OutVec = FVector(X, Y, Z);
-		return true;
+		if (Obj.IsValid())
+		{
+			double X = 0.0, Y = 0.0, Z = 0.0;
+			Obj->TryGetNumberField(TEXT("x"), X);
+			Obj->TryGetNumberField(TEXT("y"), Y);
+			Obj->TryGetNumberField(TEXT("z"), Z);
+			OutVec = FVector(X, Y, Z);
+			return true;
+		}
 	}
 
 	return false;
@@ -741,16 +772,21 @@ void UForgeMmoSubsystem::ParsePvpStateJson(const TSharedPtr<FJsonValue>& Val, FF
 	if (Val->Type == EJson::Object)
 	{
 		const TSharedPtr<FJsonObject>& Obj = Val->AsObject();
+		if (!Obj.IsValid())
+		{
+			return;
+		}
+
 		const TSharedPtr<FJsonObject>* InnerObj = nullptr;
 
-		if (Obj->TryGetObjectField(TEXT("Flagged"), InnerObj) && InnerObj)
+		if (Obj->TryGetObjectField(TEXT("Flagged"), InnerObj) && InnerObj && InnerObj->IsValid())
 		{
 			OutState.Kind = EForgePvpFlagKind::Flagged;
 			double Remaining = 0.0;
 			(*InnerObj)->TryGetNumberField(TEXT("remaining_secs"), Remaining);
 			OutState.RemainingSecs = static_cast<float>(Remaining);
 		}
-		else if (Obj->TryGetObjectField(TEXT("Chaotic"), InnerObj) && InnerObj)
+		else if (Obj->TryGetObjectField(TEXT("Chaotic"), InnerObj) && InnerObj && InnerObj->IsValid())
 		{
 			OutState.Kind = EForgePvpFlagKind::Chaotic;
 			double KarmaNum = 0.0;

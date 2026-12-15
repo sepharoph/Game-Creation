@@ -13,11 +13,10 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
-#include "UnrealEngine.h"
 
 FString UForgeSettingsLibrary::GetUserPrefsFilePath()
 {
-	return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Config/ForgeUserPrefs.json"));
+	return FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Config"), TEXT("ForgeUserPrefs.json")));
 }
 
 bool UForgeSettingsLibrary::ApplyGraphicsQualityPreset(EForgeGraphicsQuality Quality, bool bApplyImmediately)
@@ -96,6 +95,7 @@ bool UForgeSettingsLibrary::IsVSyncEnabled()
 
 float UForgeSettingsLibrary::GetLiveFps()
 {
+	extern ENGINE_API float GAverageFPS;
 	if (GAverageFPS > 0.1f)
 	{
 		return GAverageFPS;

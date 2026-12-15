@@ -38,6 +38,7 @@ public:
 	//~ End AActor Interface
 
 	//~ Begin APawn Interface
+	virtual void NotifyControllerChanged() override;
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
 	//~ End APawn Interface
 
@@ -98,6 +99,7 @@ protected:
 	void LegacyMoveRight(float Value);
 	void LegacyCameraZoom(float Value);
 
+	void AddDefaultInputMappingContext();
 	void ApplyMovementInput(float ForwardAxis, float RightAxis);
 	void ApplyFirstPersonVisibility(bool bHideHead);
 
@@ -180,6 +182,7 @@ private:
 	float DesiredArmLength = 420.0f;
 	float LastThirdPersonArmLength = 420.0f;
 
+	bool bHasSyncedMmoMovement = false;
 	float TimeSinceLastMmoSync = 0.0f;
 	FVector LastSyncedLocation = FVector::ZeroVector;
 	float LastSyncedYaw = 0.0f;

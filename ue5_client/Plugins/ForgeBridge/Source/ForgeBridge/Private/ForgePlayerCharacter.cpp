@@ -21,22 +21,27 @@ AForgePlayerCharacter::AForgePlayerCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
 
-	GetCapsuleComponent()->InitCapsuleSize(42.0f, 96.0f);
+	if (UCapsuleComponent* CapsuleComp = GetCapsuleComponent())
+	{
+		CapsuleComp->InitCapsuleSize(42.0f, 96.0f);
+	}
 
 	// Third-person default: character rotates toward movement direction, camera orbits freely.
 	bUseControllerRotationPitch = false;
 	bUseControllerRotationYaw = false;
 	bUseControllerRotationRoll = false;
 
-	UCharacterMovementComponent* MoveComp = GetCharacterMovement();
-	MoveComp->bOrientRotationToMovement = true;
-	MoveComp->RotationRate = FRotator(0.0f, 540.0f, 0.0f);
-	MoveComp->JumpZVelocity = 560.0f;
-	MoveComp->AirControl = 0.35f;
-	MoveComp->MaxWalkSpeed = 520.0f;
-	MoveComp->MinAnalogWalkSpeed = 20.0f;
-	MoveComp->BrakingDecelerationWalking = 2000.0f;
-	MoveComp->BrakingDecelerationFalling = 1500.0f;
+	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+	{
+		MoveComp->bOrientRotationToMovement = true;
+		MoveComp->RotationRate = FRotator(0.0f, 540.0f, 0.0f);
+		MoveComp->JumpZVelocity = 560.0f;
+		MoveComp->AirControl = 0.35f;
+		MoveComp->MaxWalkSpeed = 520.0f;
+		MoveComp->MinAnalogWalkSpeed = 20.0f;
+		MoveComp->BrakingDecelerationWalking = 2000.0f;
+		MoveComp->BrakingDecelerationFalling = 1500.0f;
+	}
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
@@ -67,15 +72,28 @@ void AForgePlayerCharacter::BeginPlay()
 		CameraBoom->SocketOffset = ThirdPersonSocketOffset;
 	}
 
+	AddDefaultInputMappingContext();
+}
+
+void AForgePlayerCharacter::NotifyControllerChanged()
+{
+	Super::NotifyControllerChanged();
+	AddDefaultInputMappingContext();
+}
+
+void AForgePlayerCharacter::AddDefaultInputMappingContext()
+{
+	if (!DefaultMappingContext)
+	{
+		return;
+	}
+
 	if (APlayerController* PC = Cast<APlayerController>(Controller))
 	{
 		if (UEnhancedInputLocalPlayerSubsystem* InputSubsystem =
 			ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
 		{
-			if (DefaultMappingContext)
-			{
-				InputSubsystem->AddMappingContext(DefaultMappingContext, 0);
-			}
+			InputSubsystem->AddMappingContext(DefaultMappingContext, 0);
 		}
 	}
 }
@@ -346,18 +364,15 @@ void AForgePlayerCharacter::RegisterMetaHumanMeshes(
 
 void AForgePlayerCharacter::ApplyFirstPersonVisibility(bool bHideHead)
 {
-	if (!bHideHeadInFirstPerson)
-	{
-		return;
-	}
+	const bool bShouldHide = bHideHead && bHideHeadInFirstPerson;
 
 	if (MetaHumanFaceMesh)
 	{
-		MetaHumanFaceMesh->SetOwnerNoSee(bHideHead);
+		MetaHumanFaceMesh->SetOwnerNoSee(bShouldHide);
 	}
 	if (MetaHumanHairMesh)
 	{
-		MetaHumanHairMesh->SetOwnerNoSee(bHideHead);
+		MetaHumanHairMesh->SetOwnerNoSee(bShouldHide);
 	}
 }
 
@@ -381,15 +396,16 @@ bool AForgePlayerCharacter::SyncMovementToMmoServer(bool bForceSend)
 	const FVector CurrentLoc = GetActorLocation();
 	const float CurrentYaw = GetActorRotation().Yaw;
 
-	const bool bMoved = FVector::DistSquared(CurrentLoc, LastSyncedLocation) > 4.0f;
+	const bool bMoved = FVector::DistSquared(CurrentLoc, LastSyncedLocation) > 4.0;
 	const bool bTurned = FMath::Abs(FMath::FindDeltaAngleDegrees(CurrentYaw, LastSyncedYaw)) > 1.0f;
 
-	if (!bForceSend && !bMoved && !bTurned)
+	if (!bForceSend && bHasSyncedMmoMovement && !bMoved && !bTurned)
 	{
 		return false;
 	}
 
 	LastSyncedLocation = CurrentLoc;
 	LastSyncedYaw = CurrentYaw;
+	bHasSyncedMmoMovement = true;
 	return Mmo->SendMoveInputFromUnreal(CurrentLoc, CurrentYaw);
 }

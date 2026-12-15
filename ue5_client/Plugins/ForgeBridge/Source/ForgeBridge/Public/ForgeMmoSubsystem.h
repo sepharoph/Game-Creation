@@ -158,6 +158,7 @@ struct FORGEBRIDGE_API FForgeWorldDelta
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|MMO")
 	bool bHasSafeScale = false;
 
+	/** Converted Unreal scale (X, Z, Y from Rust Y-up Vec3) ready for `SetActorScale3D`. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|MMO")
 	FVector SafeScale = FVector::OneVector;
 
@@ -314,6 +315,7 @@ public:
 	FOnForgeActionNotice OnActionNotice;
 
 private:
+	void CloseSocketInternal();
 	bool EnqueueJsonObject(const TSharedRef<FJsonObject>& JsonObj);
 	void FlushOutboundBuffer();
 	void PollInboundSocket();

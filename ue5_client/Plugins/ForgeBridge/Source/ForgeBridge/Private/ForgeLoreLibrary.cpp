@@ -21,10 +21,10 @@ FString UForgeLoreLibrary::ResolveDefaultLoreBooksPath()
 	//  - ProjectDir/../..       -> ../../game_data/books/starter_lore_books.json
 	//  - ProjectContentDir/Data -> packaged build fallback
 	const TArray<FString> Candidates = {
-		FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("../game_data/books/starter_lore_books.json")),
-		FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("../../game_data/books/starter_lore_books.json")),
-		FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("../../game_data/books/starter_lore_books.json")),
-		FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("Data/starter_lore_books.json"))
+		FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectDir(), TEXT(".."), TEXT("game_data"), TEXT("books"), TEXT("starter_lore_books.json"))),
+		FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectContentDir(), TEXT(".."), TEXT(".."), TEXT("game_data"), TEXT("books"), TEXT("starter_lore_books.json"))),
+		FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectDir(), TEXT(".."), TEXT(".."), TEXT("game_data"), TEXT("books"), TEXT("starter_lore_books.json"))),
+		FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Data"), TEXT("starter_lore_books.json")))
 	};
 
 	for (const FString& Path : Candidates)
@@ -150,6 +150,12 @@ bool UForgeLoreLibrary::GetTwoPageSpread(
 	}
 
 	return true;
+}
+
+void UForgeLoreLibrary::ClearCache()
+{
+	CachedBooks.Empty();
+	CachedSourcePath.Empty();
 }
 
 bool UForgeLoreLibrary::ParseLoreBooksFromFile(const FString& FilePath, TArray<FForgeLoreBook>& OutBooks)

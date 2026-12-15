@@ -83,6 +83,10 @@ public:
 		int32& OutRightPageNumber,
 		int32& OutTotalSpreads);
 
+	/** Clear the in-memory Lore Book cache (also called automatically on module shutdown). */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Lore")
+	static void ClearCache();
+
 private:
 	static bool ParseLoreBooksFromFile(const FString& FilePath, TArray<FForgeLoreBook>& OutBooks);
 
