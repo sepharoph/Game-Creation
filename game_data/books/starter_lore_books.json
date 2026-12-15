@@ -1,0 +1,92 @@
+[
+  {
+    "id": "book_0001_vaelors_oath",
+    "title": "The First Anvil: Vaelor's Oath",
+    "author": "Chronicler Maelis of Silverglade",
+    "era_years_ago": 4120,
+    "region_tag": "Valenford",
+    "quest_clue_tag": "vaelor_statue_inscription",
+    "body": "Four millennia before the Ten Castles stood, Vaelor forged the boundary stone of the Golden Valley and swore no crown should rule without the consent of steel. Look beneath the left heel of his statue in Valenford Square when the sun strikes noon."
+  },
+  {
+    "id": "book_0002_frozen_pass_rumors",
+    "title": "Letters From Karngard Before the Snows Sealed It",
+    "author": "Captain Halvar the Frostbound",
+    "era_years_ago": 310,
+    "region_tag": "Frostspire Hold",
+    "quest_clue_tag": "expansion_01_frostspire_lore",
+    "body": "The northern pass beyond Karngard froze shut in a single night. Our horses froze mid-stride, yet when I looked back from the ridge, the cold-forges inside Frostspire Hold were still glowing blue beneath the glacier."
+  },
+  {
+    "id": "book_0003_schism_high_elf_account",
+    "title": "The Betrayal of the Gale (Silverglade Chronicle)",
+    "author": "Archivist Sylara",
+    "era_years_ago": 3410,
+    "region_tag": "Elowen Reach",
+    "quest_clue_tag": "elven_schism_debate",
+    "body": "When the Pale Comet scarred the sky, Malveth defied Queen Aerindel's water-wards and tore raw tempests from the heavens. His exile beneath the cliffs saved the upper forests from ruin."
+  },
+  {
+    "id": "book_0004_schism_duskborn_account",
+    "title": "Songs of the Unbound Storm (Nyxspire Tablet)",
+    "author": "Tempest-Scribe Vaelen",
+    "era_years_ago": 3405,
+    "region_tag": "Nyxspire",
+    "quest_clue_tag": "elven_schism_debate",
+    "body": "They call Malveth traitor only because he refused to let Silverglade's timid elders drown our people in silence. He took the Wind for the Duskborn, and no other race has ever mastered its bite."
+  },
+  {
+    "id": "book_0005_durgan_uniform_charter",
+    "title": "Why Every Miner Wears the Coat",
+    "author": "Thane Durgan Ironbrow",
+    "era_years_ago": 1620,
+    "region_tag": "Durnwick",
+    "quest_clue_tag": "mining_charter_lore",
+    "body": "No Dwarf owns the mountain alone, nor any Human the loom. Put on the Miner's Outfit and pickaxe, shed your plate, and prove your nerve in the deep shafts—for ore belongs to whoever dares haul it home."
+  },
+  {
+    "id": "book_0006_pippins_heist_manual",
+    "title": "Never Trust a Sleepy Guard",
+    "author": "Pippin Bramble, Retired",
+    "era_years_ago": 420,
+    "region_tag": "Bramblehill",
+    "quest_clue_tag": "stealth_heist_hint",
+    "body": "I once crept into a humble timber cottage outside Oakhaven expecting a rusted lockbox and a drunk watchman. The safe filled half the cellar—and the sleepy guard saw straight through my cloak the second I drew steel. You never know what a homeowner paid for until blades cross."
+  },
+  {
+    "id": "book_0007_concord_of_one_castle",
+    "title": "The Concord of Valenford: Why No Guild Holds Two Crowns",
+    "author": "Magistrate Orin",
+    "era_years_ago": 1890,
+    "region_tag": "Highspire Citadel",
+    "quest_clue_tag": "castle_politics_lore",
+    "body": "When King Veyl held four castles, half the continent starved beneath his taxes. By the Concord, one guild may hold only one castle—let alliances rise and betray each other, so trade and steel stay forever alive."
+  },
+  {
+    "id": "book_0008_pilgrimage_of_unbinding",
+    "title": "Three Dawns to Unmake the Flesh",
+    "author": "Sage Sera of Lyrhaven",
+    "era_years_ago": 680,
+    "region_tag": "Lyrhaven",
+    "quest_clue_tag": "stat_reset_3_day_clue",
+    "body": "Strength and wisdom etch themselves into bone. No coin can undo what battle carved—only three full dawns of town service, contested shrines, and the Mirror-Pool of Lyrhaven can unbind your attributes."
+  },
+  {
+    "id": "book_0009_barrows_of_grimhollow",
+    "title": "Field Notes Before the Black Fog Rose",
+    "author": "Relic-Hunter Corvus",
+    "era_years_ago": 225,
+    "region_tag": "Grimhollow",
+    "quest_clue_tag": "expansion_02_grimhollow_lore",
+    "body": "The outer seal of King Veyl's barrow yielded tonight. The marsh water turned still as glass, and every lantern in Duskveil Citadel went out at once."
+  },
+  {
+    "id": "book_0010_first_olympiad",
+    "title": "Steel Without Coin: The First Olympiad",
+    "author": "Herald Thorek",
+    "era_years_ago": 940,
+    "region_tag": "Kraghold",
+    "quest_clue_tag": "olympiad_hero_lore",
+    "body": "General Cassian and War-Chief Grommash forged fifty pedestals in the grand arena—one for every proud path of every race. Gold buys a tavern round, never a Hero's blade."
+  }
+]

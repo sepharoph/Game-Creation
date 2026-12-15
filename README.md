@@ -6,8 +6,11 @@ An **open-source, AI-Agent-Native 3D Engine** (`engine/`, MIT Licensed) paired w
 - **Engine (`engine/`):** Open-source under [LICENSE-ENGINE-MIT.txt](LICENSE-ENGINE-MIT.txt).
 - **Game Content (`game_data/`, `DESIGN.md`, lore, books, world maps, classes, art):** Proprietary — All Rights Reserved under [game_data/PROPRIETARY_LICENSE.txt](game_data/PROPRIETARY_LICENSE.txt).
 
-## Key Design & Architecture Documents
-- [DESIGN.md](DESIGN.md) — Master MMORPG design blueprint (10 Castles & Cities, 9 Races, ~50 Race-Named Classes, L2 Flag/Karma, Last Kingdom Uniforms/Mining, 3-Day Stat Reset Quest, Physical Safes & Stealth Heists, 5,000-Year Lore & ~1,000 Books, 3 Tavern Multiplayer Mini-Games, Zero Pay-to-Win).
+## Key Design, Lore & Architecture Documents
+- [DESIGN.md](DESIGN.md) — Master MMORPG design blueprint (10 Castles & Cities, 9 Races, 50 Race-Named Classes, L2 Flag/Karma, Last Kingdom Uniforms/Mining, 3-Day Stat Reset Quest, Physical Safes & Stealth Heists, 5,000-Year Lore & ~1,000 Books, 3 Tavern Multiplayer Mini-Games, Zero Pay-to-Win).
+- [CLASSES.md](CLASSES.md) — Complete **50 Unique Race-Named Classes & Asymmetric Party Buff Bible** (50 Olympiad Heroes).
+- [LORE.md](LORE.md) — The **5,000-Year Chronicle of Veldris** (5 Ages, 10 Castles, Expansion hooks, Statues & Landmarks).
+- [game_data/books/starter_lore_books.json](game_data/books/starter_lore_books.json) — Starter Skyrim-style collectible Lore Books database.
 - [ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) — Custom Rust 3D Engine & AI-Agent-Native Bus architecture.
 
 ## Running Milestone 2 ($0 Local Multi-Zone Multiplayer + 1,000-Bot Stress Test)
