@@ -5,6 +5,7 @@ members = [
     "crates/world_schema",
     "crates/sim_kernel",
     "crates/agent_bus",
+    "crates/net_mmo",
     "crates/renderer_3d",
     "crates/client_app",
 ]

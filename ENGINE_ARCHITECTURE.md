@@ -54,9 +54,13 @@ Traditional game engines trap worlds inside opaque binary editors. This engine t
 
 - **Living Town Simulation (`core_ecs`):** Data-oriented ECS simulating hundreds/thousands of NPCs with time-of-day routines (forges, taverns, markets, town guards reacting to Red/PK players) using tiered simulation LODs (full animation/AI nearby, lightweight schedule ticks at distance).
 - **Seamless World Partitioning (`renderer_3d` + `net_mmo`):** Grid-based world chunks streaming terrain, static meshes, and HLOD castle silhouettes smoothly without loading screens.
-- **High-Scale Siege Optimization (`net_mmo`):**
-  - **Spatial Interest Management:** Clients only receive network updates for relevant nearby players, projectiles, and siege structures.
-  - **Dynamic Crowd LODs:** Smooth animation & VFX throttling when 100+ players clash at a Castle Siege gate so FPS stays locked.
+- **High-Scale MMO & Siege Architecture (Target: 25,000+ Concurrent Players Per Realm + Multi-Realm Scaling):**
+  - **Seamless Multi-Zone Server Mesh (Zero Loading Screens):** A single 25,000-player realm distributes the continent across dedicated Rust Zone Servers (each owning specific castles, cities, villages, and wilderness sectors) behind stateless UDP/QUIC Edge Gateways that seamlessly hand players across region borders.
+  - **Isolated Match / Arena Fleet:** Separate worker pools handle **5v5 Lane Battles**, **6v6 Medieval Skirmishes**, **16-Player Card Tournaments**, and **Olympiad 1v1 Matches**, keeping competitive instances completely isolated from open-world Castle Sieges.
+  - **Spatial Interest Management & Tiered Tick Rates:** Clients only receive delta-compressed updates for nearby entities (20 Hz close, 5 Hz mid, 1–2 Hz distant battlements), solving the $O(N^2)$ Castle Siege bottleneck.
+  - **Dynamic Crowd LODs:** Smooth animation & VFX throttling when 500+ players clash at a Castle Siege gate so FPS stays locked.
+  - **Shared Persistent Layer:** PostgreSQL (accounts, permanent stats, 3-day reset timers, guilds, 10-city Castle Taxes, Capped Bankers, Physical Safes, ~1,000 Books) + Redis/NATS (Top 10% Global Chat, Auction House, Guild Wars, zone handoffs).
+  - **Horizontal Realm Expansion:** Entire 25,000-player realms deploy as reproducible cluster templates (Agones/Kubernetes or bare-metal) so adding new servers/regions on growth spikes requires zero code changes.
 - **Authoritative Server Security (Zero P2W & Anti-Cheat):** All combat, permanent stat locks, Karma item-drop rolls, stealth detection against hidden henchmen, Skyrim-style lockpicking validation, Castle Taxes, and Olympiad rankings run strictly server-side.
 
 ---

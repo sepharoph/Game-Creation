@@ -8,7 +8,7 @@ use std::time::Instant;
 use thiserror::Error;
 use world_schema::{
     BaseArchetype, CoreStats, EntityBlueprint, EntityVisualKind, LoreBook, ProfessionUniform,
-    PvpFlagState, RoutineStop, StatKind, WorldManifest, ZoneKind, ZoneVolume,
+    PvpFlagState, RoutineStop, StarterSkill, StatKind, WorldManifest, ZoneKind, ZoneVolume,
 };
 
 #[derive(Debug, Error)]
@@ -23,6 +23,22 @@ pub enum SimError {
     MinerOutfitRequired(ProfessionUniform),
     #[error("3-day stat reset quest not yet complete (completed days: {0}/3)")]
     ResetQuestIncomplete(u8),
+    #[error("target is out of range ({distance:.1}m > {max_range:.1}m)")]
+    OutOfRange { distance: f32, max_range: f32 },
+    #[error("insufficient mana ({have:.0}/{need:.0})")]
+    InsufficientMana { have: f32, need: f32 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CombatOutcome {
+    pub attacker: EntityId,
+    pub target: EntityId,
+    pub skill: StarterSkill,
+    pub damage: f32,
+    pub target_hp_remaining: f32,
+    pub lethal_kill: bool,
+    pub attacker_pvp_state: PvpFlagState,
+    pub killer_drop_chance: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +54,8 @@ pub struct CharacterSheet {
     pub archetype: BaseArchetype,
     pub stats: CoreStats,
     pub allocated_history: CoreStats,
+    pub hp: f32,
+    pub mp: f32,
     pub uniform: ProfessionUniform,
     pub pvp_state: PvpFlagState,
     pub ore_mined: u32,
@@ -48,7 +66,18 @@ pub struct CharacterSheet {
 
 impl CharacterSheet {
     pub fn new(archetype: BaseArchetype) -> Self {
-        let base = CoreStats::default();
+        let mut base = CoreStats::default();
+        match archetype {
+            BaseArchetype::Fighter => {
+                base.strength += 3;
+                base.constitution += 2;
+            }
+            BaseArchetype::Mage => {
+                base.intelligence += 3;
+                base.wisdom += 2;
+            }
+        }
+        let derived = base.derive(1);
         Self {
             level: 1,
             archetype,
@@ -62,6 +91,8 @@ impl CharacterSheet {
                 focus: 0,
                 unspent_points: 0,
             },
+            hp: derived.max_hp,
+            mp: derived.max_mp,
             uniform: ProfessionUniform::CombatArmor,
             pvp_state: PvpFlagState::Neutral,
             ore_mined: 0,
@@ -115,6 +146,7 @@ pub struct EntitySnapshot {
     pub visual: Option<VisualMesh>,
     pub uniform: Option<ProfessionUniform>,
     pub pvp_state: Option<PvpFlagState>,
+    pub hp_fraction: Option<f32>,
 }
 
 /// Authoritative simulation world container.
@@ -421,6 +453,107 @@ impl SimWorld {
         Ok(attacker_sheet.pvp_state)
     }
 
+    /// Authoritative Basic Fighter / Basic Mage combat skill execution.
+    /// Enforces Safe Towns, range, MP, Miner's Outfit vulnerability (+35% damage),
+    /// and Lineage 2 Purple Flag / Red PK Karma rules.
+    pub fn cast_starter_skill(
+        &mut self,
+        attacker: EntityId,
+        target: EntityId,
+        skill: StarterSkill,
+        guild_war_active: bool,
+    ) -> Result<CombatOutcome, SimError> {
+        let a_pos = self
+            .ecs
+            .get::<SpatialPosition>(attacker)
+            .ok_or(SimError::EntityNotFound(attacker))?
+            .pos;
+        let t_pos = self
+            .ecs
+            .get::<SpatialPosition>(target)
+            .ok_or(SimError::EntityNotFound(target))?
+            .pos;
+
+        // Strict Safe Town enforcement
+        if let Some(z) = self.zone_at(a_pos) {
+            if z.kind == ZoneKind::SafeTown {
+                return Err(SimError::SafeZoneProtected(z.name.clone()));
+            }
+        }
+        if let Some(z) = self.zone_at(t_pos) {
+            if z.kind == ZoneKind::SafeTown {
+                return Err(SimError::SafeZoneProtected(z.name.clone()));
+            }
+        }
+
+        let (max_range, mp_cost) = match skill {
+            StarterSkill::FighterStrike => (5.0, 0.0),
+            StarterSkill::MageBolt => (22.0, 18.0),
+        };
+
+        let dist = a_pos.distance(t_pos);
+        if dist > max_range {
+            return Err(SimError::OutOfRange {
+                distance: dist,
+                max_range,
+            });
+        }
+
+        let base_damage = {
+            let a_sheet = self
+                .ecs
+                .get_mut::<CharacterSheet>(attacker)
+                .ok_or(SimError::EntityNotFound(attacker))?;
+            if a_sheet.mp < mp_cost {
+                return Err(SimError::InsufficientMana {
+                    have: a_sheet.mp,
+                    need: mp_cost,
+                });
+            }
+            a_sheet.mp -= mp_cost;
+            let derived = a_sheet.stats.derive(a_sheet.level);
+            match skill {
+                StarterSkill::FighterStrike => derived.physical_attack * 1.45,
+                StarterSkill::MageBolt => derived.spell_power * 1.65,
+            }
+        };
+
+        // Wearing a gathering/crafting uniform instead of CombatArmor makes you vulnerable!
+        let (final_damage, hp_after, lethal_kill) = {
+            let t_sheet = self
+                .ecs
+                .get_mut::<CharacterSheet>(target)
+                .ok_or(SimError::EntityNotFound(target))?;
+            let vuln_mult = if t_sheet.uniform == ProfessionUniform::CombatArmor {
+                1.0
+            } else {
+                1.35
+            };
+            let dmg = base_damage * vuln_mult;
+            t_sheet.hp = (t_sheet.hp - dmg).max(0.0);
+            let killed = t_sheet.hp <= 0.0;
+            if killed {
+                // Respawn target back to full HP after recording lethal kill
+                let derived = t_sheet.stats.derive(t_sheet.level);
+                t_sheet.hp = derived.max_hp;
+                t_sheet.mp = derived.max_mp;
+            }
+            (dmg, if killed { 0.0 } else { t_sheet.hp }, killed)
+        };
+
+        let pvp_state = self.apply_pvp_attack(attacker, target, lethal_kill, guild_war_active)?;
+        Ok(CombatOutcome {
+            attacker,
+            target,
+            skill,
+            damage: final_damage,
+            target_hp_remaining: hp_after,
+            lethal_kill,
+            attacker_pvp_state: pvp_state,
+            killer_drop_chance: Self::karma_item_drop_chance(pvp_state),
+        })
+    }
+
     /// Classic L2 Karma burn-off via monster hunting XP.
     pub fn work_off_karma(&mut self, entity: EntityId, monster_xp: u32) -> Result<PvpFlagState, SimError> {
         let sheet = self
@@ -474,7 +607,7 @@ impl SimWorld {
         self.tick_count += 1;
         self.world_hour = (self.world_hour + dt * self.hours_per_second).rem_euclid(24.0);
 
-        // 1. Decay temporary Purple PvP flags.
+        // 1. Decay temporary Purple PvP flags & gentle HP/MP regeneration.
         let sheet_ids: Vec<EntityId> = self
             .ecs
             .iter_component::<CharacterSheet>()
@@ -483,6 +616,9 @@ impl SimWorld {
             .collect();
         for e in sheet_ids {
             if let Some(sheet) = self.ecs.get_mut::<CharacterSheet>(e) {
+                let derived = sheet.stats.derive(sheet.level);
+                sheet.hp = (sheet.hp + 2.5 * dt).min(derived.max_hp);
+                sheet.mp = (sheet.mp + 4.0 * dt).min(derived.max_mp);
                 if let PvpFlagState::Flagged { remaining_secs } = sheet.pvp_state {
                     let next = remaining_secs - dt;
                     sheet.pvp_state = if next <= 0.0 {
@@ -556,9 +692,16 @@ impl SimWorld {
                 let sp = *self.ecs.get::<SpatialPosition>(e)?;
                 let name = self.ecs.name_of(e).unwrap_or("Unnamed").to_string();
                 let visual = self.ecs.get::<VisualMesh>(e).cloned();
-                let (uniform, pvp_state) = match self.ecs.get::<CharacterSheet>(e) {
-                    Some(s) => (Some(s.uniform), Some(s.pvp_state)),
-                    None => (None, None),
+                let (uniform, pvp_state, hp_fraction) = match self.ecs.get::<CharacterSheet>(e) {
+                    Some(s) => {
+                        let max_hp = s.stats.derive(s.level).max_hp.max(1.0);
+                        (
+                            Some(s.uniform),
+                            Some(s.pvp_state),
+                            Some((s.hp / max_hp).clamp(0.0, 1.0)),
+                        )
+                    }
+                    None => (None, None, None),
                 };
                 Some(EntitySnapshot {
                     entity: e,
@@ -568,6 +711,7 @@ impl SimWorld {
                     visual,
                     uniform,
                     pvp_state,
+                    hp_fraction,
                 })
             })
             .collect()

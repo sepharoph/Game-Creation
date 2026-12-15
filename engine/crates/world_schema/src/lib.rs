@@ -27,6 +27,15 @@ pub enum BaseArchetype {
     Mage,
 }
 
+/// Starter Level 1 combat skills (Basic Fighter vs. Basic Mage).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StarterSkill {
+    /// Short-range melee cleave scaling with STR.
+    FighterStrike,
+    /// Ranged arcane bolt scaling with INT (costs MP).
+    MageBolt,
+}
+
 /// The 6 permanent manual attributes (Last Kingdom inspired).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CoreStats {

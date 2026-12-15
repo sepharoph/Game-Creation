@@ -10,29 +10,32 @@ An **open-source, AI-Agent-Native 3D Engine** (`engine/`, MIT Licensed) paired w
 - [DESIGN.md](DESIGN.md) — Master MMORPG design blueprint (10 Castles & Cities, 9 Races, ~50 Race-Named Classes, L2 Flag/Karma, Last Kingdom Uniforms/Mining, 3-Day Stat Reset Quest, Physical Safes & Stealth Heists, 5,000-Year Lore & ~1,000 Books, 3 Tavern Multiplayer Mini-Games, Zero Pay-to-Win).
 - [ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) — Custom Rust 3D Engine & AI-Agent-Native Bus architecture.
 
-## Running Milestone 1 (Windows, Linux & macOS)
+## Running Milestone 2 ($0 Local Multi-Zone Multiplayer + 1,000-Bot Stress Test)
 
-All 6 crates run natively on **Windows (DX12/Vulkan)**, **Linux (Vulkan — X11/Wayland)**, and **macOS (Metal)**:
+All 7 crates run natively on **Windows (DX12/Vulkan)**, **Linux (Vulkan — X11/Wayland)**, and **macOS (Metal)**:
 
-* **Windows (PowerShell):**
+* **Live 2-Player Local Multi-Zone MMO Test ($0 — Server + Fighter Window + Mage Window):**
+  * Windows: `.\run_multiplayer_test.ps1`
+  * Linux / macOS: `chmod +x run_multiplayer_test.sh && ./run_multiplayer_test.sh`
+* **Standalone Single-Player + Live AI Agent Bus (`:7777`):**
+  * Windows: `.\run_milestone1.ps1`
+  * Linux / macOS: `chmod +x run_milestone1.sh && ./run_milestone1.sh`
+* **$0 Local Headless Bot-Swarm Stress Benchmark (Test 1,000+ Simulated Players):**
   ```powershell
-  .\run_milestone1.ps1
-  ```
-* **Linux & macOS (Bash):**
-  ```bash
-  chmod +x run_milestone1.sh
-  ./run_milestone1.sh
+  cd engine
+  cargo run --release -p net_mmo --bin bot_stress -- 1000 60
   ```
   *(On Ubuntu/Debian Linux, install windowing/Vulkan dev headers once: `sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libwayland-dev libvulkan-dev libasound2-dev`)*
 * **Automated 3-OS CI:** Pushing this repository to GitHub triggers [.github/workflows/ci.yml](.github/workflows/ci.yml) to compile and test every crate automatically on **Windows, Ubuntu Linux, and macOS**.
 
 ### Controls
-| Key | Action |
+| Input | Action |
 |---|---|
-| `W / A / S / D` | Move character |
-| `Arrow Keys` | Rotate 3D camera (yaw / pitch) |
-| `V` | Toggle **Third-Person ↔ First-Person** view |
-| `M` | Equip / unequip **Miner's Outfit** |
+| `W / A / S / D` | Move across rolling 3D highland terrain |
+| `Right-Click Drag` *(or Arrow Keys)* | Smooth 3D Mouse-Look |
+| `Mouse Wheel` *(or `V`)* | Smooth zoom / toggle **Third-Person ↔ First-Person** |
+| `1` | Cast Starter Skill (**Basic Fighter Strike** or **Basic Mage Bolt**) — blocked in Valenford Safe Town; triggers **Purple Flag / Red PK Karma** outside the red Zone Border pillars |
+| `M` | Equip / unequip **Miner's Outfit** *(+35% PvP vulnerability while out of Combat Armor!)* |
 | `E` | Mine ore *(requires Miner's Outfit)* |
 | `T` | Advance world clock +2 hours *(test dynamic Day/Night & NPC schedules)* |
 | `G` | Deposit 250,000g into the **Guild Treasury Physical Safe** *(watch its 3D footprint expand)* |
