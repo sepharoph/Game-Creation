@@ -155,7 +155,8 @@
 
 - **Combat Mechanics & Controls:** Hybrid *Lineage 2* / *World of Warcraft* style *(specifics TBD: tab-target, resources, crowd control, movement)*.
   - **Responsive 3D Movement & Jumping:** Full character movement including **`Spacebar` jumping** (gravity, terrain/obstacle traversal, high-ground positioning).
-  - **Classic *World of Warcraft* Skill Bars:** Multi-slot numbered action bars (`1`–`=`, secondary bars) supporting skills, buffs, Dota-style active relics, consumables, and quick-swap profession uniforms (e.g., Miner's Outfit) with live cooldown feedback.
+  - **Classic *World of Warcraft* Multi-Skill Bars (Up to 6 Bars):** Players can enable **1 to 6 customizable skill bars** on screen simultaneously (up to 72 slots—bottom bars + right-side bars) for abilities, buffs, Dota-style active relics, potions, and quick-swap uniforms with live cooldowns.
+  - **Scalable Graphics Quality & Stability Presets (`Low / Medium / High / Ultra` + VSync):** Real GPU pipeline scaling (shadows, PCF softness, cloud octaves, normal/specular detail, draw distance) so lowering graphics genuinely boosts FPS and stability on older GPUs or during 500-player Castle Sieges.
   - **Full Custom Hotkey / Keybind UI:** Every single action, movement key, jump, camera mode, skill-bar slot, and UI panel is **fully rebindable by the player** through an in-game Keybinds menu (saved per-user).
   - **Asymmetric Party Buffs:** Buffs granted by race-specific classes target **different types of stats**, avoiding homogenized party kits and encouraging varied, multi-racial groups so every party feels unique.
 - **Leveling & Stat System (Classic *Last Kingdom* Inspired):**

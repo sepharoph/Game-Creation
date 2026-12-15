@@ -8,6 +8,7 @@ license.workspace = true
 world_schema = { path = "../world_schema" }
 sim_kernel = { path = "../sim_kernel" }
 glam.workspace = true
+serde.workspace = true
 wgpu.workspace = true
 winit.workspace = true
 bytemuck.workspace = true

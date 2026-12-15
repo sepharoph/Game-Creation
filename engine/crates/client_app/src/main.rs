@@ -17,8 +17,10 @@ use glam::Vec3;
 use keybinds::{GameAction, KeybindManager};
 use net_mmo::{ClientMessage, ReplicatedPlayer, ServerMessage};
 use renderer_3d::{
-    terrain_height_at, ActiveHudPanel, CameraRig, HudSnapshot, Renderer3D, SkillBarSlot,
+    terrain_height_at, ActiveHudPanel, CameraRig, GraphicsQuality, HudSnapshot, Renderer3D,
+    SkillBarSlot,
 };
+use serde::{Deserialize, Serialize};
 use sim_kernel::{CharacterSheet, EntitySnapshot, PhysicalSafe, SimWorld, VisualMesh};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -39,6 +41,47 @@ use world_schema::{
 
 const GRAVITY: f32 = -25.0;
 const JUMP_VELOCITY: f32 = 10.2;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct UserSettings {
+    graphics_quality: GraphicsQuality,
+    vsync: bool,
+    visible_skill_bars: u8,
+}
+
+impl Default for UserSettings {
+    fn default() -> Self {
+        Self {
+            graphics_quality: GraphicsQuality::High,
+            vsync: false, // Unlocked FPS by default so quality scaling is immediately measurable!
+            visible_skill_bars: 2,
+        }
+    }
+}
+
+impl UserSettings {
+    fn path() -> PathBuf {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join("settings.json")
+    }
+
+    fn load_or_default() -> Self {
+        if let Ok(raw) = std::fs::read_to_string(Self::path()) {
+            if let Ok(mut s) = serde_json::from_str::<UserSettings>(&raw) {
+                s.visible_skill_bars = s.visible_skill_bars.clamp(1, 6);
+                return s;
+            }
+        }
+        Self::default()
+    }
+
+    fn save(&self) {
+        if let Ok(raw) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(Self::path(), raw);
+        }
+    }
+}
 
 struct ClientConfig {
     connect_addr: Option<String>,
@@ -115,6 +158,10 @@ struct ForgeClientApp {
     keybinds: KeybindManager,
     selected_keybind_row: usize,
     awaiting_rebind: bool,
+    settings: UserSettings,
+    selected_option_row: usize,
+    smoothed_fps: f32,
+    smoothed_ms: f32,
     // Vertical jump physics & skill cooldowns
     vel_y: f32,
     is_grounded: bool,
@@ -157,10 +204,14 @@ impl ForgeClientApp {
             book_index: 0,
             book_page: 0,
             active_panel: ActiveHudPanel::None,
-            toast_message: "SPACE TO JUMP | [K] CUSTOM KEYBINDS | [B] 10-PAGE BOOKS | RIGHT-DRAG LOOK".into(),
+            toast_message: "SPACE JUMP | [O] GRAPHICS & 1-6 SKILL BARS | [K] KEYBINDS | [B] BOOKS".into(),
             keybinds: KeybindManager::load_or_default(),
             selected_keybind_row: 0,
             awaiting_rebind: false,
+            settings: UserSettings::load_or_default(),
+            selected_option_row: 0,
+            smoothed_fps: 60.0,
+            smoothed_ms: 16.6,
             vel_y: 0.0,
             is_grounded: true,
             sprint_buff_secs: 0.0,
@@ -296,6 +347,13 @@ impl ForgeClientApp {
                     ActiveHudPanel::Keybinds
                 };
             }
+            GameAction::OptionsMenu => {
+                self.active_panel = if self.active_panel == ActiveHudPanel::Options {
+                    ActiveHudPanel::None
+                } else {
+                    ActiveHudPanel::Options
+                };
+            }
             GameAction::ToggleCamera => {
                 self.camera.toggle_view();
                 self.toast_message = format!("CAMERA: {:?}", self.camera.mode);
@@ -326,12 +384,12 @@ impl ForgeClientApp {
         }
     }
 
-    fn build_wow_skill_bar(&self, uniform: ProfessionUniform) -> Vec<SkillBarSlot> {
+    fn build_wow_skill_bars(&self, uniform: ProfessionUniform) -> Vec<Vec<SkillBarSlot>> {
         let s1_name = match self.archetype {
             BaseArchetype::Fighter => "STRIKE",
             BaseArchetype::Mage => "BOLT",
         };
-        vec![
+        let bar1 = vec![
             SkillBarSlot {
                 key_label: self.keybinds.key_name(GameAction::Skill1),
                 short_name: s1_name.into(),
@@ -396,13 +454,6 @@ impl ForgeClientApp {
                 is_active: self.active_panel == ActiveHudPanel::CharacterStats,
             },
             SkillBarSlot {
-                key_label: self.keybinds.key_name(GameAction::ToggleCamera),
-                short_name: "VIEW".into(),
-                accent_rgb: [0.34, 0.60, 0.82],
-                cooldown_frac: 0.0,
-                is_active: false,
-            },
-            SkillBarSlot {
                 key_label: self.keybinds.key_name(GameAction::DepositSafe),
                 short_name: "SAFE".into(),
                 accent_rgb: [0.90, 0.76, 0.24],
@@ -416,13 +467,123 @@ impl ForgeClientApp {
                 cooldown_frac: 0.0,
                 is_active: self.active_panel == ActiveHudPanel::Keybinds,
             },
-        ]
+            SkillBarSlot {
+                key_label: self.keybinds.key_name(GameAction::OptionsMenu),
+                short_name: "OPTS".into(),
+                accent_rgb: [0.42, 0.72, 0.90],
+                cooldown_frac: 0.0,
+                is_active: self.active_panel == ActiveHudPanel::Options,
+            },
+        ];
+
+        // Bars 2..=6: Classic WoW Secondary Bars (Buffs, Relics, Uniforms, Consumables, Siege/PvP Tools)
+        let extra_defs: [[(&str, &str, [f32; 3]); 12]; 5] = [
+            // Bar 2: Racial & Class Buffs / Stances
+            [
+                ("S1", "HYMN", [0.46, 0.72, 0.92]),
+                ("S2", "DANCE", [0.78, 0.28, 0.82]),
+                ("S3", "WARD", [0.88, 0.78, 0.34]),
+                ("S4", "HASTE", [0.30, 0.84, 0.72]),
+                ("S5", "FURY", [0.90, 0.32, 0.22]),
+                ("S6", "HEX", [0.58, 0.24, 0.74]),
+                ("S7", "CLEAN", [0.94, 0.92, 0.76]),
+                ("S8", "BREAK", [0.82, 0.18, 0.36]),
+                ("S9", "REVL", [0.40, 0.80, 0.95]),
+                ("S0", "SHLD", [0.64, 0.68, 0.74]),
+                ("S-", "BLNK", [0.38, 0.56, 0.96]),
+                ("S=", "HERO", [1.0, 0.84, 0.24]),
+            ],
+            // Bar 3: Profession Uniforms & Crafting Tools (Last Kingdom Style)
+            [
+                ("C1", "MINER", [0.82, 0.62, 0.24]),
+                ("C2", "SMITH", [0.52, 0.44, 0.48]),
+                ("C3", "SKINR", [0.56, 0.40, 0.26]),
+                ("C4", "WEAVR", [0.70, 0.62, 0.86]),
+                ("C5", "ALCHM", [0.28, 0.76, 0.48]),
+                ("C6", "BOWYR", [0.64, 0.50, 0.30]),
+                ("C7", "PICK", [0.76, 0.72, 0.64]),
+                ("C8", "KNIFE", [0.72, 0.74, 0.78]),
+                ("C9", "LOOM", [0.76, 0.66, 0.84]),
+                ("C0", "FORGE", [0.92, 0.42, 0.18]),
+                ("C-", "LOCKP", [0.82, 0.76, 0.42]),
+                ("C=", "BANK", [0.86, 0.72, 0.28]),
+            ],
+            // Bar 4: Dota-Style Active Relics & Potions
+            [
+                ("A1", "HPPOT", [0.86, 0.18, 0.22]),
+                ("A2", "MPPOT", [0.20, 0.44, 0.90]),
+                ("A3", "DUST", [0.74, 0.56, 0.94]),
+                ("A4", "WARD", [0.92, 0.84, 0.36]),
+                ("A5", "FORCE", [0.34, 0.78, 0.88]),
+                ("A6", "REFL", [0.86, 0.42, 0.88]),
+                ("A7", "BKB", [0.96, 0.78, 0.22]),
+                ("A8", "SMOK", [0.54, 0.56, 0.62]),
+                ("A9", "ANTID", [0.30, 0.76, 0.42]),
+                ("A0", "FOOD", [0.78, 0.54, 0.30]),
+                ("A-", "TORCH", [0.96, 0.62, 0.20]),
+                ("A=", "RECAL", [0.46, 0.66, 0.96]),
+            ],
+            // Bar 5 (Right Vertical Bar 1): Guild, Siege & Heist Commands
+            [
+                ("R1", "GUILD", [0.72, 0.58, 0.28]),
+                ("R2", "ALLY", [0.36, 0.64, 0.88]),
+                ("R3", "SIEGE", [0.88, 0.26, 0.22]),
+                ("R4", "TAXES", [0.90, 0.76, 0.26]),
+                ("R5", "GUARD", [0.68, 0.72, 0.78]),
+                ("R6", "HOUSE", [0.64, 0.48, 0.34]),
+                ("R7", "STEAL", [0.46, 0.26, 0.66]),
+                ("R8", "OLYMP", [0.96, 0.82, 0.34]),
+                ("R9", "TOP10", [0.92, 0.64, 0.24]),
+                ("R0", "MOUNT", [0.62, 0.44, 0.28]),
+                ("R-", "MAP", [0.44, 0.68, 0.52]),
+                ("R=", "QUEST", [0.88, 0.78, 0.42]),
+            ],
+            // Bar 6 (Right Vertical Bar 2): Tavern Mini-Games & Utility
+            [
+                ("F1", "CARDS", [0.78, 0.32, 0.32]),
+                ("F2", "LANE5", [0.30, 0.62, 0.86]),
+                ("F3", "SKRM6", [0.84, 0.54, 0.22]),
+                ("F4", "TAVRN", [0.72, 0.48, 0.28]),
+                ("F5", "TRADE", [0.86, 0.74, 0.30]),
+                ("F6", "AUCTN", [0.90, 0.68, 0.22]),
+                ("F7", "DUEL", [0.82, 0.26, 0.28]),
+                ("F8", "PARTY", [0.34, 0.74, 0.52]),
+                ("F9", "LOOT", [0.74, 0.64, 0.36]),
+                ("F10", "EMOTE", [0.64, 0.54, 0.82]),
+                ("F11", "MUSIC", [0.48, 0.72, 0.86]),
+                ("F12", "HELP", [0.62, 0.64, 0.68]),
+            ],
+        ];
+
+        let mut bars = Vec::with_capacity(6);
+        bars.push(bar1);
+        for def in extra_defs {
+            bars.push(
+                def.into_iter()
+                    .map(|(k, name, col)| SkillBarSlot {
+                        key_label: k.into(),
+                        short_name: name.into(),
+                        accent_rgb: col,
+                        cooldown_frac: 0.0,
+                        is_active: false,
+                    })
+                    .collect(),
+            );
+        }
+        bars
     }
 
     fn update_and_render(&mut self) {
         let now = Instant::now();
-        let dt = (now - self.last_frame).as_secs_f32().min(0.08);
+        let raw_dt = (now - self.last_frame).as_secs_f32().max(0.0001);
+        let dt = raw_dt.min(0.08);
         self.last_frame = now;
+
+        // Exponentially smoothed real-time FPS & frame-time (ms) counter
+        let inst_ms = raw_dt * 1000.0;
+        let inst_fps = (1.0 / raw_dt).min(999.0);
+        self.smoothed_ms = self.smoothed_ms * 0.90 + inst_ms * 0.10;
+        self.smoothed_fps = self.smoothed_fps * 0.90 + inst_fps * 0.10;
 
         // Tick skill cooldowns & buffs
         self.cd_skill1 = (self.cd_skill1 - dt).max(0.0);
@@ -432,7 +593,11 @@ impl ForgeClientApp {
         self.sprint_buff_secs = (self.sprint_buff_secs - dt).max(0.0);
 
         let turn_speed = 2.0 * dt;
-        if self.active_panel != ActiveHudPanel::Keybinds {
+        let menu_blocking_arrows = matches!(
+            self.active_panel,
+            ActiveHudPanel::Keybinds | ActiveHudPanel::Options
+        );
+        if !menu_blocking_arrows {
             if self.keys.contains(&KeyCode::ArrowLeft) {
                 self.camera.yaw -= turn_speed;
             }
@@ -599,7 +764,7 @@ impl ForgeClientApp {
         } else {
             None
         };
-        let skill_bar = self.build_wow_skill_bar(uniform);
+        let skill_bars = self.build_wow_skill_bars(uniform);
         let keybind_rows = self.keybinds.to_hud_rows();
 
         let hud = HudSnapshot {
@@ -620,18 +785,26 @@ impl ForgeClientApp {
             toast_message: &toast,
             active_panel: self.active_panel,
             current_book,
-            skill_bar: &skill_bar,
+            skill_bars: &skill_bars,
+            visible_skill_bars: self.settings.visible_skill_bars,
             keybind_rows: &keybind_rows,
             selected_keybind_row: self.selected_keybind_row,
             awaiting_rebind: self.awaiting_rebind,
+            fps: self.smoothed_fps,
+            frame_ms: self.smoothed_ms,
+            quality_label: self.settings.graphics_quality.label(),
+            vsync_on: self.settings.vsync,
+            selected_option_row: self.selected_option_row,
         };
 
         if let Some(renderer) = &mut self.renderer {
+            renderer.set_vsync(self.settings.vsync);
             match renderer.render_world(
                 &self.camera,
                 player_pos,
                 self.player_id.id,
                 world_hour,
+                self.settings.graphics_quality,
                 &snapshots,
                 &hud,
             ) {
@@ -662,9 +835,12 @@ impl ApplicationHandler for ForgeClientApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
             let attrs = Window::default_attributes()
-                .with_title("Forge Engine — Veldris 3D PBR (Shadows, Sky, Jump, WoW Skill Bar & Keybinds)");
+                .with_title("Forge Engine — Veldris 3D PBR (Shadows, Sky, 6 Skill Bars, Quality Scaling & Keybinds)")
+                .with_inner_size(winit::dpi::LogicalSize::new(1360.0, 820.0));
             let win = Arc::new(event_loop.create_window(attrs).expect("create window"));
-            let renderer = Renderer3D::new(win.clone());
+            win.focus_window();
+            let mut renderer = Renderer3D::new(win.clone());
+            renderer.set_vsync(self.settings.vsync);
             self.window = Some(win);
             self.renderer = Some(renderer);
         }
@@ -717,6 +893,83 @@ impl ApplicationHandler for ForgeClientApp {
             } => match state {
                 ElementState::Pressed => {
                     self.keys.insert(code);
+
+                    // 0. Interactive Graphics & 1-6 Skill Bars Options Menu (`O` key)
+                    if self.active_panel == ActiveHudPanel::Options {
+                        match code {
+                            KeyCode::Escape => {
+                                self.active_panel = ActiveHudPanel::None;
+                                return;
+                            }
+                            KeyCode::ArrowDown => {
+                                self.selected_option_row = (self.selected_option_row + 1) % 3;
+                                return;
+                            }
+                            KeyCode::ArrowUp => {
+                                self.selected_option_row = (self.selected_option_row + 2) % 3;
+                                return;
+                            }
+                            KeyCode::ArrowLeft => {
+                                match self.selected_option_row {
+                                    0 => {
+                                        self.settings.graphics_quality =
+                                            self.settings.graphics_quality.step_prev();
+                                        self.toast_message = format!(
+                                            "GRAPHICS QUALITY: {}",
+                                            self.settings.graphics_quality.label()
+                                        );
+                                    }
+                                    1 => {
+                                        self.settings.vsync = !self.settings.vsync;
+                                        self.toast_message = format!(
+                                            "VSYNC: {}",
+                                            if self.settings.vsync { "ON" } else { "OFF (MAX FPS)" }
+                                        );
+                                    }
+                                    _ => {
+                                        self.settings.visible_skill_bars =
+                                            self.settings.visible_skill_bars.saturating_sub(1).max(1);
+                                        self.toast_message = format!(
+                                            "SKILL BARS ON SCREEN: {} / 6",
+                                            self.settings.visible_skill_bars
+                                        );
+                                    }
+                                }
+                                self.settings.save();
+                                return;
+                            }
+                            KeyCode::ArrowRight | KeyCode::Enter => {
+                                match self.selected_option_row {
+                                    0 => {
+                                        self.settings.graphics_quality =
+                                            self.settings.graphics_quality.step_next();
+                                        self.toast_message = format!(
+                                            "GRAPHICS QUALITY: {}",
+                                            self.settings.graphics_quality.label()
+                                        );
+                                    }
+                                    1 => {
+                                        self.settings.vsync = !self.settings.vsync;
+                                        self.toast_message = format!(
+                                            "VSYNC: {}",
+                                            if self.settings.vsync { "ON" } else { "OFF (MAX FPS)" }
+                                        );
+                                    }
+                                    _ => {
+                                        self.settings.visible_skill_bars =
+                                            (self.settings.visible_skill_bars + 1).min(6);
+                                        self.toast_message = format!(
+                                            "SKILL BARS ON SCREEN: {} / 6",
+                                            self.settings.visible_skill_bars
+                                        );
+                                    }
+                                }
+                                self.settings.save();
+                                return;
+                            }
+                            _ => {}
+                        }
+                    }
 
                     // 1. Live Keybind Listening Mode inside the Keybinds UI
                     if self.active_panel == ActiveHudPanel::Keybinds {

@@ -21,6 +21,7 @@ pub enum ActiveHudPanel {
     LoreBookReader,
     CharacterStats,
     Keybinds,
+    Options,
 }
 
 /// One slot on the World of Warcraft–style bottom action skill bar.
@@ -58,10 +59,16 @@ pub struct HudSnapshot<'a> {
     pub toast_message: &'a str,
     pub active_panel: ActiveHudPanel,
     pub current_book: Option<(usize, usize, usize, &'a LoreBook)>,
-    pub skill_bar: &'a [SkillBarSlot],
+    pub skill_bars: &'a [Vec<SkillBarSlot>],
+    pub visible_skill_bars: u8,
     pub keybind_rows: &'a [KeybindRowHud],
     pub selected_keybind_row: usize,
     pub awaiting_rebind: bool,
+    pub fps: f32,
+    pub frame_ms: f32,
+    pub quality_label: &'a str,
+    pub vsync_on: bool,
+    pub selected_option_row: usize,
 }
 
 pub struct HudBuilder {
@@ -204,10 +211,10 @@ impl HudBuilder {
             [0.92, 0.78, 0.44, 1.0],
         );
 
-        // 2. TOP-RIGHT: Zone Status, 24h Day/Night Clock & Network Banner
-        let rw = 316.0;
+        // 2. TOP-RIGHT: Zone Status, 24h Day/Night Clock, Live FPS & Graphics Preset
+        let rw = 336.0;
         let rx = (w - rw - 16.0).max(324.0);
-        b.push_panel(rx, 16.0, rw, 84.0, dark_bg, gold_border);
+        b.push_panel(rx, 16.0, rw, 106.0, dark_bg, gold_border);
         let zone_col = if hud.is_safe_zone {
             [0.92, 0.80, 0.40, 1.0]
         } else {
@@ -226,9 +233,9 @@ impl HudBuilder {
         b.push_text(
             rx + 12.0,
             48.0,
-            1.6,
+            1.5,
             &format!(
-                "TIME {:02}:{:02} {}  |  {}",
+                "TIME {:02}:{:02} {} | {}",
                 hud.world_hour as u32,
                 ((hud.world_hour.fract()) * 60.0) as u32,
                 day_tag,
@@ -236,7 +243,24 @@ impl HudBuilder {
             ),
             cream,
         );
-        b.push_text(rx + 12.0, 70.0, 1.5, hud.network_status, muted);
+        let fps_col = if hud.fps >= 55.0 {
+            [0.36, 0.94, 0.46, 1.0]
+        } else if hud.fps >= 30.0 {
+            [0.98, 0.82, 0.30, 1.0]
+        } else {
+            [0.98, 0.30, 0.26, 1.0]
+        };
+        b.push_text(
+            rx + 12.0,
+            68.0,
+            1.55,
+            &format!(
+                "FPS: {:>3.0} ({:.1}MS) | GFX: {} [O]",
+                hud.fps, hud.frame_ms, hud.quality_label
+            ),
+            fps_col,
+        );
+        b.push_text(rx + 12.0, 90.0, 1.4, hud.network_status, muted);
 
         // Toast Banner (Top Center)
         if !hud.toast_message.is_empty() {
@@ -246,59 +270,71 @@ impl HudBuilder {
             b.push_text(tx + 14.0, 24.0, 1.5, hud.toast_message, [1.0, 0.90, 0.55, 1.0]);
         }
 
-        // 3. BOTTOM-CENTER: Classic World of Warcraft 12-Slot Action Skill Bar!
-        let slot_count = hud.skill_bar.len().max(1);
-        let slot_w = 56.0_f32.min((w - 80.0) / slot_count as f32 - 4.0);
-        let slot_h = 54.0;
-        let gap = 5.0;
-        let total_w = slot_count as f32 * (slot_w + gap) - gap;
-        let bar_x = (w - total_w) * 0.5;
-        let bar_y = h - slot_h - 18.0;
+        // 3. UP TO 6 CONFIGURABLE WORLD OF WARCRAFT SKILL BARS!
+        // Bars 1..=4 stack cleanly at bottom-center; Bars 5..=6 dock vertically on the right edge!
+        let vis_bars = (hud.visible_skill_bars as usize).clamp(1, 6).min(hud.skill_bars.len());
+        let bottom_bars = vis_bars.min(4);
+        let slot_w = if bottom_bars >= 3 { 48.0 } else { 54.0 };
+        let slot_h = if bottom_bars >= 3 { 42.0 } else { 50.0 };
+        let gap = 4.0;
 
-        // Ornate bar backing
-        b.push_panel(
-            bar_x - 8.0,
-            bar_y - 8.0,
-            total_w + 16.0,
-            slot_h + 16.0,
-            [0.04, 0.05, 0.07, 0.90],
-            gold_border,
-        );
+        for bar_idx in 0..bottom_bars {
+            let bar = &hud.skill_bars[bar_idx];
+            let count = bar.len().max(1);
+            let total_w = count as f32 * (slot_w + gap) - gap;
+            let bar_x = (w - total_w) * 0.5;
+            let bar_y = h - 14.0 - (bar_idx as f32 + 1.0) * (slot_h + 8.0);
 
-        for (i, slot) in hud.skill_bar.iter().enumerate() {
-            let sx = bar_x + i as f32 * (slot_w + gap);
-            let border = if slot.is_active {
-                [1.0, 0.88, 0.35, 1.0]
-            } else {
-                [0.44, 0.38, 0.24, 0.95]
-            };
-            let bg = [
-                slot.accent_rgb[0] * 0.32 + 0.05,
-                slot.accent_rgb[1] * 0.32 + 0.05,
-                slot.accent_rgb[2] * 0.32 + 0.06,
-                0.95,
-            ];
-            b.push_panel(sx, bar_y, slot_w, slot_h, bg, border);
-
-            // Inner colored icon crest
-            b.push_rect(
-                sx + 6.0,
-                bar_y + 16.0,
-                slot_w - 12.0,
-                18.0,
-                [slot.accent_rgb[0], slot.accent_rgb[1], slot.accent_rgb[2], 0.85],
+            b.push_panel(
+                bar_x - 6.0,
+                bar_y - 4.0,
+                total_w + 12.0,
+                slot_h + 8.0,
+                [0.04, 0.05, 0.07, 0.88],
+                gold_border,
+            );
+            b.push_text(
+                bar_x - 24.0,
+                bar_y + slot_h * 0.35,
+                1.2,
+                &format!("B{}", bar_idx + 1),
+                gold_border,
             );
 
-            // Visual cooldown sweep curtain
-            if slot.cooldown_frac > 0.01 {
-                let cd_h = slot_h * slot.cooldown_frac.clamp(0.0, 1.0);
-                b.push_rect(sx, bar_y + (slot_h - cd_h), slot_w, cd_h, [0.02, 0.02, 0.04, 0.72]);
+            for (i, slot) in bar.iter().enumerate() {
+                let sx = bar_x + i as f32 * (slot_w + gap);
+                draw_skill_slot(&mut b, sx, bar_y, slot_w, slot_h, slot, cream);
             }
+        }
 
-            // Custom rebindable keybind tag (top-left of slot)
-            b.push_text(sx + 4.0, bar_y + 4.0, 1.25, &slot.key_label, [1.0, 0.92, 0.56, 1.0]);
-            // Skill short name (bottom of slot)
-            b.push_text(sx + 4.0, bar_y + slot_h - 14.0, 1.15, &slot.short_name, cream);
+        // Bars 5 & 6: Vertical Right-Side Action Bars (Classic WoW Right Bar 1 & 2!)
+        if vis_bars > 4 {
+            let side_w = 46.0;
+            let side_h = 38.0;
+            let side_gap = 4.0;
+            for side_idx in 4..vis_bars {
+                let bar = &hud.skill_bars[side_idx];
+                let col_offset = (side_idx - 4) as f32;
+                let col_x = w - 16.0 - (col_offset + 1.0) * (side_w + 10.0);
+                let col_h = bar.len() as f32 * (side_h + side_gap) - side_gap;
+                let start_y = ((h - col_h) * 0.5 + 36.0).max(134.0);
+
+                b.push_panel(
+                    col_x - 4.0,
+                    start_y - 4.0,
+                    side_w + 8.0,
+                    col_h + 8.0,
+                    [0.04, 0.05, 0.07, 0.88],
+                    gold_border,
+                );
+                for (i, slot) in bar.iter().enumerate() {
+                    let sy = start_y + i as f32 * (side_h + side_gap);
+                    if sy + side_h > h - 10.0 {
+                        break;
+                    }
+                    draw_skill_slot(&mut b, col_x, sy, side_w, side_h, slot, cream);
+                }
+            }
         }
 
         // 4. INTERACTIVE MODAL PANELS
@@ -479,11 +515,100 @@ impl HudBuilder {
                     b.push_text(px + pw - 190.0, ry + 4.0, 1.5, &key_txt, key_col);
                 }
             }
+            ActiveHudPanel::Options => {
+                let pw = 580.0_f32.min(w - 60.0);
+                let ph = 310.0;
+                let px = (w - pw) * 0.5;
+                let py = (h - ph) * 0.5 - 24.0;
+                b.push_panel(px, py, pw, ph, [0.06, 0.07, 0.10, 0.96], gold_border);
+                b.push_text(
+                    px + 20.0,
+                    py + 18.0,
+                    2.0,
+                    "GRAPHICS & UI OPTIONS (SAVED TO SETTINGS.JSON)",
+                    [0.98, 0.85, 0.45, 1.0],
+                );
+                b.push_text(
+                    px + 20.0,
+                    py + 42.0,
+                    1.35,
+                    "UP/DOWN SELECT  |  LEFT/RIGHT ADJUST LIVE  |  ESC CLOSE",
+                    muted,
+                );
+
+                let rows = [
+                    (
+                        "GRAPHICS QUALITY",
+                        format!("< {} >", hud.quality_label),
+                        "LOW: NO SHADOWS/CLOUDS (MAX FPS) | MED: 1-TAP | HIGH: 3X3 PCF | ULTRA: 5X5 PCF",
+                    ),
+                    (
+                        "VSYNC (FRAME CAP)",
+                        if hud.vsync_on {
+                            "< ON (60HZ SMOOTH) >".into()
+                        } else {
+                            "< OFF (UNLOCKED MAX FPS) >".into()
+                        },
+                        "TURN VSYNC OFF TO WATCH RAW FPS CLIMB AS YOU LOWER GRAPHICS QUALITY",
+                    ),
+                    (
+                        "ON-SCREEN SKILL BARS",
+                        format!("< {} / 6 BARS >", hud.visible_skill_bars),
+                        "BARS 1-4 STACK AT BOTTOM | BARS 5-6 DOCK ON RIGHT EDGE (UP TO 72 SLOTS)",
+                    ),
+                ];
+
+                for (idx, (label, val, desc)) in rows.iter().enumerate() {
+                    let ry = py + 76.0 + idx as f32 * 70.0;
+                    if idx == hud.selected_option_row {
+                        b.push_rect(px + 14.0, ry - 6.0, pw - 28.0, 56.0, [0.16, 0.22, 0.34, 0.92]);
+                    }
+                    b.push_text(px + 24.0, ry, 1.7, label, cream);
+                    b.push_text(px + pw - 260.0, ry, 1.7, val, [1.0, 0.88, 0.36, 1.0]);
+                    b.push_text(px + 24.0, ry + 26.0, 1.2, desc, muted);
+                }
+            }
             ActiveHudPanel::None => {}
         }
 
         b.vertices
     }
+}
+
+fn draw_skill_slot(
+    b: &mut HudBuilder,
+    sx: f32,
+    sy: f32,
+    slot_w: f32,
+    slot_h: f32,
+    slot: &SkillBarSlot,
+    cream: [f32; 4],
+) {
+    let border = if slot.is_active {
+        [1.0, 0.88, 0.35, 1.0]
+    } else {
+        [0.44, 0.38, 0.24, 0.95]
+    };
+    let bg = [
+        slot.accent_rgb[0] * 0.30 + 0.05,
+        slot.accent_rgb[1] * 0.30 + 0.05,
+        slot.accent_rgb[2] * 0.30 + 0.06,
+        0.95,
+    ];
+    b.push_panel(sx, sy, slot_w, slot_h, bg, border);
+    b.push_rect(
+        sx + 5.0,
+        sy + 14.0,
+        slot_w - 10.0,
+        (slot_h - 28.0).max(8.0),
+        [slot.accent_rgb[0], slot.accent_rgb[1], slot.accent_rgb[2], 0.85],
+    );
+    if slot.cooldown_frac > 0.01 {
+        let cd_h = slot_h * slot.cooldown_frac.clamp(0.0, 1.0);
+        b.push_rect(sx, sy + (slot_h - cd_h), slot_w, cd_h, [0.02, 0.02, 0.04, 0.72]);
+    }
+    b.push_text(sx + 3.0, sy + 3.0, 1.1, &slot.key_label, [1.0, 0.92, 0.56, 1.0]);
+    b.push_text(sx + 3.0, sy + slot_h - 12.0, 1.05, &slot.short_name, cream);
 }
 
 fn glyph_5x7(c: char) -> [u8; 7] {

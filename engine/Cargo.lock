@@ -1719,6 +1719,7 @@ dependencies = [
  "image",
  "log",
  "pollster",
+ "serde",
  "sim_kernel",
  "wgpu",
  "winit",

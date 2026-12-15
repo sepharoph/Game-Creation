@@ -19,6 +19,7 @@ use glam::{Mat4, Vec3};
 use hud::{HudBuilder, HudVertex};
 use meshes::{MeshData, MeshVertex};
 use pbr_assets::{MATERIAL_LAYERS, TEX_SIZE};
+use serde::{Deserialize, Serialize};
 use sim_kernel::EntitySnapshot;
 use std::collections::HashMap;
 use std::path::Path;
@@ -28,6 +29,62 @@ use winit::window::Window;
 use world_schema::{CameraViewMode, EntityVisualKind, PvpFlagState};
 
 const SHADOW_MAP_SIZE: u32 = 2048;
+
+/// Scalable Graphics Quality preset that genuinely adjusts GPU workload (shadows, PCF, clouds, normals, draw distance).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GraphicsQuality {
+    Low,
+    Medium,
+    High,
+    Ultra,
+}
+
+impl GraphicsQuality {
+    pub fn as_f32(self) -> f32 {
+        match self {
+            GraphicsQuality::Low => 0.0,
+            GraphicsQuality::Medium => 1.0,
+            GraphicsQuality::High => 2.0,
+            GraphicsQuality::Ultra => 3.0,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            GraphicsQuality::Low => "LOW",
+            GraphicsQuality::Medium => "MEDIUM",
+            GraphicsQuality::High => "HIGH",
+            GraphicsQuality::Ultra => "ULTRA",
+        }
+    }
+
+    pub fn fog_far(self) -> f32 {
+        match self {
+            GraphicsQuality::Low => 95.0,
+            GraphicsQuality::Medium => 140.0,
+            GraphicsQuality::High => 175.0,
+            GraphicsQuality::Ultra => 240.0,
+        }
+    }
+
+    pub fn step_prev(self) -> Self {
+        match self {
+            GraphicsQuality::Low => GraphicsQuality::Low,
+            GraphicsQuality::Medium => GraphicsQuality::Low,
+            GraphicsQuality::High => GraphicsQuality::Medium,
+            GraphicsQuality::Ultra => GraphicsQuality::High,
+        }
+    }
+
+    pub fn step_next(self) -> Self {
+        match self {
+            GraphicsQuality::Low => GraphicsQuality::Medium,
+            GraphicsQuality::Medium => GraphicsQuality::High,
+            GraphicsQuality::High => GraphicsQuality::Ultra,
+            GraphicsQuality::Ultra => GraphicsQuality::Ultra,
+        }
+    }
+}
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
@@ -49,6 +106,7 @@ struct CameraUniform {
     sun_color: [f32; 4],
     sky_zenith: [f32; 4],
     sky_horizon: [f32; 4],
+    quality_params: [f32; 4],
 }
 
 #[repr(C)]
@@ -335,6 +393,7 @@ impl Renderer3D {
             sun_color: [1.0, 0.96, 0.88, 1.0],
             sky_zenith: [0.16, 0.36, 0.72, 1.0],
             sky_horizon: [0.58, 0.72, 0.86, 1.0],
+            quality_params: [2.0, 175.0, 0.0, 0.0],
         };
         let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("camera_uniform_buf"),
@@ -741,12 +800,25 @@ impl Renderer3D {
         }
     }
 
+    pub fn set_vsync(&mut self, vsync: bool) {
+        let mode = if vsync {
+            wgpu::PresentMode::AutoVsync
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
+        if self.config.present_mode != mode {
+            self.config.present_mode = mode;
+            self.surface.configure(&self.device, &self.config);
+        }
+    }
+
     pub fn render_world(
         &mut self,
         camera: &CameraRig,
         player_pos: Vec3,
         player_id: u64,
         world_hour: f32,
+        quality: GraphicsQuality,
         entities: &[EntitySnapshot],
         hud: &HudSnapshot<'_>,
     ) -> Result<(), wgpu::SurfaceError> {
@@ -755,7 +827,6 @@ impl Renderer3D {
         let (sun_dir, sun_color, sky_zenith, sky_horizon, night_factor) =
             day_night_atmosphere(world_hour);
 
-        // Directional orthographic shadow frustum centered around player/town
         let light_target = Vec3::new(player_pos.x, terrain_height_at(player_pos.x, player_pos.z), player_pos.z);
         let light_eye = light_target + sun_dir * 95.0;
         let light_view = Mat4::look_at_rh(light_eye, light_target, Vec3::Y);
@@ -770,6 +841,7 @@ impl Renderer3D {
             sun_color: [sun_color.x, sun_color.y, sun_color.z, 1.0],
             sky_zenith: [sky_zenith.x, sky_zenith.y, sky_zenith.z, 1.0],
             sky_horizon: [sky_horizon.x, sky_horizon.y, sky_horizon.z, 1.0],
+            quality_params: [quality.as_f32(), quality.fog_far(), 0.0, 0.0],
         };
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&[cam_uniform]));
@@ -781,7 +853,12 @@ impl Renderer3D {
             sun_color: [sun_color.x, sun_color.y, sun_color.z, 1.0],
             sky_zenith: [sky_zenith.x, sky_zenith.y, sky_zenith.z, 1.0],
             sky_horizon: [sky_horizon.x, sky_horizon.y, sky_horizon.z, 1.0],
-            time_and_night: [self.start_instant.elapsed().as_secs_f32(), night_factor, 0.0, 0.0],
+            time_and_night: [
+                self.start_instant.elapsed().as_secs_f32(),
+                night_factor,
+                quality.as_f32(),
+                0.0,
+            ],
         };
         self.queue
             .write_buffer(&self.sky_buffer, 0, bytemuck::cast_slice(&[sky_uniform]));
@@ -892,8 +969,8 @@ impl Renderer3D {
                 label: Some("forge_pbr_frame"),
             });
 
-        // PASS 1: 2048x2048 Directional Shadow Map Pass
-        {
+        // PASS 1: 2048x2048 Directional Shadow Map Pass (completely skipped on LOW preset for max FPS!)
+        if quality != GraphicsQuality::Low {
             let mut spass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow_pass"),
                 color_attachments: &[],

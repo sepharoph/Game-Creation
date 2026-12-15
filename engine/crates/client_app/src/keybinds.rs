@@ -26,6 +26,7 @@ pub enum GameAction {
     AdvanceTime,
     DepositSafe,
     KeybindsMenu,
+    OptionsMenu,
 }
 
 impl GameAction {
@@ -47,6 +48,7 @@ impl GameAction {
         GameAction::AdvanceTime,
         GameAction::DepositSafe,
         GameAction::KeybindsMenu,
+        GameAction::OptionsMenu,
     ];
 
     pub fn display_name(self) -> &'static str {
@@ -68,6 +70,7 @@ impl GameAction {
             GameAction::AdvanceTime => "ADVANCE WORLD CLOCK (+2H)",
             GameAction::DepositSafe => "DEPOSIT 250K TO SAFE",
             GameAction::KeybindsMenu => "OPEN KEYBINDS MENU",
+            GameAction::OptionsMenu => "GRAPHICS & UI OPTIONS",
         }
     }
 }
@@ -97,6 +100,7 @@ impl Default for KeybindManager {
         m.insert(GameAction::AdvanceTime, "T".into());
         m.insert(GameAction::DepositSafe, "G".into());
         m.insert(GameAction::KeybindsMenu, "K".into());
+        m.insert(GameAction::OptionsMenu, "O".into());
         Self { bindings: m }
     }
 }
