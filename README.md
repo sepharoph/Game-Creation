@@ -10,13 +10,21 @@ An **open-source, AI-Agent-Native 3D Engine** (`engine/`, MIT Licensed) paired w
 - [DESIGN.md](DESIGN.md) — Master MMORPG design blueprint (10 Castles & Cities, 9 Races, ~50 Race-Named Classes, L2 Flag/Karma, Last Kingdom Uniforms/Mining, 3-Day Stat Reset Quest, Physical Safes & Stealth Heists, 5,000-Year Lore & ~1,000 Books, 3 Tavern Multiplayer Mini-Games, Zero Pay-to-Win).
 - [ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) — Custom Rust 3D Engine & AI-Agent-Native Bus architecture.
 
-## Running Milestone 1 (3D Client + Live AI Agent Bus)
+## Running Milestone 1 (Windows, Linux & macOS)
 
-```powershell
-cd engine
-cargo test
-cargo run -p client_app
-```
+All 6 crates run natively on **Windows (DX12/Vulkan)**, **Linux (Vulkan — X11/Wayland)**, and **macOS (Metal)**:
+
+* **Windows (PowerShell):**
+  ```powershell
+  .\run_milestone1.ps1
+  ```
+* **Linux & macOS (Bash):**
+  ```bash
+  chmod +x run_milestone1.sh
+  ./run_milestone1.sh
+  ```
+  *(On Ubuntu/Debian Linux, install windowing/Vulkan dev headers once: `sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libwayland-dev libvulkan-dev libasound2-dev`)*
+* **Automated 3-OS CI:** Pushing this repository to GitHub triggers [.github/workflows/ci.yml](.github/workflows/ci.yml) to compile and test every crate automatically on **Windows, Ubuntu Linux, and macOS**.
 
 ### Controls
 | Key | Action |

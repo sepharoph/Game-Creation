@@ -9,7 +9,7 @@
 **Why Rust is the optimal core language for this engine:**
 - **AI-Agent Velocity + Safety:** Compile-time memory safety and thread-safety catch crashes, race conditions, and MMO server security exploits immediately—allowing multiple AI agents to write engine subsystems and netcode rapidly without silent memory bugs.
 - **Native Zero-GC Performance:** Predictable frame times (no garbage-collection stutters during 100+ player Castle Sieges or crowded towns).
-- **Single Unified Toolchain (`cargo`):** Clean multi-crate workspace on Windows/Linux/macOS with effortless headless CI testing.
+- **Single Unified Toolchain (`cargo`):** Clean multi-crate workspace across **Windows (DX12/Vulkan)**, **Linux (Vulkan — X11/Wayland)**, and **macOS (Metal)** with automated 3-OS CI builds (`.github/workflows/ci.yml`) and effortless headless testing.
 - **Clean Open-Source Ownership:** 100% MIT / Apache-2.0 ecosystem with zero engine royalties or vendor lock-in.
 
 ---

@@ -18,7 +18,6 @@ use glam::Vec3;
 use renderer_3d::{CameraRig, Renderer3D};
 use sim_kernel::{CharacterSheet, PhysicalSafe, SimWorld};
 use std::collections::HashSet;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -253,29 +252,46 @@ impl ApplicationHandler for ForgeClientApp {
     }
 }
 
+fn resolve_region_manifest_path(filename: &str) -> Option<std::path::PathBuf> {
+    let mut search_roots = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        search_roots.push(cwd.clone());
+        if let Some(parent) = cwd.parent() {
+            search_roots.push(parent.to_path_buf());
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().take(5) {
+            search_roots.push(ancestor.to_path_buf());
+        }
+    }
+
+    for root in search_roots {
+        let candidate = root.join("game_data").join("regions").join(filename);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 fn load_valenford_world() -> (SimWorld, EntityId, Option<EntityId>) {
     let mut world = SimWorld::new();
-    let candidates = [
-        "../game_data/regions/valenford_outskirts.json",
-        "game_data/regions/valenford_outskirts.json",
-    ];
-
-    for path_str in candidates {
-        let p = Path::new(path_str);
-        if p.exists() {
-            if let Ok(raw) = std::fs::read_to_string(p) {
-                if let Ok(manifest) = serde_json::from_str::<WorldManifest>(&raw) {
-                    log::info!(
-                        "Loaded declarative region '{}' ({} books, {} zones)",
-                        manifest.region_name,
-                        manifest.books.len(),
-                        manifest.zones.len()
-                    );
-                    world.load_manifest(manifest);
-                    break;
-                }
+    if let Some(path) = resolve_region_manifest_path("valenford_outskirts.json") {
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(manifest) = serde_json::from_str::<WorldManifest>(&raw) {
+                log::info!(
+                    "Loaded declarative region '{}' from {} ({} books, {} zones)",
+                    manifest.region_name,
+                    path.display(),
+                    manifest.books.len(),
+                    manifest.zones.len()
+                );
+                world.load_manifest(manifest);
             }
         }
+    } else {
+        log::warn!("Could not locate game_data/regions/valenford_outskirts.json; running empty world");
     }
 
     let safe_id = world
