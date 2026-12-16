@@ -1,0 +1,667 @@
+{
+  "schema_version": 1,
+  "world_name": "Fate of the Future - Veldris",
+  "system_name": "Universal Race-Agnostic Crafting & Gathering Professions (Last Kingdom Uniform Heritage)",
+  "core_policy": {
+    "race_agnostic": true,
+    "race_restrictions": "None. All 9 playable races can learn, practice, and master every profession.",
+    "max_professions_per_character": "Unlimited (no artificial 2-job cap; progress is limited only by time and dedication).",
+    "zero_pay_to_win": true,
+    "uniform_and_tool_gate": "Players must equip the required ProfessionUniform and profession tool to gather resources or craft recipes, creating clear town visual identity and high-stakes open-world PvP risk.",
+    "pvp_defense_penalty": {
+      "applies_to_uniforms": [
+        "MinersOutfit",
+        "LumberjackGear",
+        "SkinnersGear",
+        "BlacksmithApron",
+        "WeaversRobes"
+      ],
+      "incoming_pvp_damage_multiplier": 1.35,
+      "armor_defense_penalty_percent": 35,
+      "combat_uniform_swap_seconds": 3.0,
+      "sim_kernel_reference": "engine/crates/sim_kernel/src/lib.rs (vuln_mult = 1.35 when uniform != ProfessionUniform::CombatArmor)",
+      "gameplay_effect": "Gatherers in contested mines, deep timberlands, and hunting plains take 35% more incoming damage than armored fighters, driving emergent escort contracts, guild patrols, and convoy ambushes."
+    }
+  },
+  "professions": [
+    {
+      "id": "Mining",
+      "display_name": "Mining",
+      "category": "Gathering",
+      "rust_uniform_enum": "MinersOutfit",
+      "required_uniform": "Miner's Outfit (Heavy Canvas Tunic, Iron-Toed Boots & Ore Satchel)",
+      "required_tools": [
+        "Starter Iron Pickaxe",
+        "Tempered Durnwick Pickaxe",
+        "Mithril-Edged Deep-Vein Pickaxe"
+      ],
+      "sim_kernel_action": "attempt_mine",
+      "pvp_defense_penalty_active": true,
+      "incoming_damage_multiplier": 1.35,
+      "primary_harvest_zones": [
+        "Redridge Iron Outcrop (Valenford Outskirts - ContestedMine)",
+        "Durgan's Shaft Deep Mines (Durnwick / Ironhollow Keep - ContestedMine)",
+        "Deepanvil Mountain Seams (Stonekin Highlands)",
+        "Cinderfall Volcanic Ridges (Endgame Expansion 3)"
+      ],
+      "resource_tiers": [
+        { "tier": 1, "name": "Copper & Rough Iron Ore", "min_skill": 1, "respawn_seconds": 180 },
+        { "tier": 2, "name": "Durnwick High-Carbon Iron Ore", "min_skill": 20, "respawn_seconds": 300 },
+        { "tier": 3, "name": "Alpine Silver & Darksteel Ore", "min_skill": 40, "respawn_seconds": 480 },
+        { "tier": 4, "name": "Deep-Vein Mithril Ore", "min_skill": 60, "respawn_seconds": 720 }
+      ],
+      "racial_flavor_synergies": [
+        "Stonekin Dwarves (Vein-Sense): slight rare-ore yield flavor while wearing MinersOutfit.",
+        "Humans (Stubborn Hearthblood): extra carry weight & lower stamina drain while hauling ore in MinersOutfit."
+      ]
+    },
+    {
+      "id": "Lumberjack",
+      "display_name": "Lumberjack (Timber Felling, Carpentry, Bowyery & Siege-Craft)",
+      "category": "GatheringAndWoodcraft",
+      "rust_uniform_enum": "LumberjackGear",
+      "required_uniform": "Lumberjack's Timber-Garb (Waxed Ochre Canvas Tunic, Resin-Proof Trousers & Cuffed Bracers)",
+      "required_tools": [
+        "Broad Felling-Axe",
+        "Iron-Tipped Two-Man Crosscut Saw",
+        "Bowyer's Drawknife & Carpenter's Adze"
+      ],
+      "sim_kernel_action": "attempt_chop_lumber",
+      "pvp_defense_penalty_active": true,
+      "incoming_damage_multiplier": 1.35,
+      "primary_harvest_zones": [
+        "Timberwatch Old Pines & Whispering Gorge (Northern Conifer Belt)",
+        "Elowen Reach Ancient Mist-Forest (Thornwatch Bastion)",
+        "Valenford Northern River-Fords",
+        "Karngard Boreal Timberlands (Expansion 1)"
+      ],
+      "tree_felling_and_regrowth_rules": {
+        "lifecycle_states": [
+          "MatureTree",
+          "DirectionalNotchAndBackCut",
+          "FallingTrunk",
+          "HarvestableLog",
+          "CutStump",
+          "ReplantedSapling"
+        ],
+        "woodsman_creed_conservation": {
+          "sapling_replant_regrowth_speed_bonus_percent": 20,
+          "clearcut_penalty_if_unreplanted_percent": 25,
+          "lore_reference": "game_data/books/volume_02/book_31_lumberjacks_of_timberwatch.json (Axes of the Old Pines)"
+        },
+        "cooperative_crew_bonus": {
+          "min_lumberjacks": 2,
+          "max_lumberjacks": 4,
+          "felling_speed_bonus_percent": 40,
+          "required_for_efficient_ironwood": true,
+          "notes": "Up to 4 Lumberjacks in LumberjackGear can fell Ancient Ironwood together (two chopping the notch, two working the iron-tipped saw) while armored guild escorts guard the ravine."
+        },
+        "tree_tiers": [
+          {
+            "tier": 1,
+            "tree_type": "Young Pine & Spruce",
+            "min_skill": 1,
+            "chops_to_fell": 3,
+            "yield_item": "Pine Timber Log",
+            "yield_quantity": "2-3",
+            "base_regrowth_seconds": 180,
+            "replanted_regrowth_seconds": 144,
+            "primary_uses": "Starter House Beams, Charcoal, Arrow Shafts, Campfire Timber"
+          },
+          {
+            "tier": 2,
+            "tree_type": "Highland Fir & Red Oak",
+            "min_skill": 20,
+            "chops_to_fell": 5,
+            "yield_item": "Seasoned Oak Log",
+            "yield_quantity": "3-4",
+            "base_regrowth_seconds": 300,
+            "replanted_regrowth_seconds": 240,
+            "primary_uses": "Bookshelves, Townhouse Joists, Ash/Oak Staves, Shield Cores"
+          },
+          {
+            "tier": 3,
+            "tree_type": "Mountain Yew & Silver-Ash",
+            "min_skill": 40,
+            "chops_to_fell": 7,
+            "yield_item": "Straight-Grained Yew Billet",
+            "yield_quantity": "3-5",
+            "base_regrowth_seconds": 480,
+            "replanted_regrowth_seconds": 384,
+            "primary_uses": "Longbows, War-Greatbows, Crossbow Prods, Ornate Library Cabinets"
+          },
+          {
+            "tier": 4,
+            "tree_type": "Ancient Ironwood (30-Pace Elder Trunk)",
+            "min_skill": 60,
+            "chops_to_fell": 12,
+            "yield_item": "Ancient Ironwood Heart-Log",
+            "yield_quantity": "5-8",
+            "base_regrowth_seconds": 900,
+            "replanted_regrowth_seconds": 720,
+            "primary_uses": "Guild Hall Pillars, Masterwork Archmage Staves, Castle Siege Battering Rams"
+          }
+        ]
+      }
+    },
+    {
+      "id": "Blacksmithing",
+      "display_name": "Blacksmithing",
+      "category": "Crafting",
+      "rust_uniform_enum": "BlacksmithApron",
+      "required_uniform": "Blacksmith's Leather Apron (Heat-Treated Hide Apron & Gauntlets)",
+      "required_tools": [
+        "Forging Cross-Peen Hammer",
+        "Crucible Tongs",
+        "Quenching Trough"
+      ],
+      "station_required": "Town Forge, Guild Hall Smithy, or Castle Foundry",
+      "pvp_defense_penalty_active": true,
+      "incoming_damage_multiplier": 1.35,
+      "primary_hubs": [
+        "Durnwick Great Smeltery (Ironhollow Keep)",
+        "Valenford Blacksmith Forge (Highspire Citadel)",
+        "Deepanvil Rune-Foundries"
+      ],
+      "specialties": [
+        "Ore Smelting & Alloying",
+        "Heavy Plate Armor & Shields",
+        "Swords, Axes, Polearms & Crossbow Prods",
+        "Gathering Tools (Pickaxes & Felling-Axes)",
+        "Iron Safe-Boxes & Siege Ram Iron Hoops"
+      ]
+    },
+    {
+      "id": "Skinning",
+      "display_name": "Skinning",
+      "category": "Gathering",
+      "rust_uniform_enum": "SkinnersGear",
+      "required_uniform": "Skinner's Field Gear (Oiled Trapper Coat, Belt Sheath & Hide-Roll)",
+      "required_tools": [
+        "Curved Skinning Knife",
+        "Bone-Scraper & Salt Pouch"
+      ],
+      "pvp_defense_penalty_active": true,
+      "incoming_damage_multiplier": 1.35,
+      "primary_harvest_zones": [
+        "Oakhaven Amber Plains (Redstone Bastion)",
+        "Valenford River-Meadows",
+        "Elowen Reach Mist-Glades",
+        "Karngard Frozen Steppes (Expansion 1)"
+      ],
+      "resource_tiers": [
+        { "tier": 1, "name": "Rough Boar & Wolf Hide", "min_skill": 1 },
+        { "tier": 2, "name": "Supple Plains-Stag Leather", "min_skill": 20 },
+        { "tier": 3, "name": "Dusk-Stalker Shadow Hide", "min_skill": 40 },
+        { "tier": 4, "name": "Wyrmscale-Toughened Great-Pelt", "min_skill": 60 }
+      ]
+    },
+    {
+      "id": "Leatherworking",
+      "display_name": "Leatherworking",
+      "category": "Crafting",
+      "rust_uniform_enum": "SkinnersGear",
+      "required_uniform": "Skinner's & Leatherworker's Gear (Stitching Harness & Tanning Apron)",
+      "required_tools": [
+        "Steel Stitching Awl",
+        "Saddler's Knife & Sinew Needles"
+      ],
+      "station_required": "Tanning Rack & Saddler's Workbench",
+      "pvp_defense_penalty_active": true,
+      "incoming_damage_multiplier": 1.35,
+      "primary_hubs": [
+        "Oakhaven Stables & Saddler Quarter (Redstone Bastion)",
+        "Valenford Market Square",
+        "Timberwatch Camp Tanners"
+      ],
+      "specialties": [
+        "Light & Medium Leather Armor",
+        "Archer Quivers & Twisted-Sinew Bowstrings",
+        "Stealth-Dampened Scout Boots",
+        "Gathering Uniform Reinforcements & Saddlebags"
+      ]
+    },
+    {
+      "id": "Weaving",
+      "display_name": "Weaving",
+      "category": "Crafting",
+      "rust_uniform_enum": "WeaversRobes",
+      "required_uniform": "Weaver's Robes (Loom-Master Tunic & Thread-Spool Sash)",
+      "required_tools": [
+        "Carved Ashwood Shuttle",
+        "Drop Spindle & Brass Shears"
+      ],
+      "station_required": "Town Loom or Guild Hall Weaving Frame",
+      "pvp_defense_penalty_active": true,
+      "incoming_damage_multiplier": 1.35,
+      "primary_hubs": [
+        "Solmere Silk Bazaar (Sunvault Keep)",
+        "Lyrhaven Canal Looms (Mirrorwater Citadel)",
+        "Silverglade & Valenford Textile Houses"
+      ],
+      "cloth_tiers": [
+        { "tier": 1, "name": "Unbleached Flax Linen", "min_skill": 1 },
+        { "tier": 2, "name": "Highland Spun Wool & Waxed Canvas", "min_skill": 20 },
+        { "tier": 3, "name": "Silverglade & Solmere Sun-Silk", "min_skill": 40 },
+        { "tier": 4, "name": "Nyxspire Shadow-Weave & Lyrhaven Sight-Thread", "min_skill": 60 }
+      ],
+      "specialties": [
+        "Mage Robes & Healer Vestments",
+        "Waxed Canvas Profession Uniforms",
+        "Guild War-Banners & Siege Tent Canopies",
+        "Arcane Focus-Wraps for Staves & Cloaks"
+      ]
+    }
+  ],
+  "recipes": [
+    {
+      "recipe_id": "recipe_iron_ingot_smelt",
+      "name": "Smelt Iron Ingot",
+      "profession": "Blacksmithing",
+      "tier": "Starter",
+      "required_skill_level": 1,
+      "required_uniform": "BlacksmithApron",
+      "station": "Smelting Forge",
+      "ingredients": [
+        { "item": "Copper & Rough Iron Ore", "quantity": 3 },
+        { "item": "Pine Timber Log", "quantity": 1 }
+      ],
+      "craft_time_seconds": 6,
+      "output_quantity": 2,
+      "estimated_market_value_gold": 18,
+      "role": "Core forging stock for weapons, tools, and house brackets."
+    },
+    {
+      "recipe_id": "recipe_miners_outfit_and_pickaxe",
+      "name": "Charter Miner's Outfit & Iron Pickaxe",
+      "profession": "Blacksmithing",
+      "tier": "Starter",
+      "required_skill_level": 5,
+      "required_uniform": "BlacksmithApron",
+      "station": "Anvil & Smelting Forge",
+      "ingredients": [
+        { "item": "Iron Ingot", "quantity": 4 },
+        { "item": "Pine Timber Log", "quantity": 2 },
+        { "item": "Unbleached Flax Linen", "quantity": 4 }
+      ],
+      "craft_time_seconds": 12,
+      "output_quantity": 1,
+      "estimated_market_value_gold": 95,
+      "role": "Enables Mining state (`MinersOutfit`) for any race."
+    },
+    {
+      "recipe_id": "recipe_lumberjack_garb_and_axe",
+      "name": "Timberwatch Lumberjack Garb & Broad Felling-Axe",
+      "profession": "Lumberjack",
+      "tier": "Starter",
+      "required_skill_level": 5,
+      "required_uniform": "LumberjackGear",
+      "station": "Carpenter's Bench",
+      "ingredients": [
+        { "item": "Iron Ingot", "quantity": 3 },
+        { "item": "Pine Timber Log", "quantity": 2 },
+        { "item": "Highland Spun Wool & Waxed Canvas", "quantity": 4 }
+      ],
+      "craft_time_seconds": 12,
+      "output_quantity": 1,
+      "estimated_market_value_gold": 110,
+      "role": "Enables Lumberjack felling state (`LumberjackGear`) for any race."
+    },
+    {
+      "recipe_id": "recipe_house_beams_pine",
+      "name": "Mortised Pine House Beams",
+      "profession": "Lumberjack",
+      "tier": "Starter",
+      "required_skill_level": 10,
+      "required_uniform": "LumberjackGear",
+      "station": "Sawmill & Carpenter's Bench",
+      "ingredients": [
+        { "item": "Pine Timber Log", "quantity": 8 },
+        { "item": "Iron Ingot", "quantity": 2 }
+      ],
+      "craft_time_seconds": 18,
+      "output_quantity": 4,
+      "estimated_market_value_gold": 140,
+      "role": "Structural framing for Player Cottages and Townhouse cellar reinforcements."
+    },
+    {
+      "recipe_id": "recipe_reinforced_house_beams_ironwood",
+      "name": "Reinforced Ironwood Vault-Beams",
+      "profession": "Lumberjack",
+      "tier": "Artisan",
+      "required_skill_level": 50,
+      "required_uniform": "LumberjackGear",
+      "station": "Sawmill & Carpenter's Bench",
+      "ingredients": [
+        { "item": "Ancient Ironwood Heart-Log", "quantity": 4 },
+        { "item": "Durnwick Steel Ingot", "quantity": 6 }
+      ],
+      "craft_time_seconds": 30,
+      "output_quantity": 2,
+      "estimated_market_value_gold": 680,
+      "role": "Load-bearing floor beams supporting expanding Physical Safes inside Manors and Guild Halls."
+    },
+    {
+      "recipe_id": "recipe_oak_bookshelf",
+      "name": "Carved Oak Lore-Bookshelf (25 Volumes)",
+      "profession": "Lumberjack",
+      "tier": "Apprentice",
+      "required_skill_level": 20,
+      "required_uniform": "LumberjackGear",
+      "station": "Carpenter's Bench",
+      "ingredients": [
+        { "item": "Seasoned Oak Log", "quantity": 6 },
+        { "item": "Iron Ingot", "quantity": 2 }
+      ],
+      "craft_time_seconds": 20,
+      "output_quantity": 1,
+      "estimated_market_value_gold": 220,
+      "role": "Physical housing furniture storing and displaying up to 25 collectible Lore Books."
+    },
+    {
+      "recipe_id": "recipe_grand_library_bookshelf",
+      "name": "Grand Ironwood Archive Bookshelf (150 Volumes)",
+      "profession": "Lumberjack",
+      "tier": "Masterwork",
+      "required_skill_level": 60,
+      "required_uniform": "LumberjackGear",
+      "station": "Master Carpenter's Workshop",
+      "ingredients": [
+        { "item": "Ancient Ironwood Heart-Log", "quantity": 6 },
+        { "item": "Straight-Grained Yew Billet", "quantity": 4 },
+        { "item": "Durnwick Steel Ingot", "quantity": 4 }
+      ],
+      "craft_time_seconds": 40,
+      "output_quantity": 1,
+      "estimated_market_value_gold": 1250,
+      "role": "Vault-grade shelving for Manor galleries, Guild Hall archives, and Castle 1,000-book libraries."
+    },
+    {
+      "recipe_id": "recipe_guild_hall_pillars",
+      "name": "Vaulted Ironwood Guild Hall Pillars",
+      "profession": "Lumberjack",
+      "tier": "Masterwork",
+      "required_skill_level": 65,
+      "required_uniform": "LumberjackGear",
+      "station": "Master Sawmill & Foundry",
+      "ingredients": [
+        { "item": "Ancient Ironwood Heart-Log", "quantity": 10 },
+        { "item": "Durnwick Steel Ingot", "quantity": 12 },
+        { "item": "Seasoned Oak Log", "quantity": 6 }
+      ],
+      "craft_time_seconds": 55,
+      "output_quantity": 2,
+      "estimated_market_value_gold": 2400,
+      "role": "Monumental load-bearing timber pillars for upgrading Purchasable and Conquerable Guild Halls."
+    },
+    {
+      "recipe_id": "recipe_hunter_yew_longbow",
+      "name": "Seasoned Yew Longbow",
+      "profession": "Lumberjack",
+      "tier": "Journeyman",
+      "required_skill_level": 35,
+      "required_uniform": "LumberjackGear",
+      "station": "Bowyer's Bench",
+      "ingredients": [
+        { "item": "Straight-Grained Yew Billet", "quantity": 3 },
+        { "item": "Twisted-Sinew Bowstring", "quantity": 1 },
+        { "item": "Supple Plains-Stag Leather", "quantity": 2 }
+      ],
+      "craft_time_seconds": 22,
+      "output_quantity": 1,
+      "estimated_market_value_gold": 380,
+      "role": "Precision mid-tier longbow favored by Human Crown Marksmen and High Elf Starbow Sentinels."
+    },
+    {
+      "recipe_id": "recipe_ironhide_war_greatbow",
+      "name": "Ironwood & Horn War-Greatbow",
+      "profession": "Lumberjack",
+      "tier": "Masterwork",
+      "required_skill_level": 70,
+      "required_uniform": "LumberjackGear",
+      "station": "Master Bowyer's Bench",
+      "ingredients": [
+        { "item": "Ancient Ironwood Heart-Log", "quantity": 4 },
+        { "item": "Straight-Grained Yew Billet", "quantity": 4 },
+        { "item": "Mithril Steel Ingot", "quantity": 4 },
+        { "item": "Twisted-Sinew Bowstring", "quantity": 2 }
+      ],
+      "craft_time_seconds": 45,
+      "output_quantity": 1,
+      "estimated_market_value_gold": 2650,
+      "role": "Armor-piercing STR/DEX siege longbow capable of punching bodkins across castle moats."
+    },
+    {
+      "recipe_id": "recipe_ash_apprentice_staff",
+      "name": "Carved Oak & Ash Mage Staff",
+      "profession": "Lumberjack",
+      "tier": "Starter",
+      "required_skill_level": 12,
+      "required_uniform": "LumberjackGear",
+      "station": "Carpenter's Bench",
+      "ingredients": [
+        { "item": "Seasoned Oak Log", "quantity": 3 },
+        { "item": "Unbleached Flax Linen", "quantity": 3 },
+        { "item": "Iron Ingot", "quantity": 1 }
+      ],
+      "craft_time_seconds": 15,
+      "output_quantity": 1,
+      "estimated_market_value_gold": 135,
+      "role": "Starter arcane casting staff for Basic Mages and Lv. 15-25 apprentices."
+    },
+    {
+      "recipe_id": "recipe_ironwood_archmage_staff",
+      "name": "Ironwood & Sight-Thread Archmage Staff",
+      "profession": "Lumberjack",
+      "tier": "Masterwork",
+      "required_skill_level": 68,
+      "required_uniform": "LumberjackGear",
+      "station": "Master Carpenter's Workshop",
+      "ingredients": [
+        { "item": "Ancient Ironwood Heart-Log", "quantity": 3 },
+        { "item": "Mithril Steel Ingot", "quantity": 3 },
+        { "item": "Nyxspire Shadow-Weave & Lyrhaven Sight-Thread", "quantity": 4 }
+      ],
+      "craft_time_seconds": 45,
+      "output_quantity": 1,
+      "estimated_market_value_gold": 2800,
+      "role": "Endgame INT/WIS/FOC staff compatible with Water, Wind, Fire, Light, Dark, and Healing schools."
+    },
+    {
+      "recipe_id": "recipe_durnwick_steel_ingot",
+      "name": "Forge Durnwick Steel Ingot",
+      "profession": "Blacksmithing",
+      "tier": "Apprentice",
+      "required_skill_level": 25,
+      "required_uniform": "BlacksmithApron",
+      "station": "Great Smelting Forge",
+      "ingredients": [
+        { "item": "Durnwick High-Carbon Iron Ore", "quantity": 4 },
+        { "item": "Seasoned Oak Log", "quantity": 2 }
+      ],
+      "craft_time_seconds": 10,
+      "output_quantity": 2,
+      "estimated_market_value_gold": 65,
+      "role": "High-carbon steel stock for heavy armor, siege hardware, and reinforced safes."
+    },
+    {
+      "recipe_id": "recipe_mithril_steel_ingot",
+      "name": "Refine Mithril-Alloy Ingot",
+      "profession": "Blacksmithing",
+      "tier": "Masterwork",
+      "required_skill_level": 60,
+      "required_uniform": "BlacksmithApron",
+      "station": "Master Foundry",
+      "ingredients": [
+        { "item": "Deep-Vein Mithril Ore", "quantity": 4 },
+        { "item": "Alpine Silver & Darksteel Ore", "quantity": 2 },
+        { "item": "Ancient Ironwood Heart-Log", "quantity": 1 }
+      ],
+      "craft_time_seconds": 18,
+      "output_quantity": 2,
+      "estimated_market_value_gold": 290,
+      "role": "Apex alloy for Masterwork Plate, Greatbows, and Olympiad-caliber arms."
+    },
+    {
+      "recipe_id": "recipe_iron_vanguard_plate",
+      "name": "Iron Vanguard Heavy Plate Cuirass",
+      "profession": "Blacksmithing",
+      "tier": "Apprentice",
+      "required_skill_level": 22,
+      "required_uniform": "BlacksmithApron",
+      "station": "Anvil & Smelting Forge",
+      "ingredients": [
+        { "item": "Iron Ingot", "quantity": 12 },
+        { "item": "Supple Plains-Stag Leather", "quantity": 4 }
+      ],
+      "craft_time_seconds": 28,
+      "output_quantity": 1,
+      "estimated_market_value_gold": 340,
+      "role": "Grounded medieval combat plate granting full CombatArmor PvP protection."
+    },
+    {
+      "recipe_id": "recipe_durnwick_masterwork_plate",
+      "name": "Durnwick Sovereign Heavy Plate Set",
+      "profession": "Blacksmithing",
+      "tier": "Masterwork",
+      "required_skill_level": 75,
+      "required_uniform": "BlacksmithApron",
+      "station": "Master Foundry",
+      "ingredients": [
+        { "item": "Mithril Steel Ingot", "quantity": 14 },
+        { "item": "Durnwick Steel Ingot", "quantity": 10 },
+        { "item": "Wyrmscale-Toughened Great-Pelt", "quantity": 6 }
+      ],
+      "craft_time_seconds": 60,
+      "output_quantity": 1,
+      "estimated_market_value_gold": 4800,
+      "role": "Endgame tank and siege-frontline heavy plate armor crafted for Castle Sieges and open-world Guild Wars."
+    },
+    {
+      "recipe_id": "recipe_twisted_sinew_bowstring",
+      "name": "Twisted-Sinew Bowstring & Leather Grip",
+      "profession": "Leatherworking",
+      "tier": "Starter",
+      "required_skill_level": 10,
+      "required_uniform": "SkinnersGear",
+      "station": "Tanning Rack",
+      "ingredients": [
+        { "item": "Rough Boar & Wolf Hide", "quantity": 3 }
+      ],
+      "craft_time_seconds": 8,
+      "output_quantity": 2,
+      "estimated_market_value_gold": 32,
+      "role": "Essential bowyery component linking Skinning/Leatherworking with Lumberjack Longbows."
+    },
+    {
+      "recipe_id": "recipe_scout_leather_jerkin",
+      "name": "Oakhaven Scout Leather Armor",
+      "profession": "Leatherworking",
+      "tier": "Apprentice",
+      "required_skill_level": 20,
+      "required_uniform": "SkinnersGear",
+      "station": "Saddler's Workbench",
+      "ingredients": [
+        { "item": "Supple Plains-Stag Leather", "quantity": 8 },
+        { "item": "Highland Spun Wool & Waxed Canvas", "quantity": 3 },
+        { "item": "Iron Ingot", "quantity": 2 }
+      ],
+      "craft_time_seconds": 22,
+      "output_quantity": 1,
+      "estimated_market_value_gold": 290,
+      "role": "Agile medium combat armor for Archers, Rogues, and Martial-Support Fighters."
+    },
+    {
+      "recipe_id": "recipe_shadow_stalker_leather_armor",
+      "name": "Shadow-Stalker Masterwork Leather Armor",
+      "profession": "Leatherworking",
+      "tier": "Masterwork",
+      "required_skill_level": 72,
+      "required_uniform": "SkinnersGear",
+      "station": "Master Saddler's Workbench",
+      "ingredients": [
+        { "item": "Dusk-Stalker Shadow Hide", "quantity": 10 },
+        { "item": "Wyrmscale-Toughened Great-Pelt", "quantity": 6 },
+        { "item": "Nyxspire Shadow-Weave & Lyrhaven Sight-Thread", "quantity": 4 }
+      ],
+      "craft_time_seconds": 50,
+      "output_quantity": 1,
+      "estimated_market_value_gold": 4200,
+      "role": "Apex stealth-and-archer armor prized for open-world PvP, ambushes, and late-game house heists."
+    },
+    {
+      "recipe_id": "recipe_linen_acolyte_robe",
+      "name": "Valenford Linen Acolyte Cloth Robe",
+      "profession": "Weaving",
+      "tier": "Starter",
+      "required_skill_level": 10,
+      "required_uniform": "WeaversRobes",
+      "station": "Town Loom",
+      "ingredients": [
+        { "item": "Unbleached Flax Linen", "quantity": 8 },
+        { "item": "Highland Spun Wool & Waxed Canvas", "quantity": 2 }
+      ],
+      "craft_time_seconds": 16,
+      "output_quantity": 1,
+      "estimated_market_value_gold": 145,
+      "role": "Starter cloth armor boosting MP regeneration and cast fluidity for Mages and Healers."
+    },
+    {
+      "recipe_id": "recipe_solmere_sunsilk_archmage_robe",
+      "name": "Solmere Sun-Silk & Shadow-Weave Archmage Robe",
+      "profession": "Weaving",
+      "tier": "Masterwork",
+      "required_skill_level": 72,
+      "required_uniform": "WeaversRobes",
+      "station": "Master Guild Hall Loom",
+      "ingredients": [
+        { "item": "Silverglade & Solmere Sun-Silk", "quantity": 10 },
+        { "item": "Nyxspire Shadow-Weave & Lyrhaven Sight-Thread", "quantity": 8 },
+        { "item": "Alpine Silver & Darksteel Ore", "quantity": 2 }
+      ],
+      "craft_time_seconds": 50,
+      "output_quantity": 1,
+      "estimated_market_value_gold": 4350,
+      "role": "Endgame caster vestments engineered for elemental mages and raid/siege healers."
+    },
+    {
+      "recipe_id": "recipe_guild_war_banner",
+      "name": "Heraldic Guild War-Banner",
+      "profession": "Weaving",
+      "tier": "Journeyman",
+      "required_skill_level": 40,
+      "required_uniform": "WeaversRobes",
+      "station": "Guild Hall Loom",
+      "ingredients": [
+        { "item": "Silverglade & Solmere Sun-Silk", "quantity": 6 },
+        { "item": "Seasoned Oak Log", "quantity": 2 },
+        { "item": "Durnwick Steel Ingot", "quantity": 2 }
+      ],
+      "craft_time_seconds": 25,
+      "output_quantity": 1,
+      "estimated_market_value_gold": 560,
+      "role": "Deployable rallying standard placed on Castle Siege grounds and Guild Hall courtyards."
+    },
+    {
+      "recipe_id": "recipe_ironwood_battering_siege_ram",
+      "name": "Iron-Hoop Ancient Ironwood Siege Ram",
+      "profession": "Lumberjack",
+      "secondary_craft_dependency": "Blacksmithing (Durnwick Iron Hoops)",
+      "tier": "Masterwork",
+      "required_skill_level": 80,
+      "required_uniform": "LumberjackGear",
+      "station": "Siege-Wright Yard (Timberwatch / Durnwick / Guild Hall)",
+      "ingredients": [
+        { "item": "Ancient Ironwood Heart-Log", "quantity": 12 },
+        { "item": "Durnwick Steel Ingot", "quantity": 18 },
+        { "item": "Mithril Steel Ingot", "quantity": 6 },
+        { "item": "Wyrmscale-Toughened Great-Pelt", "quantity": 6 },
+        { "item": "Highland Spun Wool & Waxed Canvas", "quantity": 8 }
+      ],
+      "craft_time_seconds": 90,
+      "output_quantity": 1,
+      "estimated_market_value_gold": 8500,
+      "role": "Heavy guild siege engine built from 30-pace ironwood trunks and Durnwick forged hoops to breach oak-and-iron gates during Bi-Weekly Castle Sieges and Monthly Guild Hall Sieges."
+    }
+  ]
+}

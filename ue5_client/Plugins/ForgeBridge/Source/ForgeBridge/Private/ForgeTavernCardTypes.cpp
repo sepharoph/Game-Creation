@@ -9,6 +9,8 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
+#include <cmath>
+
 FString UForgeTavernLibrary::ResolveCardCatalogPath()
 {
 	// Cross-platform candidate paths covering repo root, Content/-relative, and packaged Data/ layouts.
@@ -109,7 +111,7 @@ int64 UForgeTavernLibrary::ComputePatronTaxGold(int64 SalePrice, float TaxRatePe
 	// Convert clamped percentage [0.0, 100.0] to integer basis points [0, 10000] to avoid
 	// IEEE-754 float truncation drift (e.g. 100 * 0.29 == 28.999999...) and match Rust siege_sim.
 	const double ClampedPercent = FMath::Clamp(static_cast<double>(TaxRatePercent), 0.0, 100.0);
-	const int64 BasisPoints = FMath::Clamp<int64>(FMath::RoundToInt64(ClampedPercent * 100.0), 0, 10000);
+	const int64 BasisPoints = FMath::Clamp<int64>(static_cast<int64>(std::llround(ClampedPercent * 100.0)), 0, 10000);
 	if (BasisPoints <= 0)
 	{
 		return 0;
@@ -120,4 +122,22 @@ int64 UForgeTavernLibrary::ComputePatronTaxGold(int64 SalePrice, float TaxRatePe
 	const int64 Quotient = SalePrice / BasisPointsScale;
 	const int64 Remainder = SalePrice % BasisPointsScale;
 	return (Quotient * BasisPoints) + ((Remainder * BasisPoints) / BasisPointsScale);
+}
+
+void UForgeTavernLibrary::ComputeTournamentSplitGold(int64 TotalPrizePool, int64& OutChampionGold, int64& OutRunnerUpGold)
+{
+	if (TotalPrizePool <= 0)
+	{
+		OutChampionGold = 0;
+		OutRunnerUpGold = 0;
+		return;
+	}
+
+	// Overflow-safe exact integer floor division matching Rust `gold_prize_pool * 30 / 100`.
+	static constexpr int64 PercentScale = 100;
+	static constexpr int64 RunnerUpPercent = 30;
+	const int64 Quotient = TotalPrizePool / PercentScale;
+	const int64 Remainder = TotalPrizePool % PercentScale;
+	OutRunnerUpGold = (Quotient * RunnerUpPercent) + ((Remainder * RunnerUpPercent) / PercentScale);
+	OutChampionGold = TotalPrizePool - OutRunnerUpGold;
 }

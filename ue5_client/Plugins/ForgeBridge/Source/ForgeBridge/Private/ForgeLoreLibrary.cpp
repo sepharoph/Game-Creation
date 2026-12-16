@@ -48,22 +48,33 @@ FString UForgeLoreLibrary::ResolveDefaultLoreBooksPath()
 TArray<FString> UForgeLoreLibrary::ResolveDefaultLoreBookPaths()
 {
 	TArray<FString> Paths;
-	Paths.Reserve(16);
+	Paths.Reserve(32);
 	const FString StarterPath = ResolveLoreBookFilePath(TEXT("starter_lore_books.json"));
 	Paths.Add(StarterPath);
 	Paths.Add(ResolveLoreBookFilePath(TEXT("housing_thieves_books.json")));
 
-	// Auto-discover individual volume_02/*.json Lore Books (Books #29-#38+) sorted deterministically.
+	// Auto-discover individual volume_02/*.json (Books #29-#38) and volume_03/*.json (Books #39-#46)
+	// Lore Books sorted alphabetically so all 46 multi-page Lore Books (500 pages total) load immediately.
 	const FString BooksRootDir = FPaths::GetPath(StarterPath);
-	const FString Volume02Dir = FPaths::Combine(BooksRootDir, TEXT("volume_02"));
-	if (FPaths::DirectoryExists(Volume02Dir))
+	const TCHAR* const VolumeSubdirs[] = {
+		TEXT("volume_02"),
+		TEXT("volume_03")
+	};
+
+	for (const TCHAR* const VolumeSubdir : VolumeSubdirs)
 	{
+		const FString VolumeDir = FPaths::Combine(BooksRootDir, VolumeSubdir);
+		if (!FPaths::DirectoryExists(VolumeDir))
+		{
+			continue;
+		}
+
 		TArray<FString> FoundFiles;
-		IFileManager::Get().FindFiles(FoundFiles, *FPaths::Combine(Volume02Dir, TEXT("*.json")), true, false);
+		IFileManager::Get().FindFiles(FoundFiles, *FPaths::Combine(VolumeDir, TEXT("*.json")), true, false);
 		FoundFiles.Sort();
 		for (const FString& FileName : FoundFiles)
 		{
-			Paths.Add(FPaths::ConvertRelativePathToFull(FPaths::Combine(Volume02Dir, FileName)));
+			Paths.Add(FPaths::ConvertRelativePathToFull(FPaths::Combine(VolumeDir, FileName)));
 		}
 	}
 

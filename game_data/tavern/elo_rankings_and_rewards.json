@@ -1,0 +1,349 @@
+{
+  "schema_version": 1,
+  "world_name": "Fate of the Future - Veldris",
+  "system_name": "Tavern Mini-Games Separate Chess ELO, Named Rankings & Economy-Calibrated Payouts",
+  "rust_source_alignment": {
+    "elo_module": "engine/crates/tavern_games/src/elo.rs",
+    "rewards_module": "engine/crates/tavern_games/src/rewards.rs",
+    "tournament_module": "engine/crates/tavern_games/src/tournament.rs"
+  },
+  "zero_pay_to_win_policy": {
+    "strictly_enforced": true,
+    "paid_elo_boosts_allowed": false,
+    "paid_match_entries_allowed": false,
+    "paid_cards_or_loadouts_allowed": false,
+    "paid_gold_multipliers_allowed": false,
+    "guarantee": "Strict zero pay-to-win across all three Tavern Mini-Games. Every ELO point, unique named rank, title, collectible card, lane champion, period-correct medieval weapon kit, and gold coin is 100% earned through in-game play."
+  },
+  "organic_npc_discovery": {
+    "required_before_ranked_queue": true,
+    "safe_zone_taverns_only": true,
+    "rule": "Players must discover and learn each mini-game organically by speaking with designated Tavern and Inn NPCs inside Safe-Zone taverns across Veldris before entering ranked queues or 16-player tournaments.",
+    "hub_taverns": [
+      {
+        "tavern_name": "The Gilded Stag Tavern",
+        "city": "Valenford",
+        "region": "Highspire Citadel Crossroads",
+        "npcs": [
+          "Innkeeper Bren (CardTournament - Chronicles of Veldris)",
+          "War-Table Tactician Halric (LaneBattle5v5)",
+          "Master Fletch-Warden Orren (MedievalSkirmish6v6)"
+        ]
+      },
+      {
+        "tavern_name": "The Anvil & Flagon Tavern",
+        "city": "Durnwick",
+        "region": "Ironhollow Keep Alpine Mines",
+        "npcs": [
+          "Tavernkeep Marta (CardTournament - Chronicles of Veldris)",
+          "Siege-Board Engineer Korin (LaneBattle5v5)",
+          "Quarry-Scout Berek (MedievalSkirmish6v6)"
+        ]
+      },
+      {
+        "tavern_name": "The Silver Lantern Tavern",
+        "city": "Elowen Reach",
+        "region": "Thornwatch Bastion Mist-Forest",
+        "npcs": [
+          "Scribe-Hostess Lyraen (CardTournament - Chronicles of Veldris)",
+          "Tide-Table Strategist Vaelis (LaneBattle5v5)",
+          "Starbow Marshal Elenor (MedievalSkirmish6v6)"
+        ]
+      },
+      {
+        "tavern_name": "The Sun-Arch Caravanserai",
+        "city": "Solmere",
+        "region": "Sunvault Keep Golden Steppes",
+        "npcs": [
+          "Caravan Chronicler Darius (CardTournament - Chronicles of Veldris)",
+          "Sand-Table Captain Zarek (LaneBattle5v5)",
+          "Crossbow Proctor Sulan (MedievalSkirmish6v6)"
+        ]
+      }
+    ]
+  },
+  "elo_system": {
+    "algorithm": "Standard Chess ELO (strictly isolated separate ladder per Tavern Mini-Game)",
+    "separate_ladders_enforced": true,
+    "ladder_count": 3,
+    "starting_elo": 5000,
+    "minimum_elo_floor": 1000,
+    "expected_score_formula": "E = 1 / (1 + 10^((Rb - Ra) / 400))",
+    "rating_update_formula": "Ra_new = max(1000, round(Ra + K * (S - E)))",
+    "score_values": {
+      "win": 1.0,
+      "draw": 0.5,
+      "loss": 0.0
+    },
+    "k_factor_tiers": [
+      {
+        "tier": "Provisional",
+        "k_factor": 40,
+        "condition": "games_played < 10",
+        "rust_constant": "K_FACTOR_PROVISIONAL / PROVISIONAL_GAMES_THRESHOLD = 10",
+        "purpose": "Rapid initial calibration around the 5000 starting ELO."
+      },
+      {
+        "tier": "Standard",
+        "k_factor": 32,
+        "condition": "games_played >= 10 and current_elo < 5800",
+        "rust_constant": "K_FACTOR_STANDARD",
+        "purpose": "Steady competitive climbing through Novice, Initiate, Adept, Silver, and Gilded tiers."
+      },
+      {
+        "tier": "HighTierMaster",
+        "k_factor": 24,
+        "condition": "games_played >= 10 and current_elo >= 5800",
+        "rust_constant": "K_FACTOR_HIGH_TIER / HIGH_TIER_ELO_THRESHOLD = 5800",
+        "purpose": "High-stability apex ladder integrity across Mythril (5800-6199) and Sovereign (6200+) tiers."
+      }
+    ],
+    "team_match_elo_resolution": {
+      "applies_to": [
+        "LaneBattle5v5",
+        "MedievalSkirmish6v6"
+      ],
+      "rule": "Each player evaluates expected score E against the opposing team's average ELO (Rb = opposing_team_avg_elo, Ra = player_elo) and updates individually using their own adaptive K-factor (40/32/24).",
+      "card_tournament_rule": "In CardTournament (16-player 4-round bracket), ELO updates after every 1v1 bracket game using exact opponent Ra and Rb."
+    }
+  },
+  "matchmaking_rules": {
+    "tiered_search_window": {
+      "initial_window_elo": 150,
+      "expansion_step_elo": 50,
+      "expansion_interval_seconds": 15,
+      "max_window_elo": 600,
+      "time_to_max_window_seconds": 135,
+      "summary": "+/-150 initial -> +50 every 15s -> +/-600 max"
+    },
+    "search_window_schedule": [
+      { "elapsed_seconds": 0, "window_plus_minus_elo": 150 },
+      { "elapsed_seconds": 15, "window_plus_minus_elo": 200 },
+      { "elapsed_seconds": 30, "window_plus_minus_elo": 250 },
+      { "elapsed_seconds": 45, "window_plus_minus_elo": 300 },
+      { "elapsed_seconds": 60, "window_plus_minus_elo": 350 },
+      { "elapsed_seconds": 75, "window_plus_minus_elo": 400 },
+      { "elapsed_seconds": 90, "window_plus_minus_elo": 450 },
+      { "elapsed_seconds": 105, "window_plus_minus_elo": 500 },
+      { "elapsed_seconds": 120, "window_plus_minus_elo": 550 },
+      { "elapsed_seconds": 135, "window_plus_minus_elo": 600 }
+    ],
+    "team_balancing": {
+      "method": "Minimum Team-Mean ELO Delta Snake-Draft",
+      "target_max_team_mean_delta_elo": 75,
+      "premade_party_handling": "Premade groups match using high-weighted party ELO and prioritize matched squad sizes."
+    },
+    "abandon_penalties": {
+      "counts_as_loss_elo": true,
+      "forfeits_gold_payout": true,
+      "queue_lockout_escalation_minutes": [5, 15, 60]
+    }
+  },
+  "economy_calibration": {
+    "source_reference": "game_data/housing/estates_catalog.json",
+    "veldris_benchmarks": {
+      "town_banker_gold_cap": 10000,
+      "town_banker_item_slot_cap": 40,
+      "militia_watch_daily_upkeep_gold": 150,
+      "militia_watch_frontier_hire_benchmark_gold": 500,
+      "militia_watch_city_charter_hire_gold": 1500,
+      "cottage_purchase_gold_range": {
+        "starter_catalog_gold": 15000,
+        "prime_district_reference_gold": 25000
+      },
+      "townhouse_purchase_gold_range": {
+        "starter_catalog_gold": 45000,
+        "prime_district_reference_gold": 75000
+      },
+      "manor_and_guild_hall_gold_range": {
+        "manor_catalog_gold": 120000,
+        "prime_manor_or_guild_hall_reference_gold": 250000
+      }
+    },
+    "payout_design_principles": {
+      "winners_only_strict": true,
+      "loser_gold": 0,
+      "anti_afk_min_match_seconds": 60,
+      "payout_formula": "winner_gold = round((floor(clamp(duration_seconds, min_active_seconds, max_active_seconds) * gold_per_minute / 60) + min(rounds_won, max_bonus_rounds) * bonus_per_round_won) * prestige_multiplier_bps / 10000)",
+      "anti_stall_guarantee": "Active duration is clamped to each mode's [min_active_seconds, max_active_seconds] window; stalling past max_active_seconds awards 0 additional gold.",
+      "anti_afk_guarantee": "Matches shorter than 60 seconds (ANTI_AFK_MIN_MATCH_SECONDS) are flagged anti-AFK and pay 0 gold.",
+      "prestige_multiplier_range": "1.00x (10000 bps) at Tier1Novice up to 1.25x (12500 bps) at Tier7Sovereign"
+    },
+    "shared_rank_tiers_and_multipliers": [
+      { "tier": 1, "rust_enum": "Tier1Novice", "min_elo": 1000, "max_elo": 4199, "prestige_multiplier_bps": 10000, "prestige_multiplier": 1.0 },
+      { "tier": 2, "rust_enum": "Tier2Initiate", "min_elo": 4200, "max_elo": 4599, "prestige_multiplier_bps": 10400, "prestige_multiplier": 1.04 },
+      { "tier": 3, "rust_enum": "Tier3Adept", "min_elo": 4600, "max_elo": 4999, "prestige_multiplier_bps": 10800, "prestige_multiplier": 1.08 },
+      { "tier": 4, "rust_enum": "Tier4Silver", "min_elo": 5000, "max_elo": 5399, "prestige_multiplier_bps": 11200, "prestige_multiplier": 1.12, "is_starting_tier": true },
+      { "tier": 5, "rust_enum": "Tier5Gilded", "min_elo": 5400, "max_elo": 5799, "prestige_multiplier_bps": 11600, "prestige_multiplier": 1.16 },
+      { "tier": 6, "rust_enum": "Tier6Mythril", "min_elo": 5800, "max_elo": 6199, "prestige_multiplier_bps": 12000, "prestige_multiplier": 1.2 },
+      { "tier": 7, "rust_enum": "Tier7Sovereign", "min_elo": 6200, "max_elo": null, "prestige_multiplier_bps": 12500, "prestige_multiplier": 1.25 }
+    ]
+  },
+  "mini_games": [
+    {
+      "id": "CardTournament",
+      "rust_enum": "TavernGameKind::CardTournament",
+      "display_name": "Chronicles of Veldris (16-Player Card Tournament)",
+      "inspiration": "MTG / Hearthstone-inspired fantasy card battler",
+      "format": {
+        "players_per_bracket": 16,
+        "rounds": 4,
+        "team_size": 1,
+        "elimination_style": "Single-Elimination (16 -> 8 -> 4 -> 2 -> Champion)",
+        "auto_launch_on_16th_signup": true,
+        "deck_size_min": 20,
+        "deck_size_standard": 30,
+        "max_copies_per_card": 2,
+        "starting_hero_hp": 30,
+        "max_mana": 10,
+        "champion_title": "Chronicles of Veldris Tavern Champion"
+      },
+      "elo_config": {
+        "separate_ladder_id": "card_tournament",
+        "starting_elo": 5000,
+        "minimum_elo_floor": 1000,
+        "k_factors": { "provisional_under_10_games": 40, "standard": 32, "high_tier_5800_plus": 24 },
+        "starting_rank_name": "Silver Chronicler",
+        "apex_rank_name": "Grand Archon of the Table"
+      },
+      "named_ranks": [
+        { "tier": 1, "rust_tier": "Tier1Novice", "name": "Tavern Novice", "min_elo": 1000, "max_elo": 4199, "prestige_multiplier": 1.0, "is_starting_rank": false },
+        { "tier": 2, "rust_tier": "Tier2Initiate", "name": "Copper Scribe", "min_elo": 4200, "max_elo": 4599, "prestige_multiplier": 1.04, "is_starting_rank": false },
+        { "tier": 3, "rust_tier": "Tier3Adept", "name": "Iron Dealer", "min_elo": 4600, "max_elo": 4999, "prestige_multiplier": 1.08, "is_starting_rank": false },
+        { "tier": 4, "rust_tier": "Tier4Silver", "name": "Silver Chronicler", "min_elo": 5000, "max_elo": 5399, "prestige_multiplier": 1.12, "is_starting_rank": true },
+        { "tier": 5, "rust_tier": "Tier5Gilded", "name": "Gilded Archivist", "min_elo": 5400, "max_elo": 5799, "prestige_multiplier": 1.16, "is_starting_rank": false },
+        { "tier": 6, "rust_tier": "Tier6Mythril", "name": "Mythril Oracle", "min_elo": 5800, "max_elo": 6199, "prestige_multiplier": 1.2, "is_starting_rank": false },
+        { "tier": 7, "rust_tier": "Tier7Sovereign", "name": "Grand Archon of the Table", "min_elo": 6200, "max_elo": null, "prestige_multiplier": 1.25, "is_starting_rank": false }
+      ],
+      "gold_payouts": {
+        "currency": "Veldris Gold (g)",
+        "anti_afk_min_seconds": 60,
+        "min_active_seconds": 480,
+        "max_active_seconds": 3300,
+        "gold_per_minute": 55,
+        "bonus_per_round_won": 125,
+        "max_bonus_rounds": 4,
+        "loser_gold": 0,
+        "default_bracket_prize_pool_gold": 1000,
+        "sample_payouts": {
+          "35_min_4_round_win_silver_5000_elo_gold": 2716,
+          "55_min_cap_4_round_win_silver_5000_elo_gold": 3948,
+          "55_min_cap_4_round_win_sovereign_6200_elo_gold": 4406
+        },
+        "economy_sanity_notes": "A 35-minute 4-round 16-player tournament championship pays 2,716g at Silver Chronicler (5000 ELO) -- roughly 6-9 tournament victories for a 15,000g-25,000g Cottage, cleanly below the 10,000g Town Banker cap per tournament while rewarding 4 straight wins."
+      }
+    },
+    {
+      "id": "LaneBattle5v5",
+      "rust_enum": "TavernGameKind::LaneBattle5v5",
+      "display_name": "War-Table of the Ten Castles (5v5 Tactical Lane Battle)",
+      "inspiration": "Dota 2 / League of Legends-inspired 5v5 lane strategy arena",
+      "format": {
+        "team_size": 5,
+        "total_players": 10,
+        "lanes": 3,
+        "objective": "Push creep waves, siege lane towers across Top/Mid/Bot lanes, secure neutral river objectives, and shatter the enemy Citadel Heart.",
+        "expected_match_minutes": "18 to 40 minutes",
+        "equalized_champion_roster": true
+      },
+      "elo_config": {
+        "separate_ladder_id": "lane_battle_5v5",
+        "starting_elo": 5000,
+        "minimum_elo_floor": 1000,
+        "k_factors": { "provisional_under_10_games": 40, "standard": 32, "high_tier_5800_plus": 24 },
+        "starting_rank_name": "Silver Commander",
+        "apex_rank_name": "Sovereign General"
+      },
+      "named_ranks": [
+        { "tier": 1, "rust_tier": "Tier1Novice", "name": "Ash Scout", "min_elo": 1000, "max_elo": 4199, "prestige_multiplier": 1.0, "is_starting_rank": false },
+        { "tier": 2, "rust_tier": "Tier2Initiate", "name": "Iron Vanguard", "min_elo": 4200, "max_elo": 4599, "prestige_multiplier": 1.04, "is_starting_rank": false },
+        { "tier": 3, "rust_tier": "Tier3Adept", "name": "Bronze Tactician", "min_elo": 4600, "max_elo": 4999, "prestige_multiplier": 1.08, "is_starting_rank": false },
+        { "tier": 4, "rust_tier": "Tier4Silver", "name": "Silver Commander", "min_elo": 5000, "max_elo": 5399, "prestige_multiplier": 1.12, "is_starting_rank": true },
+        { "tier": 5, "rust_tier": "Tier5Gilded", "name": "Golden Warlord", "min_elo": 5400, "max_elo": 5799, "prestige_multiplier": 1.16, "is_starting_rank": false },
+        { "tier": 6, "rust_tier": "Tier6Mythril", "name": "Mythril Strategos", "min_elo": 5800, "max_elo": 6199, "prestige_multiplier": 1.2, "is_starting_rank": false },
+        { "tier": 7, "rust_tier": "Tier7Sovereign", "name": "Sovereign General", "min_elo": 6200, "max_elo": null, "prestige_multiplier": 1.25, "is_starting_rank": false }
+      ],
+      "gold_payouts": {
+        "currency": "Veldris Gold (g)",
+        "anti_afk_min_seconds": 60,
+        "min_active_seconds": 600,
+        "max_active_seconds": 2700,
+        "gold_per_minute": 50,
+        "bonus_per_round_won": 60,
+        "max_bonus_rounds": 3,
+        "loser_gold": 0,
+        "sample_payouts": {
+          "25_min_win_3_lanes_silver_5000_elo_gold": 1602,
+          "30_min_win_3_lanes_silver_5000_elo_gold": 1882,
+          "45_min_cap_win_sovereign_6200_elo_gold": 3038
+        },
+        "economy_sanity_notes": "A 30-minute 5v5 victory awards 1,882g per winning player at Silver Commander (5000 ELO), funding a Militia Watch hire (500g-1,500g) and multiple days of upkeep, or ~8-14 wins toward a 15,000g-25,000g Cottage; hard 45-minute cap eliminates stalling."
+      }
+    },
+    {
+      "id": "MedievalSkirmish6v6",
+      "rust_enum": "TavernGameKind::MedievalSkirmish6v6",
+      "display_name": "Redtusk Proving Grounds (6v6 Medieval Skirmish)",
+      "inspiration": "Counter-Strike / Call of Duty-inspired tactical arena with strictly period-correct medieval weapons (zero guns)",
+      "weapon_policy": {
+        "guns_or_firearms_allowed": false,
+        "strictly_period_correct_medieval": true,
+        "permitted_weapons": [
+          "Recurve Bow",
+          "Heavy Yew Longbow",
+          "Ironhide War-Greatbow",
+          "Light Arbalest Crossbow",
+          "Heavy Siege Crossbow",
+          "Throwing Javelins & Short Spears",
+          "Braided Leather War-Sling",
+          "Buckler & Kite Shields",
+          "Steel Rondel & Twin Daggers"
+        ],
+        "camera_modes_supported": [
+          "FirstPerson",
+          "ThirdPerson"
+        ]
+      },
+      "format": {
+        "team_size": 6,
+        "total_players": 12,
+        "match_structure": "First to 7 Tactical Rounds (War-Banner Capture or Team Elimination)",
+        "expected_match_minutes": "8 to 20 minutes",
+        "equalized_medieval_arsenal": true
+      },
+      "elo_config": {
+        "separate_ladder_id": "medieval_skirmish_6v6",
+        "starting_elo": 5000,
+        "minimum_elo_floor": 1000,
+        "k_factors": { "provisional_under_10_games": 40, "standard": 32, "high_tier_5800_plus": 24 },
+        "starting_rank_name": "Silver Marksman",
+        "apex_rank_name": "Phantom Sovereign"
+      },
+      "named_ranks": [
+        { "tier": 1, "rust_tier": "Tier1Novice", "name": "Straw-Target Recruit", "min_elo": 1000, "max_elo": 4199, "prestige_multiplier": 1.0, "is_starting_rank": false },
+        { "tier": 2, "rust_tier": "Tier2Initiate", "name": "Fletcher's Hand", "min_elo": 4200, "max_elo": 4599, "prestige_multiplier": 1.04, "is_starting_rank": false },
+        { "tier": 3, "rust_tier": "Tier3Adept", "name": "Quiver-Guard", "min_elo": 4600, "max_elo": 4999, "prestige_multiplier": 1.08, "is_starting_rank": false },
+        { "tier": 4, "rust_tier": "Tier4Silver", "name": "Silver Marksman", "min_elo": 5000, "max_elo": 5399, "prestige_multiplier": 1.12, "is_starting_rank": true },
+        { "tier": 5, "rust_tier": "Tier5Gilded", "name": "Gilded Deadeye", "min_elo": 5400, "max_elo": 5799, "prestige_multiplier": 1.16, "is_starting_rank": false },
+        { "tier": 6, "rust_tier": "Tier6Mythril", "name": "Mythril Longbow", "min_elo": 5800, "max_elo": 6199, "prestige_multiplier": 1.2, "is_starting_rank": false },
+        { "tier": 7, "rust_tier": "Tier7Sovereign", "name": "Phantom Sovereign", "min_elo": 6200, "max_elo": null, "prestige_multiplier": 1.25, "is_starting_rank": false }
+      ],
+      "gold_payouts": {
+        "currency": "Veldris Gold (g)",
+        "anti_afk_min_seconds": 60,
+        "min_active_seconds": 360,
+        "max_active_seconds": 1500,
+        "gold_per_minute": 55,
+        "bonus_per_round_won": 25,
+        "max_bonus_rounds": 7,
+        "loser_gold": 0,
+        "sample_payouts": {
+          "12_min_7_round_win_silver_5000_elo_gold": 935,
+          "15_min_7_round_win_silver_5000_elo_gold": 1120,
+          "25_min_cap_7_round_win_sovereign_6200_elo_gold": 1938
+        },
+        "economy_sanity_notes": "A brisk 15-minute 6v6 victory awards 1,120g per winning player at Silver Marksman (5000 ELO), matching 5v5 Lane Battle's hourly earning pace and paying for Militia Watch guards (500g-1,500g) with a strict 25-minute anti-stall cap."
+      }
+    }
+  ]
+}

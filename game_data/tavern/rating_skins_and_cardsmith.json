@@ -1,0 +1,656 @@
+{
+  "schema_version": 1,
+  "world_name": "Fate of the Future - Veldris",
+  "system_name": "Rating-Unlocked Tavern Skins, Persistent Card Collection & Universal Cardsmith Profession",
+  "zero_pay_to_win_guarantee": true,
+  "zero_pay_to_win_policy": {
+    "strictly_enforced": true,
+    "paid_skins_allowed": false,
+    "paid_card_packs_allowed": false,
+    "paid_cardsmith_boosts_allowed": false,
+    "skins_grant_combat_stats": false,
+    "guarantee": "100% zero pay-to-win. Every 5v5 Hero skin, 6v6 medieval weapon and player skin, collectible Chronicles of Veldris card, and Cardsmith level is earned strictly through in-game ELO milestones, quests, lore books, tournaments, and crafting."
+  },
+  "elo_milestone_thresholds": [
+    {
+      "elo": 5000,
+      "rust_tier": "Tier4Silver",
+      "lane_battle_5v5_rank": "Silver Commander",
+      "skirmish_6v6_rank": "Silver Marksman"
+    },
+    {
+      "elo": 5400,
+      "rust_tier": "Tier5Gilded",
+      "lane_battle_5v5_rank": "Golden Warlord",
+      "skirmish_6v6_rank": "Gilded Deadeye"
+    },
+    {
+      "elo": 5800,
+      "rust_tier": "Tier6Mythril",
+      "lane_battle_5v5_rank": "Mythril Strategos",
+      "skirmish_6v6_rank": "Mythril Longbow"
+    },
+    {
+      "elo": 6200,
+      "rust_tier": "Tier7Sovereign",
+      "lane_battle_5v5_rank": "Sovereign General",
+      "skirmish_6v6_rank": "Phantom Sovereign"
+    }
+  ],
+  "lane_battle_5v5_hero_skins": {
+    "ladder_id": "lane_battle_5v5",
+    "rust_game_kind": "TavernGameKind::LaneBattle5v5",
+    "display_name": "War-Table of the Ten Castles (5v5 Tactical Lane Battle)",
+    "equalized_hero_roster": true,
+    "stat_bonus": "None (Purely Cosmetic)",
+    "unlock_rule": "Unlocked permanently on the account/character upon reaching or exceeding the required Chess ELO milestone on the isolated lane_battle_5v5 ladder.",
+    "skins": [
+      {
+        "skin_id": "hero_skin_5v5_5000_silver_bastion",
+        "name": "Silvercrest Bulwark",
+        "hero_archetype": "Alderwatch Siege-Knight (Tank)",
+        "required_elo": 5000,
+        "required_tier": "Tier4Silver",
+        "required_rank_name": "Silver Commander",
+        "visual_theme": "Burnished Valenford silver-washed plate over blue-slate tabard with lion-crest pauldrons and heraldic tower shield.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "hero_skin_5v5_5000_silver_tidecaller",
+        "name": "Silverglade Aqueduct Weaver",
+        "hero_archetype": "Aelari Hydromancer (Mage)",
+        "required_elo": 5000,
+        "required_tier": "Tier4Silver",
+        "required_rank_name": "Silver Commander",
+        "visual_theme": "Rippling pearl-and-cobalt silk mantle trimmed with carved silver aqueduct filigree and a crystal-crowned ash staff.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "hero_skin_5v5_5000_silver_starbow",
+        "name": "Highspire Horizon Ranger",
+        "hero_archetype": "Starbow Sentinel (Marksman)",
+        "required_elo": 5000,
+        "required_tier": "Tier4Silver",
+        "required_rank_name": "Silver Commander",
+        "visual_theme": "Stitched forest-green leather brigandine, silver-riveted quiver, and hooded wool travelling cloak.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "hero_skin_5v5_5400_gilded_warlord",
+        "name": "Gilded Sunvault Champion",
+        "hero_archetype": "Solmere Solar Paladin (Frontline Support)",
+        "required_elo": 5400,
+        "required_tier": "Tier5Gilded",
+        "required_rank_name": "Golden Warlord",
+        "visual_theme": "Sun-gilt bronze scale mail, ochre desert-silk sash, and radiant sun-arch halo crest on helm and greatsword.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "hero_skin_5v5_5400_gilded_pyre",
+        "name": "Ember-Crown Cinderblade",
+        "hero_archetype": "Malakor Hex-Knight (Bruiser)",
+        "required_elo": 5400,
+        "required_tier": "Tier5Gilded",
+        "required_rank_name": "Golden Warlord",
+        "visual_theme": "Charred obsidian cuirass inlaid with molten gold filigree, horned brass visor, and glowing brazier-hilt blade.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "hero_skin_5v5_5400_gilded_dancer",
+        "name": "Gilded Gale Shadow-Dancer",
+        "hero_archetype": "Vael'Dusk Twin-Blade (Assassin)",
+        "required_elo": 5400,
+        "required_tier": "Tier5Gilded",
+        "required_rank_name": "Golden Warlord",
+        "visual_theme": "Midnight-indigo silk wraps laced with gold thread, crescent mask, and twin storm-etched curved sabers.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "hero_skin_5v5_5800_mythril_runeforged",
+        "name": "Mythril Thane of Ironhollow",
+        "hero_archetype": "Stonekin Siege-Warden (Tank)",
+        "required_elo": 5800,
+        "required_tier": "Tier6Mythril",
+        "required_rank_name": "Mythril Strategos",
+        "visual_theme": "Gleaming pale-blue Durnwick mythril plate etched with glowing alpine runes and an ancestral horned war-hammer.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "hero_skin_5v5_5800_mythril_tempest",
+        "name": "Mythril Arch-Tempest",
+        "hero_archetype": "Nyxspire Gale-Howler (Mage)",
+        "required_elo": 5800,
+        "required_tier": "Tier6Mythril",
+        "required_rank_name": "Mythril Strategos",
+        "visual_theme": "Floating mythril-wire storm mantle, pale-comet lightning crown, and wind-wreathed obsidian focus rod.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "hero_skin_5v5_5800_mythril_ravager",
+        "name": "Mythril-String Greatbow Ravager",
+        "hero_archetype": "Grimnar War-Archer (Ranged DPS)",
+        "required_elo": 5800,
+        "required_tier": "Tier6Mythril",
+        "required_rank_name": "Mythril Strategos",
+        "visual_theme": "Trophy-ribbed darksteel shoulder guards, frost-wolf pelt mantle, and a towering mythril-laminated horn greatbow.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "hero_skin_5v5_6200_sovereign_vaelor",
+        "name": "Sovereign Regent of the Ten Castles",
+        "hero_archetype": "Alderwatch Siege-Knight (Tank)",
+        "required_elo": 6200,
+        "required_tier": "Tier7Sovereign",
+        "required_rank_name": "Sovereign General",
+        "visual_theme": "Royal white-gold and starlight-steel sovereign armor bearing all ten castle sigils, flowing crimson cape, and radiant crown helm.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "hero_skin_5v5_6200_sovereign_deathless",
+        "name": "Sovereign Dread-Monarch",
+        "hero_archetype": "Graveborn Barrow-Lord (Warlock/Necromancer)",
+        "required_elo": 6200,
+        "required_tier": "Tier7Sovereign",
+        "required_rank_name": "Sovereign General",
+        "visual_theme": "Cathedral-gothic black mythril vestments, spectral crown of Grimhollow mist, and soul-lantern greaves.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "hero_skin_5v5_6200_sovereign_wyrmcrest",
+        "name": "Sovereign Elder-Scale Invoker",
+        "hero_archetype": "Draken Dragon-Knight (Hybrid Vanguard)",
+        "required_elo": 6200,
+        "required_tier": "Tier7Sovereign",
+        "required_rank_name": "Sovereign General",
+        "visual_theme": "Iridescent crimson-and-platinum dragonscale armor forged in Cinderfall heat with ceremonial ember wings on cloak.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      }
+    ]
+  },
+  "skirmish_6v6_weapon_and_player_skins": {
+    "ladder_id": "medieval_skirmish_6v6",
+    "rust_game_kind": "TavernGameKind::MedievalSkirmish6v6",
+    "display_name": "Redtusk Proving Grounds (6v6 Medieval Skirmish)",
+    "guns_or_firearms_allowed": false,
+    "strictly_period_correct_medieval": true,
+    "equalized_medieval_arsenal": true,
+    "stat_bonus": "None (Purely Cosmetic)",
+    "unlock_rule": "Unlocked permanently on the account/character upon reaching or exceeding the required Chess ELO milestone on the isolated medieval_skirmish_6v6 ladder.",
+    "weapon_skins": [
+      {
+        "skin_id": "wep_skin_6v6_5000_silver_longbow",
+        "name": "Silver-Fletched Valen Longbow",
+        "weapon_category": "Longbow",
+        "permitted_base_weapon": "Heavy Yew Longbow",
+        "required_elo": 5000,
+        "required_tier": "Tier4Silver",
+        "required_rank_name": "Silver Marksman",
+        "visual_theme": "Polished mountain-yew staves capped with silver horn nocks, braided linen grip, and crisp white-grey goose-feathered arrows.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "wep_skin_6v6_5000_silver_crossbow",
+        "name": "Durnwick Steel-Prod Arbalest",
+        "weapon_category": "Crossbow",
+        "permitted_base_weapon": "Light Arbalest Crossbow",
+        "required_elo": 5000,
+        "required_tier": "Tier4Silver",
+        "required_rank_name": "Silver Marksman",
+        "visual_theme": "Seasoned oak tiller inlaid with brushed silver studs, forged steel stirrup, and iron-tipped quarrels.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "wep_skin_6v6_5000_silver_daggers",
+        "name": "Alderwatch Silver-Guard Twin Daggers",
+        "weapon_category": "Twin Daggers",
+        "permitted_base_weapon": "Steel Rondel & Twin Daggers",
+        "required_elo": 5000,
+        "required_tier": "Tier4Silver",
+        "required_rank_name": "Silver Marksman",
+        "visual_theme": "Matched slender rondel daggers with silver disk guards, wire-wrapped handles, and etched leaf-scrolls on the fuller.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "wep_skin_6v6_5400_gilded_javelin",
+        "name": "Solmere Sun-Brass Throwing Javelins",
+        "weapon_category": "Javelin",
+        "permitted_base_weapon": "Throwing Javelins & Short Spears",
+        "required_elo": 5400,
+        "required_tier": "Tier5Gilded",
+        "required_rank_name": "Gilded Deadeye",
+        "visual_theme": "Straight ash shafts bound in crimson cord with sun-gilt bronze leaf blades and balanced brass counter-ferrules.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "wep_skin_6v6_5400_gilded_buckler",
+        "name": "Gilded Sun-Boss Duelist Buckler",
+        "weapon_category": "Buckler",
+        "permitted_base_weapon": "Buckler & Kite Shields",
+        "required_elo": 5400,
+        "required_tier": "Tier5Gilded",
+        "required_rank_name": "Gilded Deadeye",
+        "visual_theme": "Fluted steel buckler rimmed in hammered gold-brass with a roaring lion-sun central boss.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "wep_skin_6v6_5400_gilded_crossbow",
+        "name": "Gilded Siege-Windlass Crossbow",
+        "weapon_category": "Crossbow",
+        "permitted_base_weapon": "Heavy Siege Crossbow",
+        "required_elo": 5400,
+        "required_tier": "Tier5Gilded",
+        "required_rank_name": "Gilded Deadeye",
+        "visual_theme": "Carved walnut-and-bone stock reinforced with gilded brass cranequin gears and heavy broadhead bolts.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "wep_skin_6v6_5800_mythril_longbow",
+        "name": "Mythril-Limbed Starbow",
+        "weapon_category": "Longbow",
+        "permitted_base_weapon": "Heavy Yew Longbow",
+        "required_elo": 5800,
+        "required_tier": "Tier6Mythril",
+        "required_rank_name": "Mythril Longbow",
+        "visual_theme": "Ancient silver-ash and mythril-inlaid recurve-tipped longbow with shimmering Lyrhaven sight-thread bowstring.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "wep_skin_6v6_5800_mythril_daggers",
+        "name": "Nyxspire Crescent Twin Daggers",
+        "weapon_category": "Twin Daggers",
+        "permitted_base_weapon": "Steel Rondel & Twin Daggers",
+        "required_elo": 5800,
+        "required_tier": "Tier6Mythril",
+        "required_rank_name": "Mythril Longbow",
+        "visual_theme": "Darkened mythril-folded stiletto blades etched with moon-silver veins and shadow-leather wrapped hilts.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "wep_skin_6v6_6200_sovereign_greatbow",
+        "name": "Phantom Sovereign Ironwood War-Greatbow",
+        "weapon_category": "Longbow",
+        "permitted_base_weapon": "Ironhide War-Greatbow",
+        "required_elo": 6200,
+        "required_tier": "Tier7Sovereign",
+        "required_rank_name": "Phantom Sovereign",
+        "visual_theme": "Towering 30-pace Ancient Ironwood heart-stave shod in pale mythril dragon-horns firing whistling bodkin shafts.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "wep_skin_6v6_6200_sovereign_javelin_buckler",
+        "name": "Sovereign Redtusk Spear & Buckler Set",
+        "weapon_category": "Javelin",
+        "permitted_base_weapon": "Throwing Javelins & Short Spears",
+        "required_elo": 6200,
+        "required_tier": "Tier7Sovereign",
+        "required_rank_name": "Phantom Sovereign",
+        "visual_theme": "Obsidian-darkened mythril spearhead javelins paired with a notched heraldic ironwood buckler bearing twin tusk reliefs.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      }
+    ],
+    "player_skins": [
+      {
+        "skin_id": "player_skin_6v6_5000_silver_ranger",
+        "name": "Silver Marksman's Gambeson & Hood",
+        "required_elo": 5000,
+        "required_tier": "Tier4Silver",
+        "required_rank_name": "Silver Marksman",
+        "visual_theme": "Quilted slate-grey gambeson, boiled-leather archer bracer, silver-buckled belt quiver, and weathered green wool hood.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "player_skin_6v6_5000_silver_crossbowman",
+        "name": "Highspire Pavilion Crossbowman",
+        "required_elo": 5000,
+        "required_tier": "Tier4Silver",
+        "required_rank_name": "Silver Marksman",
+        "visual_theme": "Kettle-helm with brushed silver rim, mail hauberk collar, padded coat-of-plates, and side-slung bolt case.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "player_skin_6v6_5400_gilded_deadeye",
+        "name": "Gilded Deadeye Stalker Coat",
+        "required_elo": 5400,
+        "required_tier": "Tier5Gilded",
+        "required_rank_name": "Gilded Deadeye",
+        "visual_theme": "Oiled stag-leather coat trimmed in gold brass rivets, feathered broad-brimmed scout hat, and cross-chest throwing-knife bandolier.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "player_skin_6v6_5400_gilded_skirmisher",
+        "name": "Oakhaven Borderland Lancier",
+        "required_elo": 5400,
+        "required_tier": "Tier5Gilded",
+        "required_rank_name": "Gilded Deadeye",
+        "visual_theme": "Amber-plains lamellar vest over linen tunic, brass-studded greaves, and twin javelin back-harness.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "player_skin_6v6_5800_mythril_warden",
+        "name": "Mythril Longbow Mist-Cloak",
+        "required_elo": 5800,
+        "required_tier": "Tier6Mythril",
+        "required_rank_name": "Mythril Longbow",
+        "visual_theme": "Elowen mist-woven mottled cloak clasped with mythril leaves, articulated scale vambraces, and open-faced ranger sallet.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "player_skin_6v6_5800_mythril_duelist",
+        "name": "Nyxspire Shadow-Weave Skirmisher",
+        "required_elo": 5800,
+        "required_tier": "Tier6Mythril",
+        "required_rank_name": "Mythril Longbow",
+        "visual_theme": "Whisper-quiet shadow-weave jerkin, mythril chain-mesh hood, and twin hip-scabbards for rondel daggers.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "player_skin_6v6_6200_phantom_sovereign",
+        "name": "Phantom Sovereign of Redtusk",
+        "required_elo": 6200,
+        "required_tier": "Tier7Sovereign",
+        "required_rank_name": "Phantom Sovereign",
+        "visual_theme": "Regal charcoal-and-mythril brigandine, carved bone half-mask, fur-trimmed sovereign shoulder cloak, and gilded trophy spurs.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      },
+      {
+        "skin_id": "player_skin_6v6_6200_sovereign_arbalester",
+        "name": "Ironhollow Grand Arbalester",
+        "required_elo": 6200,
+        "required_tier": "Tier7Sovereign",
+        "required_rank_name": "Phantom Sovereign",
+        "visual_theme": "Ornate fluted darksteel half-plate over crimson velvet gambeson, crowned gothic sallet, and masterwork windlass belt.",
+        "stat_bonus": "None (Purely Cosmetic)"
+      }
+    ]
+  },
+  "card_collection_and_cardsmith": {
+    "game_title": "Chronicles of Veldris",
+    "ladder_id": "card_tournament",
+    "rust_game_kind": "TavernGameKind::CardTournament",
+    "reference_card_catalog": "game_data/tavern/chronicles_cards.json",
+    "persistent_collection": {
+      "persistent_per_character_ledger": true,
+      "zero_paid_card_packs": true,
+      "starter_unlock_rule": "Speaking with any Safe-Zone Tavern Innkeeper NPC (e.g., Innkeeper Bren at The Gilded Stag Tavern) teaches the rules and binds the Starter Tavern Deck directly into the player's persistent CardCollection.",
+      "acquisition_channels": [
+        {
+          "channel": "Starter Tavern Deck",
+          "details": "Granted free upon organic NPC discovery in Valenford, Durnwick, Elowen Reach, or Solmere."
+        },
+        {
+          "channel": "Town Quest & Rival Victories",
+          "details": "Handcrafted regional quests and named Tavern Rival matches award specific new cards into your persistent ledger."
+        },
+        {
+          "channel": "Collectible Lore Book Discoveries",
+          "details": "Reading key multi-page Lore Books across libraries, ruins, and estates unlocks thematic lore cards and LoreHero legends."
+        },
+        {
+          "channel": "16-Player Tournament Placements",
+          "details": "Top-8, Top-4, Finalist, and Champion runs in on-demand 16-player single-elimination brackets unlock rare and mythic prestige cards."
+        },
+        {
+          "channel": "Universal Cardsmith Crafting",
+          "details": "Any player wearing CardsmithApron and wielding InscribingQuill can craft specific missing cards at a Scriptorium or Guild Press once they meet the card's effectiveness level gate."
+        }
+      ],
+      "duplicate_and_salvage_rules": {
+        "max_usable_copies_standard": 2,
+        "max_usable_copies_lore_hero": 1,
+        "surplus_copy_rule": "Cards acquired beyond the usable copy cap (or crafted by Cardsmiths for trade) remain as physical inscribed card items that can be traded player-to-player for Veldris Gold or salvaged at a Vellum Press into Runed Vellum and Luminous Ink for Cardsmith crafting."
+      }
+    },
+    "custom_deck_building": {
+      "must_own_all_cards_in_collection": true,
+      "deck_size_min": 20,
+      "deck_size_standard": 30,
+      "tournament_required_deck_size": 30,
+      "max_copies_standard_card": 2,
+      "max_copies_lore_hero_card": 1,
+      "max_saved_custom_decks": 10,
+      "school_mixing_allowed": true,
+      "allowed_schools": [
+        "Water",
+        "Wind",
+        "Fire",
+        "Light",
+        "Dark",
+        "Martial",
+        "LoreHero"
+      ],
+      "queue_validation_rule": "Players build, name, and save custom decks strictly from owned cards in their persistent CardCollection. Entering a 16-player CardTournament queue validates exact 30-card legality (<= 2 copies per standard card, <= 1 copy per LoreHero card, and owned_quantity >= deck_quantity for every card)."
+    },
+    "cardsmith_profession": {
+      "profession_id": "Cardsmith",
+      "display_name": "Cardsmith (Chronicle Scribe & Card Illuminator)",
+      "category": "Crafting",
+      "race_agnostic": true,
+      "open_to_all_races": "All 9 playable races (Valen, Aelari, Khazrun, Grimnar, Draken, Brackenfolk, Vael'Dusk, Malakor, Veyl-Undying).",
+      "counts_toward_job_cap": "No artificial profession cap; any character may master Cardsmith alongside Mining, Lumberjack, Blacksmithing, Skinning, Leatherworking, and Weaving.",
+      "required_uniform_enum": "CardsmithApron",
+      "required_uniform_name": "Cardsmith's Ink-Stained Apron (Fine Calfskin Smock, Quill-Sleeve & Brass Clasp)",
+      "required_tool_enum": "InscribingQuill",
+      "required_tool_name": "Runed Inscribing Quill & Brass Vellum Press",
+      "stations": [
+        "Tavern Scriptorium Desk (Valenford, Durnwick, Elowen Reach, Solmere)",
+        "Player House Study Desk",
+        "Guild Hall Library Vellum Press"
+      ],
+      "pvp_defense_penalty_active": true,
+      "incoming_damage_multiplier": 1.35,
+      "combat_uniform_swap_seconds": 3.0,
+      "pvp_note": "Equipping CardsmithApron outside CombatArmor follows the standard Last Kingdom uniform rule (vuln_mult = 1.35, 3.0s swap timer), encouraging safe-zone tavern scriptoriums or guarded Guild Hall libraries.",
+      "level_gates_by_card_effectiveness": [
+        {
+          "effectiveness_tier": "Common",
+          "required_cardsmith_level": 1,
+          "max_copies_per_deck": 2,
+          "power_profile": "Foundation 1-2 mana units and starter spells with single core keywords (Ward, Haste, Taunt, Lifesteal).",
+          "sample_cards": [
+            "water_01_silverglade_springling",
+            "fire_01_cinder_spark",
+            "martial_01_brackenfolk_shieldbearer"
+          ]
+        },
+        {
+          "effectiveness_tier": "Uncommon",
+          "required_cardsmith_level": 20,
+          "max_copies_per_deck": 2,
+          "power_profile": "Tactical 2-4 mana synergy units and multi-target spells bridging school combos.",
+          "sample_cards": [
+            "martial_02_valen_crown_marksman",
+            "wind_03_tempest_arc",
+            "light_03_aelari_blade_cantor"
+          ]
+        },
+        {
+          "effectiveness_tier": "Rare",
+          "required_cardsmith_level": 45,
+          "max_copies_per_deck": 2,
+          "power_profile": "High-impact 4-6 mana specialist units with dual keywords or board-tempo battlecries.",
+          "sample_cards": [
+            "fire_03_brimstone_stalker",
+            "dark_03_barrow_hunter",
+            "water_04_mirrorwater_tideweaver",
+            "martial_04_disguised_estate_guard"
+          ]
+        },
+        {
+          "effectiveness_tier": "Epic",
+          "required_cardsmith_level": 70,
+          "max_copies_per_deck": 2,
+          "power_profile": "Match-defining 6-8 mana siege engines, ward-stripping tempests, and sanctuary spells.",
+          "sample_cards": [
+            "light_05_concord_sanctuary",
+            "martial_07_ironhollow_siege_ram",
+            "wind_05_pale_comet_squall",
+            "fire_05_caldera_eruption"
+          ]
+        },
+        {
+          "effectiveness_tier": "Mythic/LoreHero",
+          "required_cardsmith_level": 90,
+          "max_copies_per_deck": 1,
+          "power_profile": "Apex named historical Legends of Veldris (LoreHero school, strictly limited to 1 copy per deck).",
+          "sample_cards": [
+            "hero_01_pippin_bramble",
+            "hero_04_thane_durgan_ironbrow",
+            "hero_07_king_veyl_deathless",
+            "hero_08_lord_vaelor"
+          ]
+        }
+      ],
+      "sample_recipes": [
+        {
+          "recipe_id": "cardsmith_ink_and_vellum_starter",
+          "name": "Prepare Scribe's Vellum & Charcoal Ink",
+          "output_item": "Runed Vellum Sheet",
+          "effectiveness_tier": "Common",
+          "required_cardsmith_level": 1,
+          "required_uniform": "CardsmithApron",
+          "required_tool": "InscribingQuill",
+          "station": "Tavern Scriptorium Desk",
+          "ingredients": [
+            { "item": "Unbleached Flax Linen", "quantity": 2 },
+            { "item": "Rough Boar & Wolf Hide", "quantity": 1 },
+            { "item": "Pine Timber Log", "quantity": 1 }
+          ],
+          "craft_time_seconds": 8,
+          "output_quantity": 2,
+          "notes": "Base parchment stock linking Weaving, Skinning, and Lumberjack timber charcoal into Cardsmithing."
+        },
+        {
+          "recipe_id": "cardsmith_common_springling",
+          "name": "Inscribe Card: Silverglade Springling",
+          "output_card_id": "water_01_silverglade_springling",
+          "effectiveness_tier": "Common",
+          "required_cardsmith_level": 1,
+          "required_uniform": "CardsmithApron",
+          "required_tool": "InscribingQuill",
+          "station": "Tavern Scriptorium Desk",
+          "ingredients": [
+            { "item": "Runed Vellum Sheet", "quantity": 1 },
+            { "item": "Spring-Water Indigo Pigment", "quantity": 1 }
+          ],
+          "craft_time_seconds": 10,
+          "output_quantity": 1,
+          "adds_to_persistent_collection": true
+        },
+        {
+          "recipe_id": "cardsmith_common_cinder_spark",
+          "name": "Inscribe Card: Hearth-Ember Spark",
+          "output_card_id": "fire_01_cinder_spark",
+          "effectiveness_tier": "Common",
+          "required_cardsmith_level": 1,
+          "required_uniform": "CardsmithApron",
+          "required_tool": "InscribingQuill",
+          "station": "Tavern Scriptorium Desk",
+          "ingredients": [
+            { "item": "Runed Vellum Sheet", "quantity": 1 },
+            { "item": "Cinder-Ash Vermilion Ink", "quantity": 1 }
+          ],
+          "craft_time_seconds": 10,
+          "output_quantity": 1,
+          "adds_to_persistent_collection": true
+        },
+        {
+          "recipe_id": "cardsmith_uncommon_blade_cantor",
+          "name": "Illuminate Card: Aelari Blade-Cantor",
+          "output_card_id": "light_03_aelari_blade_cantor",
+          "effectiveness_tier": "Uncommon",
+          "required_cardsmith_level": 20,
+          "required_uniform": "CardsmithApron",
+          "required_tool": "InscribingQuill",
+          "station": "Tavern Scriptorium Desk",
+          "ingredients": [
+            { "item": "Runed Vellum Sheet", "quantity": 2 },
+            { "item": "Supple Plains-Stag Leather", "quantity": 1 },
+            { "item": "Highland Spun Wool & Waxed Canvas", "quantity": 2 },
+            { "item": "Silver-Leaf Dust", "quantity": 1 }
+          ],
+          "craft_time_seconds": 16,
+          "output_quantity": 1,
+          "adds_to_persistent_collection": true
+        },
+        {
+          "recipe_id": "cardsmith_uncommon_tempest_arc",
+          "name": "Illuminate Card: Tempest Arc",
+          "output_card_id": "wind_03_tempest_arc",
+          "effectiveness_tier": "Uncommon",
+          "required_cardsmith_level": 20,
+          "required_uniform": "CardsmithApron",
+          "required_tool": "InscribingQuill",
+          "station": "Tavern Scriptorium Desk",
+          "ingredients": [
+            { "item": "Runed Vellum Sheet", "quantity": 2 },
+            { "item": "Copper & Rough Iron Ore", "quantity": 2 },
+            { "item": "Storm-Quill Azure Ink", "quantity": 2 }
+          ],
+          "craft_time_seconds": 16,
+          "output_quantity": 1,
+          "adds_to_persistent_collection": true
+        },
+        {
+          "recipe_id": "cardsmith_rare_mirrorwater_tideweaver",
+          "name": "Engrave Card: Mirrorwater Tideweaver",
+          "output_card_id": "water_04_mirrorwater_tideweaver",
+          "effectiveness_tier": "Rare",
+          "required_cardsmith_level": 45,
+          "required_uniform": "CardsmithApron",
+          "required_tool": "InscribingQuill",
+          "station": "Town Scribe Bench",
+          "ingredients": [
+            { "item": "Runed Vellum Sheet", "quantity": 3 },
+            { "item": "Silverglade & Solmere Sun-Silk", "quantity": 2 },
+            { "item": "Alpine Silver & Darksteel Ore", "quantity": 2 },
+            { "item": "Spring-Water Indigo Pigment", "quantity": 3 }
+          ],
+          "craft_time_seconds": 28,
+          "output_quantity": 1,
+          "adds_to_persistent_collection": true
+        },
+        {
+          "recipe_id": "cardsmith_epic_ironhollow_siege_ram",
+          "name": "Gild Card: Ironhollow Timber-Steel Ram",
+          "output_card_id": "martial_07_ironhollow_siege_ram",
+          "effectiveness_tier": "Epic",
+          "required_cardsmith_level": 70,
+          "required_uniform": "CardsmithApron",
+          "required_tool": "InscribingQuill",
+          "station": "Guild Hall Library Vellum Press",
+          "ingredients": [
+            { "item": "Runed Vellum Sheet", "quantity": 5 },
+            { "item": "Ancient Ironwood Heart-Log", "quantity": 2 },
+            { "item": "Mithril Steel Ingot", "quantity": 2 },
+            { "item": "Dusk-Stalker Shadow Hide", "quantity": 2 },
+            { "item": "Solmere Gold-Leaf Ink", "quantity": 3 }
+          ],
+          "craft_time_seconds": 45,
+          "output_quantity": 1,
+          "adds_to_persistent_collection": true
+        },
+        {
+          "recipe_id": "cardsmith_mythic_lord_vaelor",
+          "name": "Master-Chronicle: Lord Vaelor the First Smith",
+          "output_card_id": "hero_08_lord_vaelor",
+          "effectiveness_tier": "Mythic/LoreHero",
+          "required_cardsmith_level": 90,
+          "required_uniform": "CardsmithApron",
+          "required_tool": "InscribingQuill",
+          "station": "Guild Hall Library Vellum Press",
+          "ingredients": [
+            { "item": "Runed Vellum Sheet", "quantity": 8 },
+            { "item": "Nyxspire Shadow-Weave & Lyrhaven Sight-Thread", "quantity": 4 },
+            { "item": "Mithril Steel Ingot", "quantity": 4 },
+            { "item": "Wyrmscale-Toughened Great-Pelt", "quantity": 2 },
+            { "item": "Solmere Gold-Leaf Ink", "quantity": 5 }
+          ],
+          "craft_time_seconds": 75,
+          "output_quantity": 1,
+          "adds_to_persistent_collection": true,
+          "notes": "Requires Cardsmith Lv 90. Mythic/LoreHero cards are capped at 1 copy per 30-card tournament deck."
+        }
+      ]
+    }
+  }
+}

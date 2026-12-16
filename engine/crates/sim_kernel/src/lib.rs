@@ -1099,4 +1099,51 @@ mod tests {
         let castles_json: serde_json::Value = serde_json::from_str(&castles_raw).expect("parse ten castles manifest");
         assert!(castles_json.is_object());
     }
+
+    #[test]
+    fn volume_03_eight_books_and_elo_skins_cardsmith_manifests_validate() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..")
+            .join("game_data");
+
+        // 1. Validate all 8 Volume 03 Lore Books (#39-#46) strictly >= 10 pages & pure ASCII
+        let vol3_dir = root.join("books").join("volume_03");
+        let mut book_files: Vec<_> = std::fs::read_dir(&vol3_dir)
+            .expect("read game_data/books/volume_03")
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
+            .collect();
+        book_files.sort();
+        assert_eq!(book_files.len(), 8, "volume_03 must contain 8 books (#39-#46)");
+
+        let mut seen_ids = std::collections::HashSet::new();
+        for path in book_files {
+            let raw = std::fs::read_to_string(&path).expect("read volume_03 book");
+            assert!(raw.is_ascii(), "{:?} must be pure ASCII", path);
+            let book: LoreBook = serde_json::from_str(&raw).expect("parse volume_03 LoreBook");
+            assert!(seen_ids.insert(book.id.clone()), "Duplicate book id {}", book.id);
+            assert!(
+                book.pages.len() >= 10,
+                "Volume 03 book '{}' must have >= 10 pages (found {})",
+                book.id,
+                book.pages.len()
+            );
+        }
+
+        // 2. Validate Tavern ELO, Rating Skins & Cardsmith, and Crafting manifests (pure ASCII)
+        for rel in [
+            ("tavern", "elo_rankings_and_rewards.json"),
+            ("tavern", "rating_skins_and_cardsmith.json"),
+            ("crafting", "professions_and_recipes.json"),
+        ] {
+            let raw = std::fs::read_to_string(root.join(rel.0).join(rel.1))
+                .expect("read game_data manifest");
+            assert!(raw.is_ascii(), "{}/{} must be pure ASCII", rel.0, rel.1);
+            let parsed: serde_json::Value = serde_json::from_str(&raw).expect("parse manifest JSON");
+            assert!(parsed.is_object());
+        }
+    }
 }

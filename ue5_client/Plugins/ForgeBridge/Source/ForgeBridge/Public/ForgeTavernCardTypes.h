@@ -86,6 +86,14 @@ struct FORGEBRIDGE_API FForgeTournamentMatch
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Tavern|Tournament")
 	bool bIsComplete = false;
+
+	/** Optional Chess ELO snapshot for Player A (defaults to starting ELO 5000). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Tavern|Tournament", meta = (ClampMin = "100"))
+	int32 PlayerAElo = 5000;
+
+	/** Optional Chess ELO snapshot for Player B (defaults to starting ELO 5000). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Tavern|Tournament", meta = (ClampMin = "100"))
+	int32 PlayerBElo = 5000;
 };
 
 /** Full 16-player, 4-round single-elimination tavern tournament bracket snapshot. */
@@ -133,6 +141,14 @@ struct FORGEBRIDGE_API FForgeTournamentStatus
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Tavern|Tournament")
 	TArray<FForgeTournamentMatch> Matches;
+
+	/** Mean Chess ELO across tournament entrants (defaults to starting ELO 5000). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Tavern|Tournament", meta = (ClampMin = "100"))
+	int32 AverageEntrantElo = 5000;
+
+	/** Active tournament duration in seconds for time-calibrated payout previews. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Tavern|Tournament", meta = (ClampMin = "0.0"))
+	float ElapsedSeconds = 0.0f;
 };
 
 /**
@@ -173,4 +189,11 @@ public:
 	 */
 	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Tavern|Economy")
 	static int64 ComputePatronTaxGold(int64 SalePrice, float TaxRatePercent);
+
+	/**
+	 * Split a tournament gold prize pool matching Rust `tavern_games::tournament` exact 70% / 30%
+	 * integer division (`RunnerUp = floor(Total * 30 / 100)`, `Champion = Total - RunnerUp`).
+	 */
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Tavern|Economy")
+	static void ComputeTournamentSplitGold(int64 TotalPrizePool, int64& OutChampionGold, int64& OutRunnerUpGold);
 };
