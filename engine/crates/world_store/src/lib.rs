@@ -1,24 +1,53 @@
-//! Zero-tick-stall persistence and lock-free distributed per-zone actors for
-//! **Fate of the Future (World of Veldris)**.
+//! Zero-tick-stall Two-Class WAL persistence, crash-safe cross-zone handoffs, and
+//! lock-free distributed zone + domain actors for **Fate of the Future (World of Veldris)**.
 //!
-//! - [`wal`]: Crash-safe async write-behind NDJSON WAL (`WriteAheadStore`) with
-//!   FNV-1a checksums, atomic snapshot compaction, and torn-tail recovery (`recover_from_dir`).
+//! - [`wal`]: Two-Class WAL (`PersistClass::Checkpointed` vs `PersistClass::DurablyCommitted`),
+//!   account-scoped idempotency ledger (`op_id` + payload hash), consistent-cut snapshots
+//!   (`ConsistentCutSnapshot` anchored to `wal_seq`), FNV-1a checksums, and torn-tail recovery.
+//! - [`handoff`]: Minimal crash-safe cross-zone handoff state machine (`HandoffCoordinator`)
+//!   with 64-slot bounded destination staging pools, `±5 m` signed border hysteresis + 2s
+//!   cooldown, epoch fencing, and WAL-backed Commit/Abort mutual exclusion.
+//! - [`domains`]: 4 independent domain actors (`EconomyActor`, `CastleGuildActor`,
+//!   `CompetitiveActor`, `HousingEstatesActor`) orchestrated via lock-free [`RealmDomainHub`].
 //! - [`actor`]: Lock-free per-zone Tokio actors (`ZoneActorHub`) communicating over
 //!   bounded `mpsc::Sender<ZoneCommand>` channels with atomic rollback-safe border handoffs.
 
 pub mod actor;
+pub mod domains;
+pub mod handoff;
 pub mod wal;
 
 pub use actor::{
     ZoneActorError, ZoneActorHub, ZoneCommand, ZoneHubConfig, ZonePlayerState,
     ZonePopulationSnapshot, DEFAULT_ZONE_CHANNEL_CAPACITY,
 };
+pub use domains::{
+    compute_patron_castle_tax, AllianceRecord, AuctionListing, AuctionListingReceipt,
+    AuctionSettlementReceipt, CastleBeneficiaryState, CastleDomainRecord, CastleGuildActor,
+    CastleGuildCommand, CompetitiveActor, CompetitiveCommand, CustodyItem, DomainError,
+    EconomyActor, EconomyCommand, EconomyStats, EstateDomainRecord, GuardTier, GuildRecord,
+    HiddenTierGuard, HousingEstatesActor, HousingEstatesCommand, OlympiadBoutReport,
+    OlympiadContenderRecord, PublicGuardView, RealmDomainConfig, RealmDomainHub,
+    SiegeFlipOutcome, TavernMatchEloReport, TavernPlayerRating, TownBankerAccount,
+    DEFAULT_DOMAIN_CHANNEL_CAPACITY, MAX_CASTLE_TAX_RATE_PERCENT, OLYMPIAD_MIN_LEVEL,
+    OLYMPIAD_MIN_WINS_FOR_HERO, OLYMPIAD_STARTING_POINTS, RATING_SKIN_MILESTONES,
+    TAVERN_STARTING_ELO, TOWN_BANKER_GOLD_CAP, TOWN_BANKER_SLOT_CAP,
+};
+pub use handoff::{
+    evaluate_border_hysteresis, freeze_zone_player, thaw_zone_player, BorderHysteresisDecision,
+    HandoffCoordinator, HandoffError, HandoffRecoverySummary, HandoffState, PlayerHandoffRecord,
+    HANDOFF_COOLDOWN_MS, HANDOFF_ENTER_DISTANCE_M, MAX_INFLIGHT_HANDOFFS_PER_ZONE,
+};
 pub use wal::{
-    compute_crc32_fnv, recover_from_dir, CastleOwnershipRecord, CheckpointReport,
-    EstateSafeRecord, PersistMutation, PlayerProgressRecord, PlayerStatsSnapshot, RecoveryReport,
-    TavernEloRecord, WalError, WalMetrics, WalMetricsSnapshot, WalRecord, WorldSnapshot,
-    WriteAheadConfig, WriteAheadStore, ZoneId, DEFAULT_WAL_CHANNEL_CAPACITY, SNAPSHOT_FILE_NAME,
-    SNAPSHOT_TMP_FILE_NAME, WAL_FILE_NAME,
+    compute_crc32_fnv, compute_payload_hash_fnv64, hash_serializable_payload, recover_from_dir,
+    AuctionListingRecord, CastleBeneficiaryRecord, CastleOwnershipRecord, CheckpointReport,
+    ConsistentCutSnapshot, DurableCommitAck, EstateSafeRecord, FrozenPlayerSnapshot,
+    IdempotencyEntry, IdempotencyLedger, IdempotencyLookup, IdempotencyStamp, ItemCustodyOwner,
+    ItemCustodyRecord, PersistClass, PersistMutation, PlayerProgressRecord, PlayerStatsSnapshot,
+    RecoveryReport, TavernEloRecord, TransferJournalRecord, TransferJournalStatus, WalError,
+    WalMetrics, WalMetricsSnapshot, WalRecord, WorldSnapshot, WriteAheadConfig, WriteAheadStore,
+    ZoneId, DEFAULT_WAL_CHANNEL_CAPACITY, SNAPSHOT_FILE_NAME, SNAPSHOT_TMP_FILE_NAME,
+    WAL_FILE_NAME,
 };
 
 #[cfg(test)]
@@ -734,5 +763,1009 @@ mod tests {
         assert_eq!(recovered_hero.level, 18);
         assert_eq!(recovered_hero.gold, 3_100);
         assert_eq!(recovered_hero.karma, 120);
+    }
+
+    // ========================================================================
+    // Round 2 Production Specs: Two-Class WAL, Crash-Safe Handoff, 4 Domain Actors
+    // ========================================================================
+
+    fn sample_frozen_player(player_id: &str, zone_id: ZoneId, epoch: u64, gold: u64) -> FrozenPlayerSnapshot {
+        FrozenPlayerSnapshot::new(
+            player_id,
+            zone_id,
+            epoch,
+            [12.5, 0.0, -4.25],
+            1.25,
+            24,
+            gold,
+            50,
+            sample_stats(19, 14),
+        )
+    }
+
+    #[test]
+    fn wal_new_durable_mutation_variants_roundtrip_and_checksum() {
+        let frozen = sample_frozen_player("aria", 1, 3, 4_200);
+        assert_eq!(frozen.position(), [12.5, 0.0, -4.25]);
+        assert_eq!(frozen.yaw(), 1.25);
+
+        let mutations = vec![
+            PersistMutation::TransferIntent {
+                transfer_id: "tx_001".to_string(),
+                player_id: "aria".to_string(),
+                from_zone: 1,
+                to_zone: 2,
+                epoch: 3,
+                frozen_state: frozen,
+            },
+            PersistMutation::TransferCommitted {
+                transfer_id: "tx_001".to_string(),
+                player_id: "aria".to_string(),
+                from_zone: 1,
+                new_zone: 2,
+                new_epoch: 4,
+            },
+            PersistMutation::TransferAborted {
+                transfer_id: "tx_002".to_string(),
+                player_id: "kael".to_string(),
+                restored_zone: 1,
+                epoch: 1,
+                reason: "crash_recovery".to_string(),
+            },
+            PersistMutation::AtomicAuctionListed {
+                listing_id: "auc_101".to_string(),
+                seller_id: "aria".to_string(),
+                item_id: "mythril_blade_01".to_string(),
+                item_name: "Mythril Blade".to_string(),
+                price_gold: 1_000,
+                castle_id: "valenford_citadel".to_string(),
+            },
+            PersistMutation::AtomicAuctionSettled {
+                listing_id: "auc_101".to_string(),
+                buyer_id: "kael".to_string(),
+                seller_id: "aria".to_string(),
+                item_id: "mythril_blade_01".to_string(),
+                gross_price_gold: 1_000,
+                castle_id: "valenford_citadel".to_string(),
+                beneficiary_guild_id: Some("silver_dawn".to_string()),
+                castle_tax_gold: 120,
+                seller_net_gold: 1_000,
+            },
+            PersistMutation::CastleBeneficiaryUpdated {
+                castle_id: "valenford_citadel".to_string(),
+                beneficiary_guild_id: Some("iron_oath".to_string()),
+                tax_rate_percent: 12,
+                epoch: 2,
+            },
+        ];
+
+        assert_eq!(
+            sample_player_mutation("bot", 10, 0).persist_class(),
+            PersistClass::Checkpointed
+        );
+
+        for (idx, mutation) in mutations.into_iter().enumerate() {
+            assert_eq!(mutation.persist_class(), PersistClass::DurablyCommitted);
+            let seq = (idx as u64) + 10;
+            let rec = WalRecord::new_classified(seq, mutation, PersistClass::DurablyCommitted, None)
+                .expect("build durable WAL record");
+            rec.verify().expect("durable record checksum verifies");
+            let json = serde_json::to_string(&rec).expect("serialize");
+            let decoded: WalRecord = serde_json::from_str(&json).expect("deserialize");
+            decoded.verify().expect("decoded checksum verifies");
+            assert_eq!(decoded, rec);
+        }
+    }
+
+    #[tokio::test]
+    async fn wal_two_class_durability_idempotency_conflict_and_consistent_cut() {
+        let dir = TempDirGuard::new("two_class_idempotency_cut");
+        let cfg = WriteAheadConfig {
+            channel_capacity: 128,
+            sync_on_flush: false, // Class A skips fsync; Class B MUST still fsync!
+            auto_checkpoint_every: None,
+        };
+        let store = WriteAheadStore::open_with_config(dir.path(), cfg).expect("open WAL");
+
+        // Class A: fast non-blocking write-behind.
+        store
+            .try_record(sample_player_mutation("aria", 500, 0))
+            .expect("class A enqueue");
+
+        // Class B: durable commit with account-scoped idempotency ledger.
+        let m1 = PersistMutation::CastleBeneficiaryUpdated {
+            castle_id: "valenford_citadel".to_string(),
+            beneficiary_guild_id: Some("silver_dawn".to_string()),
+            tax_rate_percent: 10,
+            epoch: 1,
+        };
+        let ack1 = store
+            .commit_idempotent("acct_aria", "op_beneficiary_1", m1.clone(), Some("ok_v1".into()))
+            .await
+            .expect("first durable commit succeeds");
+        assert_eq!(ack1.class, PersistClass::DurablyCommitted);
+        assert!(!ack1.deduplicated);
+        assert_eq!(ack1.result_payload.as_deref(), Some("ok_v1"));
+
+        // Exact retry with same (account, op_id) and identical payload returns cached original ack.
+        let ack_retry = store
+            .commit_idempotent("acct_aria", "op_beneficiary_1", m1, Some("ignored_new".into()))
+            .await
+            .expect("identical retry returns cached result");
+        assert!(ack_retry.deduplicated);
+        assert_eq!(ack_retry.seq, ack1.seq);
+        assert_eq!(ack_retry.result_payload.as_deref(), Some("ok_v1"));
+
+        // Different payload under same (account, op_id) MUST return IdempotencyConflict!
+        let m_conflicting = PersistMutation::CastleBeneficiaryUpdated {
+            castle_id: "valenford_citadel".to_string(),
+            beneficiary_guild_id: Some("rogue_guild".to_string()),
+            tax_rate_percent: 15,
+            epoch: 1,
+        };
+        let conflict = store
+            .commit_idempotent("acct_aria", "op_beneficiary_1", m_conflicting, None)
+            .await
+            .expect_err("different payload must trigger IdempotencyConflict");
+        assert!(matches!(
+            conflict,
+            WalError::IdempotencyConflict {
+                ref account_id,
+                ref op_id,
+                ..
+            } if account_id == "acct_aria" && op_id == "op_beneficiary_1"
+        ));
+
+        // Capture a ConsistentCutSnapshot at exact wal_seq, checkpoint, then append 1 newer record.
+        let cut = store.consistent_cut_snapshot().await.expect("capture cut");
+        assert_eq!(cut.wal_seq, ack1.seq);
+        assert!(!cut.should_replay(ack1.seq));
+        assert!(cut.should_replay(ack1.seq + 1));
+
+        let cp = store.checkpoint().await.expect("checkpoint cut");
+        assert_eq!(cp.checkpoint_seq, ack1.seq);
+
+        let ack_post = store
+            .commit_durable(PersistMutation::TavernEloUpdate {
+                player_id: "aria".to_string(),
+                elo: 5_240,
+                wins: 6,
+                losses: 2,
+            })
+            .await
+            .expect("post-checkpoint durable commit");
+        assert_eq!(ack_post.seq, cp.checkpoint_seq + 1);
+
+        let metrics = store.metrics();
+        assert_eq!(metrics.durable_commits, 2);
+        assert_eq!(metrics.idempotent_replays, 1);
+
+        store.shutdown().await.unwrap();
+
+        // Recovery replays strictly > wal_seq (only the 1 post-checkpoint record) and retains ledger.
+        let recovered = recover_from_dir(dir.path()).expect("recover consistent cut + delta");
+        assert!(recovered.snapshot_loaded);
+        assert_eq!(recovered.snapshot.checkpoint_seq, cp.checkpoint_seq);
+        assert_eq!(recovered.wal_records_replayed, 1);
+        assert_eq!(recovered.last_seq, ack_post.seq);
+        assert_eq!(recovered.snapshot.tavern_elos["aria"].elo, 5_240);
+        assert_eq!(recovered.snapshot.idempotency_ledger.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn handoff_crash_between_intent_and_commit_appends_explicit_abort_zero_duplicates() {
+        let dir = TempDirGuard::new("handoff_crash_intent_abort");
+        let wal = WriteAheadStore::open(dir.path()).expect("open WAL");
+
+        let mut coord = HandoffCoordinator::default();
+        let aria_snap = sample_frozen_player("aria", 0, 1, 7_500);
+        coord.admit_player(aria_snap.clone()).unwrap();
+
+        // Step 1: Durably freeze aria in Zone 0 and write TransferIntent(0 -> 1).
+        let intent = coord
+            .begin_transfer_intent("tx_crash_1", "aria", 0, 1, 1, aria_snap, 10_000, &wal)
+            .await
+            .expect("TransferIntent commits durably");
+        assert!(matches!(
+            intent,
+            HandoffState::TransferIntent {
+                from_zone: 0,
+                to_zone: 1,
+                epoch: 1,
+                ..
+            }
+        ));
+        // While frozen in TransferIntent, Zone 0 cannot silently mutate aria.
+        assert!(matches!(
+            coord.validate_zone_command("aria", 0, 1),
+            Err(HandoffError::PlayerFrozenInTransfer { .. })
+        ));
+
+        // SIMULATE CRASH BEFORE TransferCommitted: drop coordinator and shutdown/reopen WAL.
+        drop(coord);
+        wal.shutdown().await.unwrap();
+
+        let wal_restarted = WriteAheadStore::open(dir.path()).expect("reopen WAL after crash");
+        // Startup recovery runs BEFORE admitting sessions and appends explicit TransferAborted!
+        let (mut recovered_coord, summary) =
+            HandoffCoordinator::recover_from_wal(dir.path(), &wal_restarted)
+                .await
+                .expect("startup recovery resolves unresolved TransferIntent");
+
+        assert!(recovered_coord.sessions_admitted());
+        assert_eq!(summary.aborted_intents, vec!["tx_crash_1".to_string()]);
+        assert!(summary.committed_transfers.is_empty());
+
+        // Aria is restored strictly in Zone 0 at epoch 1 from frozen_state; Zone 1 has ZERO copies!
+        assert_eq!(
+            recovered_coord.player_state("aria"),
+            Some(&HandoffState::TransferAborted {
+                transfer_id: "tx_crash_1".to_string(),
+                restored_zone: 0,
+                epoch: 1,
+            })
+        );
+        assert_eq!(recovered_coord.authoritative_route("aria"), Some((0, 1)));
+        assert_eq!(recovered_coord.owners_in_zone(0), vec!["aria".to_string()]);
+        assert!(recovered_coord.owners_in_zone(1).is_empty());
+        assert_eq!(recovered_coord.ownership_count("aria"), 1);
+        assert_eq!(recovered_coord.player_record("aria").unwrap().snapshot.gold, 7_500);
+
+        // Mutually exclusive: attempting to commit the aborted transfer MUST fail!
+        assert!(matches!(
+            recovered_coord
+                .commit_transfer("tx_crash_1", 12_000, &wal_restarted)
+                .await,
+            Err(HandoffError::AlreadyAborted {
+                restored_zone: 0,
+                epoch: 1,
+                ..
+            })
+        ));
+
+        // Verify explicit TransferAborted was durably persisted to WAL on disk.
+        wal_restarted.shutdown().await.unwrap();
+        let disk_report = recover_from_dir(dir.path()).expect("re-read WAL");
+        assert!(matches!(
+            disk_report.snapshot.transfers["tx_crash_1"].status,
+            TransferJournalStatus::Aborted {
+                restored_zone: 0,
+                epoch: 1,
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn handoff_crash_after_commit_routes_strictly_to_zone_b_and_rejects_stale_a() {
+        let dir = TempDirGuard::new("handoff_crash_after_commit");
+        let wal = WriteAheadStore::open(dir.path()).expect("open WAL");
+
+        let mut coord = HandoffCoordinator::default();
+        let kael_snap = sample_frozen_player("kael", 0, 5, 12_000);
+        coord.admit_player(kael_snap.clone()).unwrap();
+
+        coord
+            .begin_transfer_intent("tx_commit_9", "kael", 0, 1, 5, kael_snap, 5_000, &wal)
+            .await
+            .unwrap();
+        let committed = coord
+            .commit_transfer("tx_commit_9", 5_050, &wal)
+            .await
+            .unwrap();
+        assert_eq!(
+            committed,
+            HandoffState::TransferCommitted {
+                transfer_id: "tx_commit_9".to_string(),
+                new_zone: 1,
+                new_epoch: 6,
+            }
+        );
+
+        // SIMULATE CRASH AFTER TransferCommitted before Zone 0 cleaned up memory!
+        drop(coord);
+        wal.shutdown().await.unwrap();
+
+        let wal_restarted = WriteAheadStore::open(dir.path()).expect("reopen WAL");
+        let (recovered_coord, summary) =
+            HandoffCoordinator::recover_from_wal(dir.path(), &wal_restarted)
+                .await
+                .expect("recover committed transfer");
+
+        assert!(summary.aborted_intents.is_empty());
+        assert_eq!(summary.committed_transfers, vec!["tx_commit_9".to_string()]);
+        assert_eq!(recovered_coord.authoritative_route("kael"), Some((1, 6)));
+        assert!(recovered_coord.owners_in_zone(0).is_empty());
+        assert_eq!(recovered_coord.owners_in_zone(1), vec!["kael".to_string()]);
+
+        // Stale-epoch commands from Zone 0 (epoch 5) or wrong epoch on Zone 1 MUST be rejected!
+        assert!(matches!(
+            recovered_coord.validate_zone_command("kael", 0, 5),
+            Err(HandoffError::StaleEpoch {
+                expected_zone: 1,
+                expected_epoch: 6,
+                got_zone: 0,
+                got_epoch: 5,
+                ..
+            })
+        ));
+        assert!(matches!(
+            recovered_coord.validate_zone_command("kael", 1, 5),
+            Err(HandoffError::StaleEpoch {
+                expected_zone: 1,
+                expected_epoch: 6,
+                got_zone: 1,
+                got_epoch: 5,
+                ..
+            })
+        ));
+        // Valid (Zone 1, epoch 6) command succeeds!
+        recovered_coord
+            .validate_zone_command("kael", 1, 6)
+            .expect("valid post-commit zone and epoch accepted");
+
+        wal_restarted.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn handoff_bounded_64_slot_staging_pool_rejects_65th_cleanly() {
+        let dir = TempDirGuard::new("handoff_64_cap");
+        let cfg = WriteAheadConfig {
+            channel_capacity: 512,
+            sync_on_flush: false,
+            auto_checkpoint_every: None,
+        };
+        let wal = WriteAheadStore::open_with_config(dir.path(), cfg).expect("open WAL");
+        let mut coord = HandoffCoordinator::default();
+        assert_eq!(coord.max_inflight_per_zone(), MAX_INFLIGHT_HANDOFFS_PER_ZONE);
+        assert_eq!(MAX_INFLIGHT_HANDOFFS_PER_ZONE, 64);
+
+        // Admit 65 players in Zone 0 and start 64 concurrent in-flight transfers into Zone 1.
+        for i in 0..65usize {
+            let pid = format!("raider_{i:02}");
+            let snap = sample_frozen_player(&pid, 0, 1, 100);
+            coord.admit_player(snap.clone()).unwrap();
+            if i < 64 {
+                coord
+                    .begin_transfer_intent(
+                        format!("tx_{i:02}"),
+                        pid,
+                        0,
+                        1,
+                        1,
+                        snap,
+                        1_000,
+                        &wal,
+                    )
+                    .await
+                    .expect("slots 1..=64 succeed");
+            }
+        }
+        assert_eq!(coord.inflight_count_for_zone(1), 64);
+
+        // 65th transfer MUST be refused cleanly BEFORE freezing; raider_64 stays Active in Zone 0!
+        let snap64 = sample_frozen_player("raider_64", 0, 1, 100);
+        let err = coord
+            .begin_transfer_intent("tx_64", "raider_64", 0, 1, 1, snap64.clone(), 1_000, &wal)
+            .await
+            .expect_err("65th transfer must be rejected by 64-slot pool");
+        assert!(matches!(
+            err,
+            HandoffError::DestinationStagingPoolFull {
+                to_zone: 1,
+                in_flight: 64,
+                capacity: 64,
+                ..
+            }
+        ));
+        assert_eq!(
+            coord.player_state("raider_64"),
+            Some(&HandoffState::Active { zone: 0, epoch: 1 })
+        );
+        coord
+            .validate_zone_command("raider_64", 0, 1)
+            .expect("rejected 65th player stays active in Zone 0");
+
+        // Completing 1 in-flight handoff frees a slot so the 65th now succeeds cleanly.
+        coord.commit_transfer("tx_00", 1_100, &wal).await.unwrap();
+        assert_eq!(coord.inflight_count_for_zone(1), 63);
+        coord
+            .begin_transfer_intent("tx_64", "raider_64", 0, 1, 1, snap64, 1_100, &wal)
+            .await
+            .expect("65th succeeds once staging slot frees");
+        assert_eq!(coord.inflight_count_for_zone(1), 64);
+
+        wal.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn handoff_signed_border_hysteresis_and_cooldown_prevents_ping_pong() {
+        assert_eq!(HANDOFF_ENTER_DISTANCE_M, 5.0);
+        assert_eq!(HANDOFF_COOLDOWN_MS, 2_000);
+
+        // In Zone 0 (negative side): oscillating inside (-5, +5) never triggers A -> B.
+        for d in [-6.0_f32, -1.0, 0.0, 2.5, 4.99] {
+            assert_eq!(
+                evaluate_border_hysteresis(0, 0, 1, d, 10_000, None),
+                BorderHysteresisDecision::Stay
+            );
+        }
+
+        // Crossing d >= +5.0 triggers 0 -> 1.
+        assert_eq!(
+            evaluate_border_hysteresis(0, 0, 1, 5.0, 10_000, None),
+            BorderHysteresisDecision::TriggerHandoff {
+                from_zone: 0,
+                to_zone: 1
+            }
+        );
+
+        // Now in Zone 1: stepping back across 0.0 to -4.99 stays in Zone 1 (hysteresis deadband!).
+        for d in [5.5_f32, 1.0, 0.0, -2.0, -4.99] {
+            assert_eq!(
+                evaluate_border_hysteresis(1, 0, 1, d, 15_000, Some(10_000)),
+                BorderHysteresisDecision::Stay
+            );
+        }
+
+        // Immediately rushing to d = -6.0 within 2,000 ms cooldown is suppressed!
+        assert_eq!(
+            evaluate_border_hysteresis(1, 0, 1, -6.0, 11_250, Some(10_000)),
+            BorderHysteresisDecision::CooldownSuppressed { remaining_ms: 750 }
+        );
+
+        // After 2,000 ms cooldown elapses, d <= -5.0 triggers 1 -> 0 cleanly.
+        assert_eq!(
+            evaluate_border_hysteresis(1, 0, 1, -5.0, 12_000, Some(10_000)),
+            BorderHysteresisDecision::TriggerHandoff {
+                from_zone: 1,
+                to_zone: 0
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn handoff_commit_abort_mutual_exclusion_and_pre_recovery_gate() {
+        let dir = TempDirGuard::new("handoff_mutual_excl");
+        let wal = WriteAheadStore::open(dir.path()).expect("open WAL");
+
+        // Pre-recovery coordinator refuses session admission until recovery completes.
+        let mut locked = HandoffCoordinator::new_pre_recovery(64);
+        assert!(matches!(
+            locked.admit_player(sample_frozen_player("locked_p", 0, 0, 50)),
+            Err(HandoffError::SessionsNotAdmitted)
+        ));
+
+        let mut coord = HandoffCoordinator::default();
+        let snap = sample_frozen_player("durn", 0, 2, 900);
+        coord.admit_player(snap.clone()).unwrap();
+
+        coord
+            .begin_transfer_intent("tx_me_1", "durn", 0, 1, 2, snap, 3_000, &wal)
+            .await
+            .unwrap();
+        coord.commit_transfer("tx_me_1", 3_100, &wal).await.unwrap();
+
+        // Cannot abort an already committed transfer!
+        assert!(matches!(
+            coord.abort_transfer("tx_me_1", "late_timeout", &wal).await,
+            Err(HandoffError::AlreadyCommitted {
+                new_zone: 1,
+                new_epoch: 3,
+                ..
+            })
+        ));
+
+        // Cooldown guard prevents immediate bounce back within 2,000 ms.
+        let snap_b = sample_frozen_player("durn", 1, 3, 900);
+        assert!(matches!(
+            coord
+                .begin_transfer_intent("tx_me_2", "durn", 1, 0, 3, snap_b, 4_000, &wal)
+                .await,
+            Err(HandoffError::CooldownActive {
+                remaining_ms: 1_100,
+                ..
+            })
+        ));
+
+        wal.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn economy_actor_single_custody_atomic_settlement_patron_tax_and_restart_idempotency() {
+        let dir = TempDirGuard::new("economy_auction_restart_idempotency");
+        let wal = WriteAheadStore::open(dir.path()).expect("open WAL");
+        let hub = RealmDomainHub::with_wal(wal.clone(), RealmDomainConfig::default());
+
+        // Set up Valenford Citadel beneficiary (12% patron-paid castle tax to guild "silver_dawn").
+        hub.update_castle_beneficiary(
+            "valenford_citadel",
+            Some("silver_dawn".to_string()),
+            12,
+            1,
+        )
+        .await
+        .unwrap();
+
+        // Seed buyer gold (2,000g) and register seller's unequipped item in authoritative custody.
+        hub.credit_gold("buyer_kael", "seed_kael_gold", 2_000)
+            .await
+            .unwrap();
+        hub.credit_gold("seller_aria", "seed_aria_gold", 500)
+            .await
+            .unwrap();
+        hub.register_item(
+            "seller_aria",
+            "mint_blade_1",
+            "solar_greatsword_77",
+            "Solar Greatsword",
+        )
+        .await
+        .unwrap();
+
+        // 1. Atomic list_item moves custody Player(seller_aria) -> AuctionEscrow in 1 WAL record.
+        let list_receipt = hub
+            .list_item(
+                "seller_aria",
+                "op_list_77",
+                "listing_77",
+                "solar_greatsword_77",
+                1_000,
+                "valenford_citadel",
+            )
+            .await
+            .expect("list_item succeeds");
+        assert!(!list_receipt.deduplicated);
+        assert_eq!(
+            hub.query_item_custody("solar_greatsword_77")
+                .await
+                .unwrap()
+                .unwrap()
+                .owner,
+            ItemCustodyOwner::AuctionEscrow {
+                listing_id: "listing_77".to_string(),
+                seller_id: "seller_aria".to_string(),
+            }
+        );
+
+        // Single-authoritative custody blocks double-listing the escrowed item!
+        assert!(matches!(
+            hub.list_item(
+                "seller_aria",
+                "op_list_77_dup",
+                "listing_77_dup",
+                "solar_greatsword_77",
+                1_000,
+                "valenford_citadel",
+            )
+            .await,
+            Err(DomainError::ItemNotOwned { .. })
+        ));
+
+        // 2. Atomic settle_auction in 1 WAL record:
+        //    sale_price = 1,000g, 12% patron-paid castle tax = 120g -> buyer pays 1,120g,
+        //    seller keeps 100% (1,000g), silver_dawn treasury receives 120g, custody -> buyer!
+        let settle = hub
+            .settle_auction("buyer_kael", "op_buy_77", "listing_77")
+            .await
+            .expect("settle_auction succeeds");
+        assert!(!settle.deduplicated);
+        assert_eq!(settle.sale_price_gold, 1_000);
+        assert_eq!(settle.castle_tax_gold, 120);
+        assert_eq!(settle.total_patron_paid, 1_120);
+        assert_eq!(settle.seller_net_gold, 1_000);
+        assert_eq!(settle.beneficiary_guild_id.as_deref(), Some("silver_dawn"));
+
+        assert_eq!(hub.query_balance("buyer_kael").await.unwrap(), 880);
+        assert_eq!(hub.query_balance("seller_aria").await.unwrap(), 1_500);
+        assert_eq!(
+            hub.query_balance("guild_treasury:silver_dawn").await.unwrap(),
+            120
+        );
+        assert_eq!(
+            hub.query_castle_beneficiary("valenford_citadel")
+                .await
+                .unwrap()
+                .unwrap()
+                .treasury_gold,
+            120
+        );
+        assert_eq!(
+            hub.query_item_custody("solar_greatsword_77")
+                .await
+                .unwrap()
+                .unwrap()
+                .owner,
+            ItemCustodyOwner::Player("buyer_kael".to_string())
+        );
+        assert!(!hub.query_listing("listing_77").await.unwrap().unwrap().active);
+
+        // 3. Live retry with same (buyer_kael, op_buy_77) returns cached receipt, ZERO double debit!
+        let retry_live = hub
+            .settle_auction("buyer_kael", "op_buy_77", "listing_77")
+            .await
+            .expect("live idempotent retry succeeds");
+        assert!(retry_live.deduplicated);
+        assert_eq!(retry_live.wal_seq, settle.wal_seq);
+        assert_eq!(hub.query_balance("buyer_kael").await.unwrap(), 880);
+        assert_eq!(hub.query_balance("seller_aria").await.unwrap(), 1_500);
+
+        // 4. Same op_id with DIFFERENT listing_id payload MUST fail with IdempotencyConflict!
+        assert!(matches!(
+            hub.settle_auction("buyer_kael", "op_buy_77", "listing_other")
+                .await,
+            Err(DomainError::IdempotencyConflict { .. })
+        ));
+
+        // 5. FULL RESTART: shutdown hub & WAL, recover from disk, retry op_buy_77 -> ZERO duplication!
+        hub.shutdown().await;
+        wal.shutdown().await.unwrap();
+
+        let wal_restarted = WriteAheadStore::open(dir.path()).expect("reopen WAL");
+        let hub_restarted = RealmDomainHub::recover_from_dir(
+            dir.path(),
+            wal_restarted.clone(),
+            RealmDomainConfig::default(),
+        )
+        .expect("recover domain hub from WAL");
+
+        let retry_after_restart = hub_restarted
+            .settle_auction("buyer_kael", "op_buy_77", "listing_77")
+            .await
+            .expect("post-restart idempotent retry returns cached original receipt");
+        assert!(retry_after_restart.deduplicated);
+        assert_eq!(retry_after_restart.sale_price_gold, 1_000);
+        assert_eq!(retry_after_restart.castle_tax_gold, 120);
+        assert_eq!(hub_restarted.query_balance("buyer_kael").await.unwrap(), 880);
+        assert_eq!(hub_restarted.query_balance("seller_aria").await.unwrap(), 1_500);
+        assert_eq!(
+            hub_restarted
+                .query_balance("guild_treasury:silver_dawn")
+                .await
+                .unwrap(),
+            120
+        );
+        assert_eq!(
+            hub_restarted
+                .query_item_custody("solar_greatsword_77")
+                .await
+                .unwrap()
+                .unwrap()
+                .owner,
+            ItemCustodyOwner::Player("buyer_kael".to_string())
+        );
+
+        hub_restarted.shutdown().await;
+        wal_restarted.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn castle_guild_actor_enforces_one_castle_cap_alliances_and_emits_beneficiary() {
+        let dir = TempDirGuard::new("castle_guild_beneficiary");
+        let wal = WriteAheadStore::open(dir.path()).expect("open WAL");
+        let hub = RealmDomainHub::with_wal(wal.clone(), RealmDomainConfig::default());
+
+        hub.register_guild("iron_oath", "Iron Oath").await.unwrap();
+        hub.register_guild("silver_dawn", "Silver Dawn").await.unwrap();
+        hub.register_guild("oath_vanguard", "Oath Vanguard")
+            .await
+            .unwrap();
+        hub.register_guild("crimson_fang", "Crimson Fang").await.unwrap();
+        hub.create_alliance(
+            "northern_pact",
+            "Northern Pact",
+            vec![
+                "iron_oath".into(),
+                "silver_dawn".into(),
+                "oath_vanguard".into(),
+            ],
+        )
+        .await
+        .unwrap();
+
+        hub.register_castle("valenford_citadel", Some("iron_oath".into()), 10)
+            .await
+            .unwrap();
+        hub.register_castle("ironspire_castle", Some("silver_dawn".into()), 8)
+            .await
+            .unwrap();
+
+        // Allied unlanded guild cannot siege its own alliance partner's castle!
+        assert!(matches!(
+            hub.flip_castle_siege("valenford_citadel", "oath_vanguard", 12)
+                .await,
+            Err(DomainError::AllyCannotSiegeAlly {
+                ref alliance_id,
+                ..
+            }) if alliance_id == "northern_pact"
+        ));
+
+        // Crimson Fang captures Valenford Citadel -> EconomyActor beneficiary updates in same stream!
+        let flip = hub
+            .flip_castle_siege("valenford_citadel", "crimson_fang", 15)
+            .await
+            .expect("siege flip succeeds");
+        assert!(flip.economy_beneficiary_synced);
+        assert_eq!(flip.previous_guild_id.as_deref(), Some("iron_oath"));
+        assert_eq!(flip.new_guild_id, "crimson_fang");
+        assert_eq!(flip.tax_rate_percent, 15);
+
+        // 1-castle-per-guild hard cap: Crimson Fang cannot capture a second castle!
+        assert!(matches!(
+            hub.flip_castle_siege("ironspire_castle", "crimson_fang", 10)
+                .await,
+            Err(DomainError::GuildAlreadyHoldsCastle {
+                ref existing_castle_id,
+                ref attempted_castle_id,
+                ..
+            }) if existing_castle_id == "valenford_citadel" && attempted_castle_id == "ironspire_castle"
+        ));
+
+        // Verify EconomyActor routes subsequent Valenford auction tax to Crimson Fang at 15%!
+        let beneficiary = hub
+            .query_castle_beneficiary("valenford_citadel")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            beneficiary.beneficiary_guild_id.as_deref(),
+            Some("crimson_fang")
+        );
+        assert_eq!(beneficiary.tax_rate_percent, 15);
+
+        hub.credit_gold("patron_1", "op_p1", 5_000).await.unwrap();
+        hub.register_item("merchant_1", "op_m1", "runed_helm", "Runed Helm")
+            .await
+            .unwrap();
+        hub.list_item(
+            "merchant_1",
+            "op_l1",
+            "list_helm",
+            "runed_helm",
+            2_000,
+            "valenford_citadel",
+        )
+        .await
+        .unwrap();
+        let settled = hub
+            .settle_auction("patron_1", "op_s1", "list_helm")
+            .await
+            .unwrap();
+        assert_eq!(settled.castle_tax_gold, 300); // 15% of 2,000
+        assert_eq!(
+            settled.beneficiary_guild_id.as_deref(),
+            Some("crimson_fang")
+        );
+        assert_eq!(
+            hub.query_balance("guild_treasury:crimson_fang")
+                .await
+                .unwrap(),
+            300
+        );
+
+        hub.shutdown().await;
+        wal.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn competitive_actor_5000_elo_rating_skins_and_olympiad_bouts() {
+        let dir = TempDirGuard::new("competitive_actor");
+        let wal = WriteAheadStore::open(dir.path()).expect("open WAL");
+        let hub = RealmDomainHub::with_wal(wal.clone(), RealmDomainConfig::default());
+
+        // Tavern ELO starts strictly at 5,000.
+        let initial = hub.query_tavern_rating("lyra").await.unwrap();
+        assert_eq!(initial.elo, TAVERN_STARTING_ELO);
+        assert_eq!(initial.elo, 5_000);
+        assert!(initial.unlocked_skins.is_empty());
+
+        // Climb Chess-style ELO past 5,500 by defeating peer-ranked rivals, unlocking Silver Crest skin.
+        for round in 0..8usize {
+            let rival = format!("grandmaster_{round}");
+            for k in 0..10usize {
+                hub.record_tavern_match(&rival, format!("seed_{round}_{k}"))
+                    .await
+                    .unwrap();
+            }
+            for _ in 0..6usize {
+                hub.record_tavern_match("lyra", &rival).await.unwrap();
+            }
+        }
+        let rated = hub.query_tavern_rating("lyra").await.unwrap();
+        assert!(rated.elo >= 5_500, "expected >= 5500, got {}", rated.elo);
+        assert!(rated.unlocked_skins.contains("silver_crest_cardback"));
+
+        // Olympiad enforces strict Level 60 eligibility.
+        assert!(matches!(
+            hub.register_olympiad_contender("novice_59", "solar_pyromancer", 59)
+                .await,
+            Err(DomainError::OlympiadLevelTooLow {
+                level: 59,
+                min_level: 60,
+                ..
+            })
+        ));
+        hub.register_olympiad_contender("hero_lyra", "tideweaver", 60)
+            .await
+            .unwrap();
+        hub.register_olympiad_contender("rival_durn", "iron_colossus", 60)
+            .await
+            .unwrap();
+        let bout = hub
+            .record_olympiad_bout("hero_lyra", "rival_durn")
+            .await
+            .unwrap();
+        assert!(bout.points_transferred >= 1);
+        assert!(bout.winner_points > OLYMPIAD_STARTING_POINTS);
+
+        hub.shutdown().await;
+        wal.shutdown().await.unwrap();
+
+        let report = recover_from_dir(dir.path()).expect("recover competitive ELO");
+        assert_eq!(report.snapshot.tavern_elos["lyra"].elo, rated.elo);
+    }
+
+    #[tokio::test]
+    async fn housing_estates_actor_banker_caps_safes_and_hidden_tier_guards() {
+        let dir = TempDirGuard::new("housing_estates_actor");
+        let wal = WriteAheadStore::open(dir.path()).expect("open WAL");
+        let hub = RealmDomainHub::with_wal(wal.clone(), RealmDomainConfig::default());
+
+        // Safe-zone Town Banker enforces strict 10,000 gold cap.
+        assert_eq!(hub.banker_deposit_gold("soren", 6_000).await.unwrap(), 6_000);
+        assert!(matches!(
+            hub.banker_deposit_gold("soren", 4_001).await,
+            Err(DomainError::BankerGoldCapExceeded { cap: 10_000, .. })
+        ));
+        assert_eq!(hub.banker_deposit_gold("soren", 4_000).await.unwrap(), 10_000);
+
+        // Safe-zone Town Banker enforces strict 40 item slot cap.
+        for i in 0..40usize {
+            assert_eq!(
+                hub.banker_deposit_item("soren", format!("ingot_{i}"))
+                    .await
+                    .unwrap(),
+                i + 1
+            );
+        }
+        assert!(matches!(
+            hub.banker_deposit_item("soren", "ingot_40").await,
+            Err(DomainError::BankerItemSlotCapExceeded { cap: 40, .. })
+        ));
+
+        // Estate Physical Safe has unlimited gold capacity & persists to WAL.
+        hub.register_estate("valenford_manor_01", "soren")
+            .await
+            .unwrap();
+        let safe = hub
+            .deposit_estate_safe("valenford_manor_01", 2_500_000, 120)
+            .await
+            .unwrap();
+        assert_eq!(safe.safe_gold, 2_500_000);
+
+        // Hidden-tier guards conceal their true tier until combat reveal!
+        let hired_view = hub
+            .hire_estate_guard("valenford_manor_01", "g_01", GuardTier::ShadowBaneElite)
+            .await
+            .unwrap();
+        assert_eq!(hired_view.display_name, "Estate Guard");
+        assert_eq!(hired_view.revealed_tier, None);
+
+        let scouted = hub.scout_estate_guards("valenford_manor_01").await.unwrap();
+        assert_eq!(scouted.len(), 1);
+        assert_eq!(scouted[0].revealed_tier, None);
+
+        let revealed = hub
+            .reveal_guard_in_combat("valenford_manor_01", "g_01")
+            .await
+            .unwrap();
+        assert_eq!(revealed.revealed_tier, Some(GuardTier::ShadowBaneElite));
+
+        hub.shutdown().await;
+        wal.shutdown().await.unwrap();
+
+        let report = recover_from_dir(dir.path()).expect("recover estate safe");
+        assert_eq!(
+            report.snapshot.estate_safes["valenford_manor_01"].stored_gold,
+            2_500_000
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn realm_domain_hub_500_player_siege_never_blocks_economy_or_competitive() {
+        let hub = RealmDomainHub::new();
+        hub.register_guild("defenders", "Defenders").await.unwrap();
+        hub.register_castle("durnwick_keep", Some("defenders".into()), 10)
+            .await
+            .unwrap();
+
+        // Seed economy actors for concurrent auction trades during siege storm.
+        hub.credit_gold("storm_buyer", "seed_sb", 100_000)
+            .await
+            .unwrap();
+        for i in 0..20usize {
+            hub.register_item(
+                "storm_seller",
+                format!("seed_item_{i}"),
+                format!("storm_item_{i}"),
+                format!("Storm Blade #{i}"),
+            )
+            .await
+            .unwrap();
+            hub.list_item(
+                "storm_seller",
+                format!("list_op_{i}"),
+                format!("storm_listing_{i}"),
+                format!("storm_item_{i}"),
+                100,
+                "durnwick_keep",
+            )
+            .await
+            .unwrap();
+        }
+
+        // Flood CastleGuildActor with 500-player siege load across 10 ticks (5,000 siege events).
+        let castle_tx = hub.castle_guild_sender();
+        let siege_storm = tokio::spawn(async move {
+            let mut total = 0u64;
+            for _tick in 0..10u32 {
+                for _player in 0..500u32 {
+                    let (tx, rx) = oneshot::channel();
+                    castle_tx
+                        .send(CastleGuildCommand::ProcessSiegeTick {
+                            castle_id: "durnwick_keep".to_string(),
+                            combatants: 1,
+                            reply: tx,
+                        })
+                        .await
+                        .unwrap();
+                    total = rx.await.unwrap().unwrap();
+                }
+            }
+            total
+        });
+
+        // Concurrently run 20 atomic auction settlements in EconomyActor.
+        let hub_econ = hub.clone();
+        let econ_work = tokio::spawn(async move {
+            for i in 0..20usize {
+                let res = hub_econ
+                    .settle_auction(
+                        "storm_buyer",
+                        format!("buy_storm_{i}"),
+                        format!("storm_listing_{i}"),
+                    )
+                    .await
+                    .expect("economy settlement must remain unblocked during siege");
+                assert_eq!(res.castle_tax_gold, 10);
+            }
+            hub_econ.query_economy_stats().await.unwrap()
+        });
+
+        // Concurrently run 25 Tavern ELO matches in CompetitiveActor.
+        let hub_comp = hub.clone();
+        let comp_work = tokio::spawn(async move {
+            for i in 0..25usize {
+                hub_comp
+                    .record_tavern_match("tavern_ace", format!("opp_{i}"))
+                    .await
+                    .expect("competitive ELO must remain unblocked during siege");
+            }
+            hub_comp.query_tavern_rating("tavern_ace").await.unwrap()
+        });
+
+        let (siege_total, econ_stats, ace_rating) = tokio::join!(
+            async { siege_storm.await.unwrap() },
+            async { econ_work.await.unwrap() },
+            async { comp_work.await.unwrap() },
+        );
+
+        assert_eq!(siege_total, 5_000);
+        assert_eq!(econ_stats.settled_listings, 20);
+        assert_eq!(econ_stats.active_listings, 0);
+        assert_eq!(ace_rating.wins, 25);
+        assert!(ace_rating.elo > TAVERN_STARTING_ELO);
+
+        hub.shutdown().await;
     }
 }

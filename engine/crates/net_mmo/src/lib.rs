@@ -6,6 +6,9 @@
 //!   - Authoritative server-side combat, Safe Town enforcement, L2 Flag/Karma & Miner's Outfit rules
 //!   - $0 local multi-zone & headless bot-swarm stress testing right on a single PC
 
+pub mod siege_bench;
+pub mod unified;
+
 use core_ecs::{EntityId, SpatialPosition};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};

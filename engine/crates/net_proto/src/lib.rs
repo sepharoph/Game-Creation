@@ -9,9 +9,16 @@
 //!   zero-copy slice decoding.
 //! - [`anticheat`]: Authoritative per-player [`MovementValidator`] (sprint, jump arcs,
 //!   server-granted zone handoffs, strike counting) and O(1) [`TokenBucketRateLimiter`].
+//! - [`replicator`]: 96-actor rank-tiered Castle Siege replicator (`32 Near @ 20 Hz + 32 Mid @ 5 Hz + 32 Far @ 2 Hz`),
+//!   pre-baseline anti-stealth estate guard redaction, swap hysteresis, deterministic staggered movement
+//!   scheduling, and per-client `24 KiB/s` (`4 KiB` burst) byte budget shedding.
+//! - [`session`]: Single canonical client/server enum (`CanonicalClientCommand` / `CanonicalServerEvent`)
+//!   with one-shot negotiated [`WireCodec`] (`JsonNdjson` / `CompactBinary`) and session token auth.
 
 pub mod anticheat;
 pub mod codec;
+pub mod replicator;
+pub mod session;
 
 pub use anticheat::{
     MoveSample, MovementConfig, MovementRejection, MovementValidator, TokenBucketRateLimiter,
@@ -25,6 +32,21 @@ pub use codec::{
     StarterSkill, WorldDeltaBatchView, CM_PER_METER, ENTITY_DELTA_RECORD_BYTES, FRAME_HEADER_LEN,
     MAX_DELTA_METERS, MAX_FRAME_BYTES, MAX_PAYLOAD_BYTES, METERS_PER_CM, PROTOCOL_MAGIC_VERSION,
     WORLD_DELTA_HEADER_BYTES,
+};
+pub use replicator::{
+    distance_band, filter_entity_for_viewer, is_movement_due_on_tick, stable_hash,
+    AuthoritativeEntitySnapshot, ClientSendBudget, QueuedOrderedEvent, ReplicationTickOutput,
+    ReplicationTier, ScheduledMovementUpdate, TickTransmitPlan, TierCounts, ViewerPermissions,
+    ViewerReplicator, VisibleEntityRecord, CLIENT_BURST_BYTES, CLIENT_BYTE_BUDGET_PER_SEC,
+    DISTANCE_BAND_FAR_M, DISTANCE_BAND_MID_M, DISTANCE_BAND_NEAR_M, FAR_PERIOD_TICKS, FAR_SLOTS,
+    INCUMBENT_DISTANCE_MARGIN_M, MAX_ORDERED_EVENT_AGE_MS, MAX_REPLICATED_ACTORS, MID_PERIOD_TICKS,
+    MID_SLOTS, NEAR_PERIOD_TICKS, NEAR_SLOTS, REDACTED_GUARD_LABEL, SERVER_TICK_HZ,
+};
+pub use session::{
+    canonical_client_opcode, canonical_server_opcode, decode_client_cmd, decode_server_event,
+    encode_client_cmd, encode_server_event, CanonicalClientCommand, CanonicalServerEvent,
+    NegotiatedSession, SessionAuthValidator, SessionError, ValidatedSession, WireCodec,
+    MAX_WIRE_STRING_BYTES, PROTOCOL_VERSION,
 };
 
 #[cfg(test)]
@@ -909,5 +931,883 @@ mod tests {
         // Each attacker had burst 30 + ~24 refilled over 950ms = ~54 accepted out of 1,000 sent
         assert!(flood_dropped > 9_000);
         assert!(flood_accepted < 600);
+    }
+
+    fn make_actor(entity_id: u64, x: f32, z: f32) -> AuthoritativeEntitySnapshot {
+        AuthoritativeEntitySnapshot {
+            entity_id,
+            position: [x, 1.0, z],
+            yaw: 0.5,
+            state: PackedEntityState {
+                pvp_flag: PvpFlagState::Flagged,
+                uniform: ProfessionUniform::CombatArmor,
+                is_jumping: false,
+                hp_byte: 240,
+            },
+            zone_id: 1,
+            display_label: format!("SiegeActor_{}", entity_id),
+            is_estate_guard: false,
+            estate_id: None,
+            hidden_guard_tier: None,
+        }
+    }
+
+    fn make_estate_guard(
+        entity_id: u64,
+        estate_id: u64,
+        tier: u8,
+        secret_label: &str,
+        pos: [f32; 3],
+    ) -> AuthoritativeEntitySnapshot {
+        AuthoritativeEntitySnapshot {
+            entity_id,
+            position: pos,
+            yaw: 1.25,
+            state: PackedEntityState {
+                pvp_flag: PvpFlagState::Neutral,
+                uniform: ProfessionUniform::CombatArmor,
+                is_jumping: false,
+                hp_byte: 255,
+            },
+            zone_id: 2,
+            display_label: secret_label.to_string(),
+            is_estate_guard: true,
+            estate_id: Some(estate_id),
+            hidden_guard_tier: Some(tier),
+        }
+    }
+
+    #[test]
+    fn siege_500_actors_compress_to_exact_96_cap_and_steady_staggered_load() {
+        let viewer_id = 99_999u64;
+        let viewer_pos = [0.0, 1.0, 0.0];
+        let perms = ViewerPermissions::new(viewer_id);
+        let mut replicator = ViewerReplicator::new(viewer_id);
+
+        // 500 actors packed around a 50 m Castle Siege gate (radii 4 m..=54 m)
+        let candidates: Vec<AuthoritativeEntitySnapshot> = (1..=500u64)
+            .map(|id| {
+                let angle = (id as f32) * 0.41;
+                let radius = 4.0 + (id as f32) * 0.1;
+                make_actor(id, angle.cos() * radius, angle.sin() * radius)
+            })
+            .collect();
+
+        let mut per_actor_sends: std::collections::HashMap<u64, u32> =
+            std::collections::HashMap::new();
+        let mut min_due = usize::MAX;
+        let mut max_due = 0usize;
+        let mut total_bytes_1s = 0usize;
+
+        // Simulate 20 ticks = 1 full second at 20 Hz (50 ms per tick)
+        for tick in 0..20u64 {
+            let now_ms = 10_000 + tick * 50;
+            let out = replicator.step_tick(tick, now_ms, viewer_pos, &perms, &candidates);
+
+            assert_eq!(out.active_counts.near, NEAR_SLOTS);
+            assert_eq!(out.active_counts.mid, MID_SLOTS);
+            assert_eq!(out.active_counts.far, FAR_SLOTS);
+            assert_eq!(out.active_counts.total(), MAX_REPLICATED_ACTORS);
+            assert_eq!(out.transmit_plan.shed_far, 0);
+            assert_eq!(out.transmit_plan.shed_mid, 0);
+            assert_eq!(out.transmit_plan.shed_near, 0);
+            assert!(!out.transmit_plan.should_disconnect);
+
+            min_due = min_due.min(out.due_movement_count);
+            max_due = max_due.max(out.due_movement_count);
+            total_bytes_1s += out.transmit_plan.bytes_spent;
+
+            for mv in &out.transmit_plan.sent_movements {
+                *per_actor_sends.entry(mv.entity_id).or_insert(0) += 1;
+            }
+        }
+
+        // Exact 96 unique actors replicated; 404 excluded
+        assert_eq!(per_actor_sends.len(), MAX_REPLICATED_ACTORS);
+        // Verify exact tier send frequencies over 20 ticks (1s):
+        // Near = 20 Hz (20 sends), Mid = 5 Hz (5 sends), Far = 2 Hz (2 sends).
+        for (entity_id, count) in &per_actor_sends {
+            match replicator.active_tier(*entity_id).expect("active") {
+                ReplicationTier::Near => assert_eq!(*count, 20),
+                ReplicationTier::Mid => assert_eq!(*count, 5),
+                ReplicationTier::Far => assert_eq!(*count, 2),
+            }
+        }
+
+        // Verify staggered distribution (average ~43.2/tick; never a 96-actor burst spike)
+        assert!(
+            min_due >= 35 && max_due <= 54,
+            "expected steady staggered load around 43.2/tick, got min={} max={}",
+            min_due,
+            max_due
+        );
+        // Verify 1 second of binary egress comfortably fits inside 24 KiB/s
+        assert!(
+            total_bytes_1s < CLIENT_BYTE_BUDGET_PER_SEC,
+            "1s egress {} B exceeded 24 KiB/s ({} B)",
+            total_bytes_1s,
+            CLIENT_BYTE_BUDGET_PER_SEC
+        );
+    }
+
+    #[test]
+    fn priority_ranking_prefers_direct_interaction_and_combat_threat_over_closer_bystanders() {
+        let viewer_id = 5000u64;
+        let viewer_pos = [0.0, 1.0, 0.0];
+        let mut perms = ViewerPermissions::new(viewer_id);
+        perms.direct_interaction_entity = Some(901);
+        perms.combat_threat_entities.insert(902);
+
+        let mut candidates: Vec<AuthoritativeEntitySnapshot> = (1..=120u64)
+            .map(|id| make_actor(id, 3.0 + (id as f32) * 0.15, 0.0))
+            .collect();
+        // Direct target & combat threat are 95 m away (much farther than all 120 bystanders)
+        candidates.push(make_actor(901, 95.0, 0.0));
+        candidates.push(make_actor(902, 96.0, 0.0));
+
+        let mut replicator = ViewerReplicator::new(viewer_id);
+        let out = replicator.step_tick(0, 1_000, viewer_pos, &perms, &candidates);
+
+        assert_eq!(out.active_counts.total(), MAX_REPLICATED_ACTORS);
+        assert_eq!(replicator.active_tier(901), Some(ReplicationTier::Near));
+        assert_eq!(replicator.active_tier(902), Some(ReplicationTier::Near));
+    }
+
+    #[test]
+    fn incumbent_swap_hysteresis_prevents_castle_gate_boundary_flicker() {
+        let viewer_id = 99_042u64;
+        let viewer_pos = [0.0, 1.0, 0.0];
+        let perms = ViewerPermissions::new(viewer_id);
+        let mut replicator = ViewerReplicator::new(viewer_id);
+
+        // Seat 96 incumbents at distances 10.0m..57.5m (slot #96 is entity 96 at 50.0 m)
+        let mut candidates: Vec<AuthoritativeEntitySnapshot> = (1..=95u64)
+            .map(|id| make_actor(id, 10.0 + (id as f32) * 0.25, 0.0))
+            .collect();
+        candidates.push(make_actor(96, 50.0, 0.0));
+        // Challenger #97 starts just outside at 50.5 m
+        candidates.push(make_actor(97, 50.5, 0.0));
+
+        let out0 = replicator.step_tick(0, 1_000, viewer_pos, &perms, &candidates);
+        assert_eq!(out0.active_counts.total(), MAX_REPLICATED_ACTORS);
+        assert!(replicator.active_tier(96).is_some());
+        assert!(replicator.active_tier(97).is_none());
+
+        // Challenger jitters closer than 50.0 m (49.5 -> 48.0 -> 47.2 m), still within
+        // the 3.0 m INCUMBENT_DISTANCE_MARGIN_M -> ZERO flickering swaps!
+        for (i, challenger_dist) in [49.5f32, 48.5, 47.2, 49.0, 47.1].iter().enumerate() {
+            candidates[96].position[0] = *challenger_dist;
+            let tick = (i + 1) as u64;
+            let out = replicator.step_tick(tick, 1_000 + tick * 50, viewer_pos, &perms, &candidates);
+            assert!(
+                out.entered_entities.is_empty() && out.left_entities.is_empty(),
+                "unexpected boundary flicker at challenger_dist={}: entered={:?} left={:?}",
+                challenger_dist,
+                out.entered_entities,
+                out.left_entities
+            );
+            assert!(replicator.active_tier(96).is_some());
+            assert!(replicator.active_tier(97).is_none());
+        }
+
+        // Challenger crosses strictly past the 3.0 m margin (46.5 m < 50.0 - 3.0 = 47.0 m) -> swaps in!
+        candidates[96].position[0] = 46.5;
+        let out_swap = replicator.step_tick(10, 1_500, viewer_pos, &perms, &candidates);
+        assert_eq!(out_swap.entered_entities, vec![97]);
+        assert_eq!(out_swap.left_entities, vec![96]);
+        assert!(replicator.active_tier(97).is_some());
+        assert!(replicator.active_tier(96).is_none());
+
+        // Now entity 97 is the incumbent; even if entity 96 moves to 45.0 m (within 3.0 m of 46.5),
+        // it will NOT immediately bounce back!
+        candidates[95].position[0] = 45.0;
+        let out_hold = replicator.step_tick(11, 1_550, viewer_pos, &perms, &candidates);
+        assert!(out_hold.entered_entities.is_empty());
+        assert!(out_hold.left_entities.is_empty());
+        assert!(replicator.active_tier(97).is_some());
+    }
+
+    #[test]
+    fn latest_wins_movement_never_queues_stale_positions_after_shed() {
+        let viewer_id = 7u64;
+        let viewer_pos = [0.0, 1.0, 0.0];
+        let perms = ViewerPermissions::new(viewer_id);
+        let mut replicator = ViewerReplicator::new(viewer_id);
+
+        // Tick 0: stall socket (0 bytes writable) so movement at x=5.0 is shed
+        let snap_stale = vec![make_actor(10, 5.0, 0.0)];
+        let out0 = replicator.step_tick_with_socket_cap(0, 1_000, 0, viewer_pos, &perms, &snap_stale);
+        assert_eq!(out0.transmit_plan.sent_movements.len(), 0);
+        assert_eq!(out0.transmit_plan.shed_near, 1);
+
+        // Tick 1: actor moved to x=9.5 and socket opens -> emits ONLY the latest x=9.5 (never stale 5.0)
+        let snap_fresh = vec![make_actor(10, 9.5, 0.0)];
+        let out1 = replicator.step_tick(1, 1_050, viewer_pos, &perms, &snap_fresh);
+        assert_eq!(out1.transmit_plan.sent_movements.len(), 1);
+        assert!((out1.transmit_plan.sent_movements[0].record.position[0] - 9.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn pre_baseline_hidden_guard_redaction_blocks_leaks_across_json_binary_and_full_resync() {
+        let scout_id = 808u64;
+        let estate_id = 7001u64;
+        let secret_tier = 5u8;
+        let secret_label = "Shadowbane Tier-5 Anti-Stealth Sentinel";
+
+        let scout_perms = ViewerPermissions::new(scout_id);
+        let candidates = vec![make_estate_guard(
+            3001,
+            estate_id,
+            secret_tier,
+            secret_label,
+            [12.0, 1.0, -4.0],
+        )];
+
+        // 1. Pre-baseline redaction during normal tick replication
+        let mut replicator = ViewerReplicator::new(scout_id);
+        let out = replicator.step_tick(0, 1_000, [0.0, 1.0, 0.0], &scout_perms, &candidates);
+        assert_eq!(out.transmit_plan.sent_movements.len(), 1);
+        let baseline_rec = replicator.baseline_record(3001).expect("guard in baseline");
+        assert_eq!(baseline_rec.hidden_guard_tier, None);
+        assert_eq!(baseline_rec.display_label, REDACTED_GUARD_LABEL);
+
+        // 2. Full resync ALSO passes through the exact same pre-baseline redaction gate
+        let resync_records = replicator.build_full_resync([0.0, 1.0, 0.0], &scout_perms, &candidates);
+        assert_eq!(resync_records.len(), 1);
+        assert_eq!(resync_records[0].hidden_guard_tier, None);
+        assert_eq!(resync_records[0].display_label, REDACTED_GUARD_LABEL);
+
+        // 3. Serialize EstateGuardView on BOTH JsonNdjson and CompactBinary -> zero tier/label leak
+        let guard_view = CanonicalServerEvent::EstateGuardView {
+            estate_id,
+            guards: resync_records,
+        };
+
+        let json_wire = encode_server_event(WireCodec::JsonNdjson, &guard_view).expect("json encode");
+        let json_str = std::str::from_utf8(&json_wire).expect("utf8 json");
+        assert!(!json_str.contains("Shadowbane"));
+        assert!(!json_str.contains("Anti-Stealth"));
+        assert!(!json_str.contains("hidden_guard_tier"));
+        assert!(json_str.contains(REDACTED_GUARD_LABEL));
+        let dec_json = decode_server_event(WireCodec::JsonNdjson, &json_wire).expect("json decode");
+        let CanonicalServerEvent::EstateGuardView {
+            guards: json_guards,
+            ..
+        } = dec_json
+        else {
+            panic!("expected EstateGuardView");
+        };
+        assert_eq!(json_guards[0].hidden_guard_tier, None);
+        assert_eq!(json_guards[0].display_label, REDACTED_GUARD_LABEL);
+
+        let bin_wire =
+            encode_server_event(WireCodec::CompactBinary, &guard_view).expect("binary encode");
+        assert!(
+            !bin_wire
+                .windows(b"Shadowbane".len())
+                .any(|w| w == b"Shadowbane"),
+            "secret guard label leaked into binary wire bytes"
+        );
+        let dec_bin =
+            decode_server_event(WireCodec::CompactBinary, &bin_wire).expect("binary decode");
+        let CanonicalServerEvent::EstateGuardView {
+            guards: bin_guards,
+            ..
+        } = dec_bin
+        else {
+            panic!("expected EstateGuardView");
+        };
+        assert_eq!(bin_guards[0].hidden_guard_tier, None);
+        assert_eq!(bin_guards[0].display_label, REDACTED_GUARD_LABEL);
+    }
+
+    #[test]
+    fn pre_baseline_guard_filter_allows_estate_owner_coowner_and_active_combatant_only() {
+        let estate_id = 7001u64;
+        let guard_a = make_estate_guard(3001, estate_id, 4, "Crimson Watch Tier-4", [5.0, 1.0, 0.0]);
+        let guard_b = make_estate_guard(3002, estate_id, 5, "Void Sight Tier-5", [8.0, 1.0, 0.0]);
+
+        // Co-owner sees BOTH guards' hidden tiers
+        let mut co_owner_perms = ViewerPermissions::new(101);
+        co_owner_perms.owned_or_co_owned_estates.insert(estate_id);
+        let vis_owner_a = filter_entity_for_viewer(&guard_a, &co_owner_perms);
+        let vis_owner_b = filter_entity_for_viewer(&guard_b, &co_owner_perms);
+        assert_eq!(vis_owner_a.hidden_guard_tier, Some(4));
+        assert_eq!(vis_owner_a.display_label, "Crimson Watch Tier-4");
+        assert_eq!(vis_owner_b.hidden_guard_tier, Some(5));
+        assert_eq!(vis_owner_b.display_label, "Void Sight Tier-5");
+
+        // Attacker in active combat ONLY with guard_a sees guard_a's tier, NOT guard_b's!
+        let mut combatant_perms = ViewerPermissions::new(202);
+        combatant_perms.active_combat_entities.insert(3001);
+        let vis_atk_a = filter_entity_for_viewer(&guard_a, &combatant_perms);
+        let vis_atk_b = filter_entity_for_viewer(&guard_b, &combatant_perms);
+        assert_eq!(vis_atk_a.hidden_guard_tier, Some(4));
+        assert_eq!(vis_atk_a.display_label, "Crimson Watch Tier-4");
+        assert_eq!(vis_atk_b.hidden_guard_tier, None);
+        assert_eq!(vis_atk_b.display_label, REDACTED_GUARD_LABEL);
+    }
+
+    #[test]
+    fn client_byte_budget_sheds_far_then_mid_then_near_before_ordered_combat_events() {
+        let mut budget = ClientSendBudget::default();
+        assert_eq!(budget.bytes_per_sec(), CLIENT_BYTE_BUDGET_PER_SEC);
+        assert_eq!(budget.burst_bytes(), CLIENT_BURST_BYTES);
+
+        // Queue 3 ordered combat events totaling 3,000 bytes (out of 4,096 B initial burst -> 1,096 B left)
+        for _ in 0..3 {
+            budget.enqueue_ordered_event(1_000, vec![0xAB; 1_000]);
+        }
+
+        // Build due movements across all 3 tiers: each movement costs 100 B (plus 30 B batch header)
+        // Remaining budget after 3,000 B ordered combat = 1,096 B:
+        // - 30 B batch header -> 1,066 B left
+        // - 8 Near @ 100 B = 800 B -> ALL 8 Near sent! (266 B left)
+        // - 5 Mid @ 100 B -> 2 Mid sent (200 B), 3 Mid shed! (66 B left)
+        // - 4 Far @ 100 B -> 0 Far sent, ALL 4 Far shed!
+        let mut due = Vec::new();
+        let dummy_rec = |id: u64| VisibleEntityRecord {
+            entity_id: id,
+            position: [0.0, 0.0, 0.0],
+            yaw: 0.0,
+            state: PackedEntityState::default(),
+            zone_id: 1,
+            display_label: String::new(),
+            is_estate_guard: false,
+            estate_id: None,
+            hidden_guard_tier: None,
+        };
+        // Intentionally submit Far first, then Mid, then Near to verify tier priority sorting
+        for id in 200..204 {
+            due.push(ScheduledMovementUpdate {
+                entity_id: id,
+                tier: ReplicationTier::Far,
+                record: dummy_rec(id),
+                wire_bytes: 100,
+            });
+        }
+        for id in 100..105 {
+            due.push(ScheduledMovementUpdate {
+                entity_id: id,
+                tier: ReplicationTier::Mid,
+                record: dummy_rec(id),
+                wire_bytes: 100,
+            });
+        }
+        for id in 1..9 {
+            due.push(ScheduledMovementUpdate {
+                entity_id: id,
+                tier: ReplicationTier::Near,
+                record: dummy_rec(id),
+                wire_bytes: 100,
+            });
+        }
+
+        let plan = budget.plan_tick(1_000, due, 30);
+        assert_eq!(plan.sent_ordered_events.len(), 3);
+        assert_eq!(budget.pending_ordered_count(), 0);
+        assert!(!plan.should_disconnect);
+
+        let sent_near = plan
+            .sent_movements
+            .iter()
+            .filter(|m| m.tier == ReplicationTier::Near)
+            .count();
+        let sent_mid = plan
+            .sent_movements
+            .iter()
+            .filter(|m| m.tier == ReplicationTier::Mid)
+            .count();
+        let sent_far = plan
+            .sent_movements
+            .iter()
+            .filter(|m| m.tier == ReplicationTier::Far)
+            .count();
+
+        assert_eq!(sent_near, 8);
+        assert_eq!(sent_mid, 2);
+        assert_eq!(sent_far, 0);
+        assert_eq!(plan.shed_near, 0);
+        assert_eq!(plan.shed_mid, 3);
+        assert_eq!(plan.shed_far, 4);
+        assert_eq!(plan.bytes_spent, 3_000 + 30 + 10 * 100);
+    }
+
+    #[test]
+    fn client_byte_budget_disconnects_stalled_client_past_250ms_ordered_queue_age() {
+        let mut budget = ClientSendBudget::default();
+        assert_eq!(budget.max_ordered_event_age_ms(), MAX_ORDERED_EVENT_AGE_MS);
+
+        // Enqueue an ordered combat hit at t=5_000ms on a stalled socket (0 bytes writable)
+        budget.enqueue_ordered_event(5_000, vec![0xCC; 64]);
+
+        // At t=5_200ms (200ms <= 250ms): still within SLA, no disconnect yet
+        let plan_200 = budget.plan_tick_with_socket_cap(5_200, 0, Vec::new(), 30);
+        assert_eq!(plan_200.sent_ordered_events.len(), 0);
+        assert_eq!(plan_200.oldest_pending_ordered_age_ms, 200);
+        assert!(!plan_200.should_disconnect);
+        assert!(!budget.should_disconnect());
+
+        // At t=5_250ms (exact 250ms boundary <= 250ms): still not past 250ms
+        let plan_250 = budget.plan_tick_with_socket_cap(5_250, 0, Vec::new(), 30);
+        assert!(!plan_250.should_disconnect);
+
+        // At t=5_251ms (251ms > 250ms): MUST flag should_disconnect = true!
+        let plan_251 = budget.plan_tick_with_socket_cap(5_251, 0, Vec::new(), 30);
+        assert!(plan_251.should_disconnect);
+        assert!(budget.should_disconnect());
+        assert!(budget.disconnect_reason().is_some());
+    }
+
+    #[test]
+    fn canonical_client_commands_roundtrip_equivalently_across_json_and_binary() {
+        let commands = vec![
+            CanonicalClientCommand::Handshake {
+                protocol_version: PROTOCOL_VERSION,
+                preferred_codec: WireCodec::CompactBinary,
+                session_token: "v1.42.9001.deadbeefcafebabe".to_string(),
+            },
+            CanonicalClientCommand::Move {
+                seq: 11,
+                timestamp_ms: 1_700_000_500,
+                position: [12.34, 1.50, -45.67],
+                yaw: 1.75,
+                is_sprinting: true,
+            },
+            CanonicalClientCommand::Jump {
+                seq: 12,
+                timestamp_ms: 1_700_000_550,
+                position: [-8.25, 2.75, 19.80],
+                yaw: 4.10,
+            },
+            CanonicalClientCommand::CastSkill {
+                skill: StarterSkill::MageBolt,
+                target_entity: Some(4444),
+                aim_yaw: 2.35,
+            },
+            CanonicalClientCommand::CastSkill {
+                skill: StarterSkill::FighterStrike,
+                target_entity: None,
+                aim_yaw: 0.0,
+            },
+            CanonicalClientCommand::InspectEstateGuards { estate_id: 7001 },
+            CanonicalClientCommand::ListAuction {
+                item_id: 905,
+                quantity: 12,
+                buyout_copper: 150_000,
+                duration_hours: 48,
+            },
+            CanonicalClientCommand::BuyAuction {
+                listing_id: 88_001,
+                max_copper: 200_000,
+            },
+            CanonicalClientCommand::Ping {
+                client_time_ms: 55_555,
+                nonce: 0x1234_5678,
+            },
+        ];
+
+        for cmd in &commands {
+            let json_bytes = encode_client_cmd(WireCodec::JsonNdjson, cmd).expect("json encode");
+            assert!(json_bytes.ends_with(b"\n"));
+            let from_json =
+                decode_client_cmd(WireCodec::JsonNdjson, &json_bytes).expect("json decode");
+            assert_eq!(&from_json, cmd);
+
+            let bin_bytes = encode_client_cmd(WireCodec::CompactBinary, cmd).expect("bin encode");
+            assert_eq!(bin_bytes[0], PROTOCOL_MAGIC_VERSION);
+            let from_bin =
+                decode_client_cmd(WireCodec::CompactBinary, &bin_bytes).expect("bin decode");
+
+            match (cmd, &from_bin) {
+                (
+                    CanonicalClientCommand::Move {
+                        seq: s1,
+                        timestamp_ms: t1,
+                        position: p1,
+                        yaw: y1,
+                        is_sprinting: sp1,
+                    },
+                    CanonicalClientCommand::Move {
+                        seq: s2,
+                        timestamp_ms: t2,
+                        position: p2,
+                        yaw: y2,
+                        is_sprinting: sp2,
+                    },
+                ) => {
+                    assert_eq!((s1, t1, sp1), (s2, t2, sp2));
+                    for axis in 0..3 {
+                        assert!((p1[axis] - p2[axis]).abs() <= 0.006);
+                    }
+                    assert!(circular_angle_diff(*y1, *y2) <= 0.0002);
+                }
+                (
+                    CanonicalClientCommand::Jump {
+                        seq: s1,
+                        timestamp_ms: t1,
+                        position: p1,
+                        yaw: y1,
+                    },
+                    CanonicalClientCommand::Jump {
+                        seq: s2,
+                        timestamp_ms: t2,
+                        position: p2,
+                        yaw: y2,
+                    },
+                ) => {
+                    assert_eq!((s1, t1), (s2, t2));
+                    for axis in 0..3 {
+                        assert!((p1[axis] - p2[axis]).abs() <= 0.006);
+                    }
+                    assert!(circular_angle_diff(*y1, *y2) <= 0.0002);
+                }
+                (
+                    CanonicalClientCommand::CastSkill {
+                        skill: sk1,
+                        target_entity: tg1,
+                        aim_yaw: y1,
+                    },
+                    CanonicalClientCommand::CastSkill {
+                        skill: sk2,
+                        target_entity: tg2,
+                        aim_yaw: y2,
+                    },
+                ) => {
+                    assert_eq!((sk1, tg1), (sk2, tg2));
+                    assert!(circular_angle_diff(*y1, *y2) <= 0.0002);
+                }
+                _ => assert_eq!(cmd, &from_bin),
+            }
+        }
+    }
+
+    #[test]
+    fn canonical_server_events_roundtrip_equivalently_across_json_and_binary() {
+        let events = vec![
+            CanonicalServerEvent::HandshakeAck {
+                protocol_version: PROTOCOL_VERSION,
+                negotiated_codec: WireCodec::CompactBinary,
+                session_id: 9001,
+                accepted: true,
+                reason: None,
+            },
+            CanonicalServerEvent::HandshakeAck {
+                protocol_version: PROTOCOL_VERSION,
+                negotiated_codec: WireCodec::JsonNdjson,
+                session_id: 0,
+                accepted: false,
+                reason: Some("invalid token".to_string()),
+            },
+            CanonicalServerEvent::WorldDelta {
+                tick: 321,
+                world_hour: 18.25,
+                zone_id: 1,
+                anchor_pos: [50.0, 1.0, -30.0],
+                entities: vec![CompactEntityDelta {
+                    entity_id: 77,
+                    position: [52.5, 1.25, -28.0],
+                    yaw: 3.14,
+                    state: PackedEntityState {
+                        pvp_flag: PvpFlagState::Chaotic,
+                        uniform: ProfessionUniform::BlacksmithApron,
+                        is_jumping: true,
+                        hp_byte: 199,
+                    },
+                    zone_id: 1,
+                }],
+            },
+            CanonicalServerEvent::EstateGuardView {
+                estate_id: 7001,
+                guards: vec![
+                    VisibleEntityRecord {
+                        entity_id: 3001,
+                        position: [15.0, 1.0, -10.0],
+                        yaw: 0.75,
+                        state: PackedEntityState::default(),
+                        zone_id: 2,
+                        display_label: REDACTED_GUARD_LABEL.to_string(),
+                        is_estate_guard: true,
+                        estate_id: Some(7001),
+                        hidden_guard_tier: None,
+                    },
+                    VisibleEntityRecord {
+                        entity_id: 3002,
+                        position: [18.5, 1.0, -12.25],
+                        yaw: 2.5,
+                        state: PackedEntityState::default(),
+                        zone_id: 2,
+                        display_label: "Royal Sentinel Tier-4".to_string(),
+                        is_estate_guard: true,
+                        estate_id: Some(7001),
+                        hidden_guard_tier: Some(4),
+                    },
+                ],
+            },
+            CanonicalServerEvent::CombatEvent {
+                attacker_id: 10,
+                target_id: 20,
+                skill: StarterSkill::FighterStrike,
+                damage: 42.5,
+                target_hp_byte: 180,
+                lethal_kill: false,
+                attacker_pvp: PvpFlagState::Flagged,
+            },
+            CanonicalServerEvent::AuctionReceipt {
+                listing_id: 55_123,
+                item_id: 404,
+                quantity: 5,
+                total_copper: 75_000,
+                accepted: true,
+                note: "Sold on Veldris Exchange".to_string(),
+            },
+            CanonicalServerEvent::ErrorNotice {
+                code: 403,
+                message: "Forbidden estate inspection".to_string(),
+            },
+            CanonicalServerEvent::Pong {
+                client_time_ms: 1_000,
+                server_time_ms: 1_018,
+                nonce: 99,
+            },
+        ];
+
+        for ev in &events {
+            let json_bytes = encode_server_event(WireCodec::JsonNdjson, ev).expect("json encode");
+            assert!(json_bytes.ends_with(b"\n"));
+            let from_json =
+                decode_server_event(WireCodec::JsonNdjson, &json_bytes).expect("json decode");
+            assert_eq!(&from_json, ev);
+
+            let bin_bytes =
+                encode_server_event(WireCodec::CompactBinary, ev).expect("binary encode");
+            assert_eq!(bin_bytes[0], PROTOCOL_MAGIC_VERSION);
+            let from_bin =
+                decode_server_event(WireCodec::CompactBinary, &bin_bytes).expect("binary decode");
+
+            match (ev, &from_bin) {
+                (
+                    CanonicalServerEvent::WorldDelta {
+                        tick: t1,
+                        world_hour: h1,
+                        zone_id: z1,
+                        anchor_pos: a1,
+                        entities: e1,
+                    },
+                    CanonicalServerEvent::WorldDelta {
+                        tick: t2,
+                        world_hour: h2,
+                        zone_id: z2,
+                        anchor_pos: a2,
+                        entities: e2,
+                    },
+                ) => {
+                    assert_eq!((t1, z1, e1.len()), (t2, z2, e2.len()));
+                    assert!((h1 - h2).abs() <= 0.001);
+                    for axis in 0..3 {
+                        assert!((a1[axis] - a2[axis]).abs() <= 0.006);
+                        assert!((e1[0].position[axis] - e2[0].position[axis]).abs() <= 0.006);
+                    }
+                    assert_eq!(e1[0].entity_id, e2[0].entity_id);
+                    assert_eq!(e1[0].state, e2[0].state);
+                    assert!(circular_angle_diff(e1[0].yaw, e2[0].yaw) <= 0.0002);
+                }
+                (
+                    CanonicalServerEvent::EstateGuardView {
+                        estate_id: id1,
+                        guards: g1,
+                    },
+                    CanonicalServerEvent::EstateGuardView {
+                        estate_id: id2,
+                        guards: g2,
+                    },
+                ) => {
+                    assert_eq!(id1, id2);
+                    assert_eq!(g1.len(), g2.len());
+                    for (a, b) in g1.iter().zip(g2.iter()) {
+                        assert_eq!(a.entity_id, b.entity_id);
+                        assert_eq!(a.state, b.state);
+                        assert_eq!(a.zone_id, b.zone_id);
+                        assert_eq!(a.display_label, b.display_label);
+                        assert_eq!(a.is_estate_guard, b.is_estate_guard);
+                        assert_eq!(a.estate_id, b.estate_id);
+                        assert_eq!(a.hidden_guard_tier, b.hidden_guard_tier);
+                        for axis in 0..3 {
+                            assert!((a.position[axis] - b.position[axis]).abs() <= 0.006);
+                        }
+                        assert!(circular_angle_diff(a.yaw, b.yaw) <= 0.0002);
+                    }
+                }
+                _ => assert_eq!(ev, &from_bin),
+            }
+        }
+    }
+
+    #[test]
+    fn session_handshake_rejects_invalid_tokens_and_gates_gameplay_commands() {
+        let secret = b"veldris-siege-auth-secret-key";
+        let mut validator = SessionAuthValidator::with_signing_secret(secret.to_vec());
+        validator
+            .register_token("registered-alpha-token", 10, 1001)
+            .expect("register token");
+
+        let mut session = NegotiatedSession::new();
+        assert!(!session.is_authenticated());
+
+        // 1. Gameplay command before handshake MUST be rejected
+        let pre_auth_move = CanonicalClientCommand::Move {
+            seq: 1,
+            timestamp_ms: 500,
+            position: [0.0, 0.0, 0.0],
+            yaw: 0.0,
+            is_sprinting: false,
+        };
+        assert_eq!(
+            session.admit_command(&pre_auth_move, &validator),
+            Err(SessionError::SessionNotAuthenticated)
+        );
+
+        // 2. Empty/whitespace token rejected
+        assert_eq!(
+            session.admit_command(
+                &CanonicalClientCommand::Handshake {
+                    protocol_version: PROTOCOL_VERSION,
+                    preferred_codec: WireCodec::CompactBinary,
+                    session_token: "   ".to_string(),
+                },
+                &validator,
+            ),
+            Err(SessionError::EmptySessionToken)
+        );
+
+        // 3. Invalid/tampered token rejected
+        assert_eq!(
+            session.admit_command(
+                &CanonicalClientCommand::Handshake {
+                    protocol_version: PROTOCOL_VERSION,
+                    preferred_codec: WireCodec::CompactBinary,
+                    session_token: "v1.42.9001.0000000000000000".to_string(),
+                },
+                &validator,
+            ),
+            Err(SessionError::InvalidSessionToken)
+        );
+
+        // 4. Unsupported protocol version rejected
+        let signed_token = SessionAuthValidator::sign_token(42, 9001, secret);
+        assert_eq!(
+            session.admit_command(
+                &CanonicalClientCommand::Handshake {
+                    protocol_version: PROTOCOL_VERSION + 1,
+                    preferred_codec: WireCodec::CompactBinary,
+                    session_token: signed_token.clone(),
+                },
+                &validator,
+            ),
+            Err(SessionError::UnsupportedProtocolVersion {
+                expected: PROTOCOL_VERSION,
+                actual: PROTOCOL_VERSION + 1,
+            })
+        );
+
+        // 5. Valid signed token succeeds and locks negotiated WireCodec once
+        let ack = session
+            .admit_command(
+                &CanonicalClientCommand::Handshake {
+                    protocol_version: PROTOCOL_VERSION,
+                    preferred_codec: WireCodec::CompactBinary,
+                    session_token: signed_token.clone(),
+                },
+                &validator,
+            )
+            .expect("valid handshake")
+            .expect("HandshakeAck");
+        assert_eq!(
+            ack,
+            CanonicalServerEvent::HandshakeAck {
+                protocol_version: PROTOCOL_VERSION,
+                negotiated_codec: WireCodec::CompactBinary,
+                session_id: 9001,
+                accepted: true,
+                reason: None,
+            }
+        );
+        assert!(session.is_authenticated());
+        assert_eq!(session.negotiated_codec(), Some(WireCodec::CompactBinary));
+
+        // 6. Re-handshake rejected; gameplay commands now admitted cleanly
+        assert_eq!(
+            session.admit_command(
+                &CanonicalClientCommand::Handshake {
+                    protocol_version: PROTOCOL_VERSION,
+                    preferred_codec: WireCodec::JsonNdjson,
+                    session_token: signed_token,
+                },
+                &validator,
+            ),
+            Err(SessionError::HandshakeAlreadyCompleted)
+        );
+        assert_eq!(session.admit_command(&pre_auth_move, &validator), Ok(None));
+
+        // 7. Registered token also works on a JsonNdjson session
+        let mut json_session = NegotiatedSession::new();
+        let json_ack = json_session
+            .admit_command(
+                &CanonicalClientCommand::Handshake {
+                    protocol_version: PROTOCOL_VERSION,
+                    preferred_codec: WireCodec::JsonNdjson,
+                    session_token: "registered-alpha-token".to_string(),
+                },
+                &validator,
+            )
+            .expect("registered handshake")
+            .expect("HandshakeAck");
+        assert_eq!(
+            json_session.negotiated_codec(),
+            Some(WireCodec::JsonNdjson)
+        );
+        let wire = json_session.encode_outgoing(&json_ack).expect("encode ack");
+        assert!(wire.ends_with(b"\n"));
+    }
+
+    #[test]
+    fn canonical_codec_rejects_malformed_ndjson_non_finite_floats_and_overlong_strings() {
+        // Non-finite float rejected in BOTH JsonNdjson and CompactBinary
+        let nan_cmd = CanonicalClientCommand::Move {
+            seq: 1,
+            timestamp_ms: 100,
+            position: [f32::NAN, 0.0, 0.0],
+            yaw: 0.0,
+            is_sprinting: false,
+        };
+        assert_eq!(
+            encode_client_cmd(WireCodec::JsonNdjson, &nan_cmd),
+            Err(SessionError::Codec(ProtoError::NonFiniteFloat))
+        );
+        assert_eq!(
+            encode_client_cmd(WireCodec::CompactBinary, &nan_cmd),
+            Err(SessionError::Codec(ProtoError::NonFiniteFloat))
+        );
+
+        // Multi-line NDJSON injection rejected
+        let injected = b"{\"type\":\"Ping\",\"client_time_ms\":1,\"nonce\":2}\n{\"type\":\"Ping\",\"client_time_ms\":3,\"nonce\":4}\n";
+        assert!(matches!(
+            decode_client_cmd(WireCodec::JsonNdjson, injected),
+            Err(SessionError::InvalidJsonFrame(_))
+        ));
+
+        // Overlong wire string rejected in BOTH codecs
+        let huge_notice = CanonicalServerEvent::ErrorNotice {
+            code: 500,
+            message: "x".repeat(MAX_WIRE_STRING_BYTES + 1),
+        };
+        assert!(matches!(
+            encode_server_event(WireCodec::JsonNdjson, &huge_notice),
+            Err(SessionError::StringTooLong { .. })
+        ));
+        assert!(matches!(
+            encode_server_event(WireCodec::CompactBinary, &huge_notice),
+            Err(SessionError::StringTooLong { .. })
+        ));
     }
 }

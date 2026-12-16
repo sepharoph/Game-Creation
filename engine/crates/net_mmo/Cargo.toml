@@ -9,9 +9,16 @@ core_ecs = { path = "../core_ecs" }
 world_schema = { path = "../world_schema" }
 sim_kernel = { path = "../sim_kernel" }
 agent_bus = { path = "../agent_bus" }
+net_proto = { path = "../net_proto" }
+world_store = { path = "../world_store" }
+quest_sim = { path = "../quest_sim" }
+tavern_games = { path = "../tavern_games" }
+crafting_sim = { path = "../crafting_sim" }
+classes_olympiad = { path = "../classes_olympiad" }
 glam.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 log.workspace = true
 env_logger.workspace = true
