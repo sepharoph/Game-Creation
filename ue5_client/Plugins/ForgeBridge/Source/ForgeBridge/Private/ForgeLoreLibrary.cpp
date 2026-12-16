@@ -3,6 +3,7 @@
 #include "ForgeLoreLibrary.h"
 #include "ForgeBridgeModule.h"
 
+#include "Containers/Set.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Misc/FileHelper.h"
@@ -13,18 +14,18 @@
 TArray<FForgeLoreBook> UForgeLoreLibrary::CachedBooks;
 FString UForgeLoreLibrary::CachedSourcePath;
 
-FString UForgeLoreLibrary::ResolveDefaultLoreBooksPath()
+FString UForgeLoreLibrary::ResolveLoreBookFilePath(const FString& FileName)
 {
-	// Candidate paths cover:
-	//  - ProjectDir/..          -> <repo>/game_data/books/starter_lore_books.json (standard ue5_client/ layout)
-	//  - ProjectContentDir/../.. -> ../../game_data/books/starter_lore_books.json (relative to Content/)
-	//  - ProjectDir/../..       -> ../../game_data/books/starter_lore_books.json
-	//  - ProjectContentDir/Data -> packaged build fallback
+	// Candidate paths cover (cross-platform via FPaths::Combine):
+	//  - ProjectDir/..           -> <repo>/game_data/books/<FileName> (standard ue5_client/ layout)
+	//  - ProjectContentDir/../.. -> ../../game_data/books/<FileName> (relative to Content/)
+	//  - ProjectDir/../..        -> ../../game_data/books/<FileName>
+	//  - ProjectContentDir/Data  -> packaged build fallback
 	const TArray<FString> Candidates = {
-		FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectDir(), TEXT(".."), TEXT("game_data"), TEXT("books"), TEXT("starter_lore_books.json"))),
-		FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectContentDir(), TEXT(".."), TEXT(".."), TEXT("game_data"), TEXT("books"), TEXT("starter_lore_books.json"))),
-		FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectDir(), TEXT(".."), TEXT(".."), TEXT("game_data"), TEXT("books"), TEXT("starter_lore_books.json"))),
-		FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Data"), TEXT("starter_lore_books.json")))
+		FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectDir(), TEXT(".."), TEXT("game_data"), TEXT("books"), FileName)),
+		FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectContentDir(), TEXT(".."), TEXT(".."), TEXT("game_data"), TEXT("books"), FileName)),
+		FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectDir(), TEXT(".."), TEXT(".."), TEXT("game_data"), TEXT("books"), FileName)),
+		FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Data"), FileName))
 	};
 
 	for (const FString& Path : Candidates)
@@ -38,37 +39,109 @@ FString UForgeLoreLibrary::ResolveDefaultLoreBooksPath()
 	return Candidates[0];
 }
 
+FString UForgeLoreLibrary::ResolveDefaultLoreBooksPath()
+{
+	return ResolveLoreBookFilePath(TEXT("starter_lore_books.json"));
+}
+
+TArray<FString> UForgeLoreLibrary::ResolveDefaultLoreBookPaths()
+{
+	TArray<FString> Paths;
+	Paths.Reserve(2);
+	Paths.Add(ResolveLoreBookFilePath(TEXT("starter_lore_books.json")));
+	Paths.Add(ResolveLoreBookFilePath(TEXT("housing_thieves_books.json")));
+	return Paths;
+}
+
+FString UForgeLoreLibrary::ResolvePathsAndCacheKey(const FString& CustomJsonPath, TArray<FString>& OutPaths)
+{
+	OutPaths.Reset();
+	if (CustomJsonPath.IsEmpty())
+	{
+		OutPaths = ResolveDefaultLoreBookPaths();
+		return FString::Join(OutPaths, TEXT("|"));
+	}
+
+	const FString ResolvedPath = FPaths::ConvertRelativePathToFull(CustomJsonPath);
+	OutPaths.Add(ResolvedPath);
+	return ResolvedPath;
+}
+
+TArray<FForgeLoreBook> UForgeLoreLibrary::LoadStarterBooks()
+{
+	TArray<FForgeLoreBook> Books;
+	LoadAllLoreBooks(Books);
+	return Books;
+}
+
 bool UForgeLoreLibrary::LoadAllLoreBooks(TArray<FForgeLoreBook>& OutBooks, FString CustomJsonPath)
 {
-	const FString ResolvedPath = CustomJsonPath.IsEmpty()
-		? ResolveDefaultLoreBooksPath()
-		: FPaths::ConvertRelativePathToFull(CustomJsonPath);
+	TArray<FString> PathsToLoad;
+	const FString CacheKey = ResolvePathsAndCacheKey(CustomJsonPath, PathsToLoad);
 
-	if (CachedBooks.Num() > 0 && CachedSourcePath == ResolvedPath)
+	if (CachedBooks.Num() > 0 && CachedSourcePath == CacheKey)
 	{
 		OutBooks = CachedBooks;
 		return true;
 	}
 
-	return ReloadLoreBooks(OutBooks, ResolvedPath);
+	return ReloadLoreBooks(OutBooks, CustomJsonPath);
 }
 
 bool UForgeLoreLibrary::ReloadLoreBooks(TArray<FForgeLoreBook>& OutBooks, FString CustomJsonPath)
 {
-	const FString ResolvedPath = CustomJsonPath.IsEmpty()
-		? ResolveDefaultLoreBooksPath()
-		: FPaths::ConvertRelativePathToFull(CustomJsonPath);
+	TArray<FString> PathsToLoad;
+	const FString CacheKey = ResolvePathsAndCacheKey(CustomJsonPath, PathsToLoad);
 
 	OutBooks.Reset();
-	if (!ParseLoreBooksFromFile(ResolvedPath, OutBooks))
+	TSet<FString> SeenBookIds;
+	int32 LoadedFileCount = 0;
+	int32 TotalPageCount = 0;
+
+	for (const FString& FilePath : PathsToLoad)
+	{
+		TArray<FForgeLoreBook> FileBooks;
+		if (!ParseLoreBooksFromFile(FilePath, FileBooks))
+		{
+			continue;
+		}
+
+		++LoadedFileCount;
+		OutBooks.Reserve(OutBooks.Num() + FileBooks.Num());
+
+		for (FForgeLoreBook& Book : FileBooks)
+		{
+			if (!Book.Id.IsEmpty())
+			{
+				const FString NormalizedId = Book.Id.ToLower();
+				if (SeenBookIds.Contains(NormalizedId))
+				{
+					UE_LOG(LogForgeBridge, Verbose, TEXT("Skipping duplicate Lore Book id '%s' from %s"), *Book.Id, *FilePath);
+					continue;
+				}
+				SeenBookIds.Add(NormalizedId);
+			}
+
+			TotalPageCount += Book.Pages.Num();
+			OutBooks.Add(MoveTemp(Book));
+		}
+	}
+
+	if (OutBooks.Num() == 0)
 	{
 		return false;
 	}
 
 	CachedBooks = OutBooks;
-	CachedSourcePath = ResolvedPath;
+	CachedSourcePath = CacheKey;
 
-	UE_LOG(LogForgeBridge, Log, TEXT("Loaded %d multi-page Lore Books from %s"), OutBooks.Num(), *ResolvedPath);
+	UE_LOG(
+		LogForgeBridge,
+		Log,
+		TEXT("Loaded %d unique multi-page Lore Books (%d total pages) from %d file(s)."),
+		OutBooks.Num(),
+		TotalPageCount,
+		LoadedFileCount);
 	return true;
 }
 

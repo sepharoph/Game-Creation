@@ -10,12 +10,16 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/SkeletalMesh.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "Misc/PackageName.h"
+#include "UObject/SoftObjectPath.h"
+#include "UObject/UObjectGlobals.h"
 
 AForgePlayerCharacter::AForgePlayerCharacter()
 {
@@ -24,6 +28,11 @@ AForgePlayerCharacter::AForgePlayerCharacter()
 	if (UCapsuleComponent* CapsuleComp = GetCapsuleComponent())
 	{
 		CapsuleComp->InitCapsuleSize(42.0f, 96.0f);
+	}
+
+	if (USkeletalMeshComponent* CharacterMesh = GetMesh())
+	{
+		CharacterMesh->SetRelativeLocationAndRotation(FVector(0.0f, 0.0f, -96.0f), FRotator(0.0f, -90.0f, 0.0f));
 	}
 
 	// Third-person default: character rotates toward movement direction, camera orbits freely.
@@ -37,7 +46,7 @@ AForgePlayerCharacter::AForgePlayerCharacter()
 		MoveComp->RotationRate = FRotator(0.0f, 540.0f, 0.0f);
 		MoveComp->JumpZVelocity = 560.0f;
 		MoveComp->AirControl = 0.35f;
-		MoveComp->MaxWalkSpeed = 520.0f;
+		MoveComp->MaxWalkSpeed = WalkSpeed;
 		MoveComp->MinAnalogWalkSpeed = 20.0f;
 		MoveComp->BrakingDecelerationWalking = 2000.0f;
 		MoveComp->BrakingDecelerationFalling = 1500.0f;
@@ -70,15 +79,29 @@ void AForgePlayerCharacter::BeginPlay()
 	{
 		CameraBoom->TargetArmLength = DesiredArmLength;
 		CameraBoom->SocketOffset = ThirdPersonSocketOffset;
+		CameraBoom->bUsePawnControlRotation = true;
 	}
 
+	if (FollowCamera)
+	{
+		FollowCamera->bUsePawnControlRotation = false;
+	}
+
+	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+	{
+		MoveComp->MaxWalkSpeed = bIsSprinting ? SprintSpeed : WalkSpeed;
+	}
+
+	TryAssignFallbackSkeletalMesh();
 	AddDefaultInputMappingContext();
+	ConfigureLocalPlayerInputMode();
 }
 
 void AForgePlayerCharacter::NotifyControllerChanged()
 {
 	Super::NotifyControllerChanged();
 	AddDefaultInputMappingContext();
+	ConfigureLocalPlayerInputMode();
 }
 
 void AForgePlayerCharacter::AddDefaultInputMappingContext()
@@ -94,6 +117,62 @@ void AForgePlayerCharacter::AddDefaultInputMappingContext()
 			ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
 		{
 			InputSubsystem->AddMappingContext(DefaultMappingContext, 0);
+		}
+	}
+}
+
+void AForgePlayerCharacter::ConfigureLocalPlayerInputMode()
+{
+	if (!IsLocallyControlled())
+	{
+		return;
+	}
+
+	if (APlayerController* PC = Cast<APlayerController>(Controller))
+	{
+		PC->SetShowMouseCursor(false);
+
+		FInputModeGameOnly GameOnlyMode;
+		GameOnlyMode.SetConsumeCaptureMouseDown(false);
+		PC->SetInputMode(GameOnlyMode);
+	}
+}
+
+void AForgePlayerCharacter::TryAssignFallbackSkeletalMesh()
+{
+	USkeletalMeshComponent* CharacterMesh = GetMesh();
+	if (!CharacterMesh || CharacterMesh->GetSkeletalMeshAsset() != nullptr)
+	{
+		return;
+	}
+
+	// Safe optional lookup: only attempts to load an asset if its package actually exists on disk.
+	static const TCHAR* CandidateMeshPaths[] = {
+		TEXT("/Game/MetaHumans/Player/Body/SKM_PlayerBody.SKM_PlayerBody"),
+		TEXT("/Game/MetaHumans/Hero/Body/SKM_HeroBody.SKM_HeroBody"),
+		TEXT("/Game/MetaHumans/Common/Female/Medium/NormalWeight/Body/f_med_nrw_body.f_med_nrw_body"),
+		TEXT("/Game/MetaHumans/Common/Male/Medium/NormalWeight/Body/m_med_nrw_body.m_med_nrw_body"),
+		TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"),
+		TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny.SKM_Manny"),
+		TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple"),
+		TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn.SKM_Quinn"),
+		TEXT("/Game/Characters/Player/SKM_Player.SKM_Player")
+	};
+
+	for (const TCHAR* RawPath : CandidateMeshPaths)
+	{
+		const FSoftObjectPath CandidatePath(RawPath);
+		const FString LongPackageName = CandidatePath.GetLongPackageName();
+		if (LongPackageName.IsEmpty() || !FPackageName::DoesPackageExist(LongPackageName))
+		{
+			continue;
+		}
+
+		if (USkeletalMesh* LoadedMesh = LoadObject<USkeletalMesh>(nullptr, *CandidatePath.ToString()))
+		{
+			CharacterMesh->SetSkeletalMeshAsset(LoadedMesh);
+			UE_LOG(LogForgeBridge, Log, TEXT("Assigned fallback player skeletal mesh: %s"), *CandidatePath.ToString());
+			return;
 		}
 	}
 }
@@ -155,10 +234,17 @@ void AForgePlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInp
 		{
 			EnhancedInput->BindAction(ToggleCameraAction, ETriggerEvent::Started, this, &AForgePlayerCharacter::ToggleFirstThirdPerson);
 		}
+
+		if (SprintAction)
+		{
+			EnhancedInput->BindAction(SprintAction, ETriggerEvent::Started, this, &AForgePlayerCharacter::StartSprinting);
+			EnhancedInput->BindAction(SprintAction, ETriggerEvent::Completed, this, &AForgePlayerCharacter::StopSprinting);
+			EnhancedInput->BindAction(SprintAction, ETriggerEvent::Canceled, this, &AForgePlayerCharacter::StopSprinting);
+		}
 	}
 
-	// Zero-config fallback bindings so Spacebar Jump, WASD, Mouse Look, Scroll Zoom, and V Toggle
-	// work immediately before Enhanced Input DataAssets are assigned in a Blueprint subclass.
+	// Zero-config fallback bindings so Spacebar Jump, WASD/Arrows, Mouse Look, Scroll Zoom,
+	// V Camera Toggle, and LeftShift Sprint work immediately before Enhanced Input DataAssets exist.
 	if (PlayerInputComponent)
 	{
 		if (!JumpAction)
@@ -169,7 +255,14 @@ void AForgePlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInp
 
 		if (!ToggleCameraAction)
 		{
+			PlayerInputComponent->BindAction(TEXT("ToggleCameraView"), IE_Pressed, this, &AForgePlayerCharacter::ToggleFirstThirdPerson);
 			PlayerInputComponent->BindAction(TEXT("ToggleCameraPerspective"), IE_Pressed, this, &AForgePlayerCharacter::ToggleFirstThirdPerson);
+		}
+
+		if (!SprintAction)
+		{
+			PlayerInputComponent->BindAction(TEXT("Sprint"), IE_Pressed, this, &AForgePlayerCharacter::StartSprinting);
+			PlayerInputComponent->BindAction(TEXT("Sprint"), IE_Released, this, &AForgePlayerCharacter::StopSprinting);
 		}
 
 		if (!MoveAction)
@@ -362,6 +455,24 @@ void AForgePlayerCharacter::RegisterMetaHumanMeshes(
 	OnMetaHumanRigBound();
 }
 
+void AForgePlayerCharacter::StartSprinting()
+{
+	bIsSprinting = true;
+	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+	{
+		MoveComp->MaxWalkSpeed = SprintSpeed;
+	}
+}
+
+void AForgePlayerCharacter::StopSprinting()
+{
+	bIsSprinting = false;
+	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+	{
+		MoveComp->MaxWalkSpeed = WalkSpeed;
+	}
+}
+
 void AForgePlayerCharacter::ApplyFirstPersonVisibility(bool bHideHead)
 {
 	const bool bShouldHide = bHideHead && bHideHeadInFirstPerson;
@@ -373,6 +484,16 @@ void AForgePlayerCharacter::ApplyFirstPersonVisibility(bool bHideHead)
 	if (MetaHumanHairMesh)
 	{
 		MetaHumanHairMesh->SetOwnerNoSee(bShouldHide);
+	}
+
+	// If no dedicated MetaHuman face/hair components are bound, hide the single-piece base mesh
+	// in First-Person so the camera does not clip inside the character head.
+	if (!MetaHumanFaceMesh && !MetaHumanHairMesh)
+	{
+		if (USkeletalMeshComponent* CharacterMesh = GetMesh())
+		{
+			CharacterMesh->SetOwnerNoSee(bShouldHide);
+		}
 	}
 }
 

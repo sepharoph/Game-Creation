@@ -17,12 +17,12 @@ class USpringArmComponent;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnForgeCameraPerspectiveChanged, bool, bIsFirstPerson);
 
 /**
- * Native UE5.5 player character for Veldris.
+ * Native UE 5.9 player character for Fate of the Future (Veldris).
  * Features:
- *  - Native Spacebar Jump (`Jump()` / `StopJumping()`)
- *  - Smooth scroll-wheel Third-Person <-> First-Person camera zoom + instant toggle
- *  - WASD movement & mouse-look via Enhanced Input (with legacy fallback)
- *  - Blueprint hooks for MetaHuman skeletal meshes and `UForgeMmoSubsystem` sync
+ *  - Native Spacebar Jump (`Jump()` / `StopJumping()`) and LeftShift Sprint
+ *  - Smooth scroll-wheel Third-Person <-> First-Person camera zoom + instant `V` toggle
+ *  - WASD / Arrow movement & mouse-look via Enhanced Input with zero-config legacy fallback
+ *  - Optional runtime MetaHuman / Character mesh lookup and `UForgeMmoSubsystem` sync
  */
 UCLASS(Blueprintable)
 class FORGEBRIDGE_API AForgePlayerCharacter : public ACharacter
@@ -57,6 +57,22 @@ public:
 	/** True if currently in First-Person camera perspective. */
 	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Camera")
 	bool IsFirstPerson() const { return bIsFirstPerson; }
+
+	/** True if currently in First-Person camera perspective (HUD/Blueprint alias). */
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Camera")
+	bool IsInFirstPerson() const { return bIsFirstPerson; }
+
+	/** Begin sprinting by raising `MaxWalkSpeed` to `SprintSpeed`. */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Movement")
+	void StartSprinting();
+
+	/** Stop sprinting and restore `MaxWalkSpeed` to `WalkSpeed`. */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Movement")
+	void StopSprinting();
+
+	/** True while the character is actively sprinting. */
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Movement")
+	bool IsSprinting() const { return bIsSprinting; }
 
 	/**
 	 * Register optional MetaHuman skeletal mesh components from Blueprint so the
@@ -100,6 +116,8 @@ protected:
 	void LegacyCameraZoom(float Value);
 
 	void AddDefaultInputMappingContext();
+	void ConfigureLocalPlayerInputMode();
+	void TryAssignFallbackSkeletalMesh();
 	void ApplyMovementInput(float ForwardAxis, float RightAxis);
 	void ApplyFirstPersonVisibility(bool bHideHead);
 
@@ -128,6 +146,17 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "ForgeBridge|Input")
 	TObjectPtr<UInputAction> ToggleCameraAction;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "ForgeBridge|Input")
+	TObjectPtr<UInputAction> SprintAction;
+
+	// ---- Movement Tuning ----
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Movement", meta = (ClampMin = "50.0"))
+	float WalkSpeed = 520.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Movement", meta = (ClampMin = "100.0"))
+	float SprintSpeed = 820.0f;
 
 	// ---- Camera Tuning ----
 
@@ -179,6 +208,7 @@ protected:
 
 private:
 	bool bIsFirstPerson = false;
+	bool bIsSprinting = false;
 	float DesiredArmLength = 420.0f;
 	float LastThirdPersonArmLength = 420.0f;
 

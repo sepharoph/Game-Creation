@@ -15,7 +15,9 @@ public class VeldrisClient : ModuleRules
 			"Engine",
 			"InputCore",
 			"EnhancedInput",
-			"ForgeBridge"
+			"ForgeBridge",
+			"Slate",
+			"SlateCore"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[]

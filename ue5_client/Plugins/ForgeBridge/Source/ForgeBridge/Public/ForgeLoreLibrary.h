@@ -40,8 +40,10 @@ struct FORGEBRIDGE_API FForgeLoreBook
 };
 
 /**
- * Blueprint function library loading all 25+ multi-page Lore Books from
- * `game_data/books/starter_lore_books.json` for immediate use in UMG two-page book widgets.
+ * Blueprint function library loading all 28+ multi-page Lore Books from
+ * `game_data/books/starter_lore_books.json` (Books #1-25) and
+ * `game_data/books/housing_thieves_books.json` (Books #26-28)
+ * for immediate use in UMG two-page book widgets and HUD overlays.
  */
 UCLASS()
 class FORGEBRIDGE_API UForgeLoreLibrary : public UBlueprintFunctionLibrary
@@ -52,6 +54,14 @@ public:
 	/** Resolve the default path to `starter_lore_books.json` across repo/editor/packaged layouts. */
 	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Lore")
 	static FString ResolveDefaultLoreBooksPath();
+
+	/** Resolve all default Lore Book JSON paths (`starter_lore_books.json` and `housing_thieves_books.json`). */
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Lore")
+	static TArray<FString> ResolveDefaultLoreBookPaths();
+
+	/** Load all 28 unique starter + housing/thieves Lore Books (302 pages total, cached after first load). */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Lore")
+	static TArray<FForgeLoreBook> LoadStarterBooks();
 
 	/** Load all Lore Books (cached after first successful load unless a custom path is provided). */
 	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Lore")
@@ -88,6 +98,8 @@ public:
 	static void ClearCache();
 
 private:
+	static FString ResolveLoreBookFilePath(const FString& FileName);
+	static FString ResolvePathsAndCacheKey(const FString& CustomJsonPath, TArray<FString>& OutPaths);
 	static bool ParseLoreBooksFromFile(const FString& FilePath, TArray<FForgeLoreBook>& OutBooks);
 
 	static TArray<FForgeLoreBook> CachedBooks;
