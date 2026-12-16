@@ -8,7 +8,8 @@
 
 /**
  * Default playable GameMode for Fate of the Future (World of Veldris).
- * Spawns AForgePlayerCharacter with AFateHud and initiates a non-blocking
+ * Applies saved / auto-tuned graphics & frame-rate preferences on startup,
+ * spawns AForgePlayerCharacter with AFateHud, and initiates a non-blocking
  * TCP connection to the local Rust authoritative MMO server on BeginPlay.
  */
 UCLASS(Blueprintable)

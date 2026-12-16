@@ -6,6 +6,7 @@
 #include "Engine/GameInstance.h"
 #include "ForgeMmoSubsystem.h"
 #include "ForgePlayerCharacter.h"
+#include "ForgeSettingsLibrary.h"
 
 AFateGameMode::AFateGameMode()
 {
@@ -16,6 +17,10 @@ AFateGameMode::AFateGameMode()
 void AFateGameMode::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// Apply saved or GPU-tuned graphics & frame-rate profile immediately on startup
+	// before connecting to the MMO server to prevent first-frame Epic-preset stutter.
+	UForgeSettingsLibrary::ApplySavedPrefsOnStartup();
 
 	if (!bAutoConnectToMmoServer)
 	{

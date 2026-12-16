@@ -164,6 +164,12 @@ pub struct SimWorld {
     pub zones: Vec<ZoneVolume>,
     pub books: Vec<LoreBook>,
     pub last_tick_micros: u64,
+    /// Cached entity indices & reusable tick buffers (avoids per-tick Vec allocations & O(N log N) sorts).
+    tracked_characters: Vec<EntityId>,
+    tracked_npcs: Vec<EntityId>,
+    npc_move_scratch: Vec<(EntityId, f32, Vec3)>,
+    tracked_ecs_entity_count: usize,
+    primary_safe_entity: Option<EntityId>,
 }
 
 impl Default for SimWorld {
@@ -182,6 +188,11 @@ impl SimWorld {
             zones: Vec::new(),
             books: Vec::new(),
             last_tick_micros: 0,
+            tracked_characters: Vec::new(),
+            tracked_npcs: Vec::new(),
+            npc_move_scratch: Vec::new(),
+            tracked_ecs_entity_count: 0,
+            primary_safe_entity: None,
         }
     }
 
@@ -222,9 +233,11 @@ impl SimWorld {
                     stops: bp.routine,
                 },
             );
+            self.tracked_npcs.push(e);
         }
         if bp.visual == EntityVisualKind::PlayerCharacter {
             self.ecs.insert(e, CharacterSheet::new(BaseArchetype::Fighter));
+            self.tracked_characters.push(e);
         }
         if bp.visual == EntityVisualKind::PhysicalSafe {
             self.ecs.insert(
@@ -235,7 +248,11 @@ impl SimWorld {
                     lock_difficulty: 3,
                 },
             );
+            if self.primary_safe_entity.is_none() {
+                self.primary_safe_entity = Some(e);
+            }
         }
+        self.tracked_ecs_entity_count = self.ecs.entity_count();
         e
     }
 
@@ -264,14 +281,48 @@ impl SimWorld {
             },
         );
         self.ecs.insert(e, CharacterSheet::new(archetype));
+        self.tracked_characters.push(e);
+        self.tracked_ecs_entity_count = self.ecs.entity_count();
         e
     }
 
+    /// Despawn an entity and keep cached simulation indices in sync.
+    pub fn despawn_entity(&mut self, entity: EntityId) -> bool {
+        let removed = self.ecs.despawn(entity);
+        if removed {
+            if let Some(pos) = self.tracked_characters.iter().position(|&e| e == entity) {
+                self.tracked_characters.swap_remove(pos);
+            }
+            if let Some(pos) = self.tracked_npcs.iter().position(|&e| e == entity) {
+                self.tracked_npcs.swap_remove(pos);
+            }
+            if self.primary_safe_entity == Some(entity) {
+                self.primary_safe_entity = None;
+            }
+            self.tracked_ecs_entity_count = self.ecs.entity_count();
+        }
+        removed
+    }
+
+    /// O(1) lookup for the primary town/guild PhysicalSafe footprint scale (zero per-call allocation).
+    pub fn primary_safe_scale(&self) -> Option<Vec3> {
+        if let Some(safe_id) = self.primary_safe_entity {
+            if let Some(safe) = self.ecs.get::<PhysicalSafe>(safe_id) {
+                return Some(safe.footprint_scale());
+            }
+        }
+        self.ecs
+            .iter_component::<PhysicalSafe>()
+            .first()
+            .map(|(_, s)| s.footprint_scale())
+    }
+
     /// Returns the zone containing `pos`, or None (open wilderness).
+    #[inline]
     pub fn zone_at(&self, pos: Vec3) -> Option<&ZoneVolume> {
         self.zones
             .iter()
-            .find(|z| pos.distance(z.center) <= z.radius)
+            .find(|z| pos.distance_squared(z.center) <= z.radius * z.radius)
     }
 
     /// Permanently spend 1 manual stat point (cannot be freely undone).
@@ -436,6 +487,16 @@ impl SimWorld {
             }
         }
 
+        self.apply_pvp_state_transition(attacker, target, lethal_kill, guild_war_active)
+    }
+
+    fn apply_pvp_state_transition(
+        &mut self,
+        attacker: EntityId,
+        target: EntityId,
+        lethal_kill: bool,
+        guild_war_active: bool,
+    ) -> Result<PvpFlagState, SimError> {
         let target_state = self
             .ecs
             .get::<CharacterSheet>(target)
@@ -509,10 +570,10 @@ impl SimWorld {
             StarterSkill::MageBolt => (22.0, 18.0),
         };
 
-        let dist = a_pos.distance(t_pos);
-        if dist > max_range {
+        let dist_sq = a_pos.distance_squared(t_pos);
+        if dist_sq > max_range * max_range {
             return Err(SimError::OutOfRange {
-                distance: dist,
+                distance: dist_sq.sqrt(),
                 max_range,
             });
         }
@@ -559,7 +620,8 @@ impl SimWorld {
             (dmg, if killed { 0.0 } else { t_sheet.hp }, killed)
         };
 
-        let pvp_state = self.apply_pvp_attack(attacker, target, lethal_kill, guild_war_active)?;
+        let pvp_state =
+            self.apply_pvp_state_transition(attacker, target, lethal_kill, guild_war_active)?;
         Ok(CombatOutcome {
             attacker,
             target,
@@ -619,24 +681,39 @@ impl SimWorld {
         Ok(new_scale)
     }
 
+    /// Resync cached entity index lists if an external caller directly spawned entities into `self.ecs`.
+    fn resync_tracked_indices(&mut self) {
+        self.tracked_characters.clear();
+        for (e, _) in self.ecs.iter_component::<CharacterSheet>() {
+            self.tracked_characters.push(e);
+        }
+        self.tracked_npcs.clear();
+        for (e, _) in self.ecs.iter_component::<NpcSchedule>() {
+            self.tracked_npcs.push(e);
+        }
+        self.tracked_ecs_entity_count = self.ecs.entity_count();
+    }
+
     /// Advance the deterministic simulation by `dt` seconds.
     pub fn step(&mut self, dt: f32) {
         let start = Instant::now();
         self.tick_count += 1;
         self.world_hour = (self.world_hour + dt * self.hours_per_second).rem_euclid(24.0);
 
-        // 1. Decay temporary Purple PvP flags & gentle HP/MP regeneration.
-        let sheet_ids: Vec<EntityId> = self
-            .ecs
-            .iter_component::<CharacterSheet>()
-            .into_iter()
-            .map(|(e, _)| e)
-            .collect();
-        for e in sheet_ids {
+        if self.ecs.entity_count() > self.tracked_ecs_entity_count {
+            self.resync_tracked_indices();
+        }
+
+        // 1. Decay temporary Purple PvP flags & gentle HP/MP regeneration (zero per-tick allocations).
+        let hp_regen = 2.5 * dt;
+        let mp_regen = 4.0 * dt;
+        let mut idx = 0;
+        while idx < self.tracked_characters.len() {
+            let e = self.tracked_characters[idx];
             if let Some(sheet) = self.ecs.get_mut::<CharacterSheet>(e) {
                 let derived = sheet.stats.derive(sheet.level);
-                sheet.hp = (sheet.hp + 2.5 * dt).min(derived.max_hp);
-                sheet.mp = (sheet.mp + 4.0 * dt).min(derived.max_mp);
+                sheet.hp = (sheet.hp + hp_regen).min(derived.max_hp);
+                sheet.mp = (sheet.mp + mp_regen).min(derived.max_mp);
                 if let PvpFlagState::Flagged { remaining_secs } = sheet.pvp_state {
                     let next = remaining_secs - dt;
                     sheet.pvp_state = if next <= 0.0 {
@@ -647,33 +724,48 @@ impl SimWorld {
                         }
                     };
                 }
+                idx += 1;
+            } else {
+                // Entity was despawned directly via `ecs.despawn`; prune in O(1).
+                self.tracked_characters.swap_remove(idx);
             }
         }
 
-        // 2. Living Town NPC time-of-day routines.
-        let scheduled: Vec<(EntityId, f32, Vec3)> = self
-            .ecs
-            .iter_component::<NpcSchedule>()
-            .into_iter()
-            .filter_map(|(e, sched)| {
-                let target = active_routine_target(&sched.stops, self.world_hour)?;
-                Some((e, sched.speed, target))
-            })
-            .collect();
+        // 2. Living Town NPC time-of-day routines (reuses `npc_move_scratch`, avoids sqrt when stationary).
+        if !self.tracked_npcs.is_empty() {
+            self.npc_move_scratch.clear();
+            let world_hour = self.world_hour;
+            let mut npc_idx = 0;
+            while npc_idx < self.tracked_npcs.len() {
+                let e = self.tracked_npcs[npc_idx];
+                if let Some(sched) = self.ecs.get::<NpcSchedule>(e) {
+                    if let Some(target) = active_routine_target(&sched.stops, world_hour) {
+                        self.npc_move_scratch.push((e, sched.speed, target));
+                    }
+                    npc_idx += 1;
+                } else {
+                    self.tracked_npcs.swap_remove(npc_idx);
+                }
+            }
 
-        for (e, speed, target) in scheduled {
-            if let Some(sp) = self.ecs.get_mut::<SpatialPosition>(e) {
-                let delta = target - sp.pos;
-                let dist = delta.length();
-                if dist > 0.1 {
-                    let move_dist = (speed * dt).min(dist);
-                    let dir = delta / dist;
-                    sp.pos += dir * move_dist;
-                    sp.yaw = dir.x.atan2(dir.z);
+            const ARRIVAL_EPS_SQ: f32 = 0.01; // 0.1m^2
+            for &(e, speed, target) in &self.npc_move_scratch {
+                if let Some(sp) = self.ecs.get_mut::<SpatialPosition>(e) {
+                    let delta = target - sp.pos;
+                    let dist_sq = delta.length_squared();
+                    if dist_sq > ARRIVAL_EPS_SQ {
+                        let dist = dist_sq.sqrt();
+                        let move_dist = (speed * dt).min(dist);
+                        let inv_dist = 1.0 / dist;
+                        let dir = delta * inv_dist;
+                        sp.pos += dir * move_dist;
+                        sp.yaw = dir.x.atan2(dir.z);
+                    }
                 }
             }
         }
 
+        self.tracked_ecs_entity_count = self.ecs.entity_count();
         self.last_tick_micros = start.elapsed().as_micros() as u64;
     }
 
@@ -700,11 +792,23 @@ impl SimWorld {
     pub fn telemetry(&self) -> SimTelemetry {
         let mut active_pvp_flags = 0;
         let mut chaotic_pk_count = 0;
-        for (_, sheet) in self.ecs.iter_component::<CharacterSheet>() {
-            match sheet.pvp_state {
-                PvpFlagState::Flagged { .. } => active_pvp_flags += 1,
-                PvpFlagState::Chaotic { .. } => chaotic_pk_count += 1,
-                PvpFlagState::Neutral => {}
+        if self.ecs.entity_count() <= self.tracked_ecs_entity_count {
+            for &e in &self.tracked_characters {
+                if let Some(sheet) = self.ecs.get::<CharacterSheet>(e) {
+                    match sheet.pvp_state {
+                        PvpFlagState::Flagged { .. } => active_pvp_flags += 1,
+                        PvpFlagState::Chaotic { .. } => chaotic_pk_count += 1,
+                        PvpFlagState::Neutral => {}
+                    }
+                }
+            }
+        } else {
+            for (_, sheet) in self.ecs.iter_component::<CharacterSheet>() {
+                match sheet.pvp_state {
+                    PvpFlagState::Flagged { .. } => active_pvp_flags += 1,
+                    PvpFlagState::Chaotic { .. } => chaotic_pk_count += 1,
+                    PvpFlagState::Neutral => {}
+                }
             }
         }
         SimTelemetry {
@@ -719,36 +823,37 @@ impl SimWorld {
     }
 
     pub fn snapshot_entities(&self) -> Vec<EntitySnapshot> {
-        self.ecs
-            .all_entities()
-            .into_iter()
-            .filter_map(|e| {
-                let sp = *self.ecs.get::<SpatialPosition>(e)?;
-                let name = self.ecs.name_of(e).unwrap_or("Unnamed").to_string();
-                let visual = self.ecs.get::<VisualMesh>(e).cloned();
-                let (uniform, pvp_state, hp_fraction) = match self.ecs.get::<CharacterSheet>(e) {
-                    Some(s) => {
-                        let max_hp = s.stats.derive(s.level).max_hp.max(1.0);
-                        (
-                            Some(s.uniform),
-                            Some(s.pvp_state),
-                            Some((s.hp / max_hp).clamp(0.0, 1.0)),
-                        )
-                    }
-                    None => (None, None, None),
-                };
-                Some(EntitySnapshot {
-                    entity: e,
-                    name,
-                    position: sp.pos,
-                    yaw: sp.yaw,
-                    visual,
-                    uniform,
-                    pvp_state,
-                    hp_fraction,
-                })
-            })
-            .collect()
+        let entities = self.ecs.all_entities();
+        let mut snapshots = Vec::with_capacity(entities.len());
+        for e in entities {
+            let Some(&sp) = self.ecs.get::<SpatialPosition>(e) else {
+                continue;
+            };
+            let name = self.ecs.name_of(e).unwrap_or("Unnamed").to_string();
+            let visual = self.ecs.get::<VisualMesh>(e).cloned();
+            let (uniform, pvp_state, hp_fraction) = match self.ecs.get::<CharacterSheet>(e) {
+                Some(s) => {
+                    let max_hp = s.stats.derive(s.level).max_hp.max(1.0);
+                    (
+                        Some(s.uniform),
+                        Some(s.pvp_state),
+                        Some((s.hp / max_hp).clamp(0.0, 1.0)),
+                    )
+                }
+                None => (None, None, None),
+            };
+            snapshots.push(EntitySnapshot {
+                entity: e,
+                name,
+                position: sp.pos,
+                yaw: sp.yaw,
+                visual,
+                uniform,
+                pvp_state,
+                hp_fraction,
+            });
+        }
+        snapshots
     }
 }
 

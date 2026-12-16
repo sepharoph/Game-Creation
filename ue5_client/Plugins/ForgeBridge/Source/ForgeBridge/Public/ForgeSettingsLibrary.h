@@ -28,10 +28,14 @@ struct FORGEBRIDGE_API FForgeUserPrefs
 	int32 VisibleSkillBarCount = 2;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Settings")
-	EForgeGraphicsQuality GraphicsQuality = EForgeGraphicsQuality::High;
+	EForgeGraphicsQuality GraphicsQuality = EForgeGraphicsQuality::Medium;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Settings")
-	bool bVSyncEnabled = true;
+	bool bVSyncEnabled = false;
+
+	/** Target frame rate cap in FPS (0.0 = unlimited). Persisted as "frame_rate_limit". */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Settings", meta = (ClampMin = "0.0"))
+	float FrameRateLimit = 0.0f;
 };
 
 /**
@@ -68,6 +72,38 @@ public:
 	/** Smoothed real-time frames per second readout for HUD overlays. */
 	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Settings")
 	static float GetLiveFps();
+
+	/** Smoothed real-time frame time in milliseconds for HUD overlays. */
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Settings")
+	static float GetLiveFrameTimeMs();
+
+	/** Run UE5 hardware benchmark, clamp to Low..Epic (0..3), apply the matching GPU CVar profile, and return it. */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Settings")
+	static EForgeGraphicsQuality AutoDetectOptimalQuality();
+
+	/** Load saved preferences from `ForgeUserPrefs.json` and apply Graphics Quality, VSync, and Frame Rate Limit. */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Settings")
+	static void ApplySavedPrefsOnStartup();
+
+	/** Set frame rate limit (0 = unlimited) via `UGameUserSettings` + `t.MaxFPS` and persist to user preferences. */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Settings")
+	static bool SetFrameRateLimit(float MaxFps, bool bApplyImmediately = true);
+
+	/** Read current frame rate limit (0 = unlimited) from `UGameUserSettings`. */
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Settings")
+	static float GetFrameRateLimit();
+
+	/** Read active `r.ScreenPercentage` TSR upscaling percentage safely. */
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Settings")
+	static float GetScreenPercentage();
+
+	/** Return active Lumen GI tier label ("OFF", "FAST", or "FULL") from live GPU CVars. */
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Settings")
+	static FString GetLumenModeLabel();
+
+	/** Return current process physical memory usage in megabytes (cross-platform). */
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Settings")
+	static float GetProcessMemoryMB();
 
 	/** Get the player's configured number of WoW-style Skill Bars (1..6) from `Saved/Config/ForgeUserPrefs.json`. */
 	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Settings")

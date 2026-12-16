@@ -42,6 +42,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Fate|HUD")
 	void StepGraphicsQuality(int32 Delta);
 
+	/** Auto-detect optimal GPU quality profile (TSR scale & Lumen mode), apply, and show toast. */
+	UFUNCTION(BlueprintCallable, Category = "Fate|HUD")
+	void RunAutoOptimizeGraphics();
+
+	/** Cycle frame rate limit across 60 -> 120 -> 0 (Uncapped) FPS with live toast feedback. */
+	UFUNCTION(BlueprintCallable, Category = "Fate|HUD")
+	void CycleFrameRateLimit();
+
+	/** Toggle VSync on or off and persist preference with live toast feedback. */
+	UFUNCTION(BlueprintCallable, Category = "Fate|HUD")
+	void ToggleVSync();
+
 	/** Open or close the Two-Page Skyrim-style Lore Book Reader overlay. */
 	UFUNCTION(BlueprintCallable, Category = "Fate|HUD")
 	void ToggleLoreBookReader();
@@ -86,6 +98,18 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Fate|HUD")
 	int32 GetLoadedBookCount() const { return LoadedBooks.Num(); }
 
+	/** Returns the cached smoothed FPS from the throttled telemetry window. */
+	UFUNCTION(BlueprintPure, Category = "Fate|HUD")
+	float GetCachedSmoothedFps() const { return CachedSmoothedFps; }
+
+	/** Returns the cached 1% Low FPS computed from the 120-frame ring buffer. */
+	UFUNCTION(BlueprintPure, Category = "Fate|HUD")
+	float GetCachedOnePercentLowFps() const { return CachedOnePercentLowFps; }
+
+	/** Returns the cached frame time in milliseconds. */
+	UFUNCTION(BlueprintPure, Category = "Fate|HUD")
+	float GetCachedFrameTimeMs() const { return CachedFrameTimeMs; }
+
 protected:
 	/** Whether the Two-Page Lore Book overlay is currently visible. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fate|HUD")
@@ -102,6 +126,8 @@ protected:
 private:
 	void EnsureLoreBooksLoaded();
 	void ProcessHudHotkeys();
+	void RecordFrameTelemetrySample();
+	void RefreshCachedTelemetry(bool bForce = false);
 	void ShowStatusToast(const FString& Message);
 
 	void DrawTopLeftPlate(UFont* MediumFont, UFont* SmallFont);
@@ -131,12 +157,40 @@ private:
 		float LineSpacing = 3.0f);
 
 	static FString GetGraphicsQualityLabel(EForgeGraphicsQuality Quality);
+	static FLinearColor GetFpsStatusColor(float Fps);
 	static FString GetSkillBarKeybindLabel(int32 BarIndex, int32 SlotIndex);
 	static FString GetSkillSlotLabel(int32 BarIndex, int32 SlotIndex);
 	static FLinearColor GetSkillBarAccentColor(int32 BarIndex);
 
+	static constexpr int32 PerfHistoryCapacity = 120;
+	static constexpr double TelemetryRefreshIntervalSeconds = 0.25;
+
 	int32 VisibleSkillBarCount = 2;
 	EForgeGraphicsQuality ActiveGraphicsQuality = EForgeGraphicsQuality::High;
+
+	// Fixed-size 120-frame ring buffer (zero per-frame heap allocations)
+	float FrameTimeHistoryMs[PerfHistoryCapacity];
+	int32 FrameTimeWriteIndex = 0;
+	int32 FrameTimeSampleCount = 0;
+	double LastTelemetryRefreshTime = -1.0;
+
+	// Cached live telemetry refreshed every 0.25s (or immediately on hotkey changes)
+	float CachedSmoothedFps = 60.0f;
+	float CachedOnePercentLowFps = 60.0f;
+	float CachedFrameTimeMs = 16.67f;
+	float CachedScreenPercentage = 100.0f;
+	float CachedFrameRateLimit = 60.0f;
+	float CachedProcessMemoryMB = 0.0f;
+	bool bCachedVSyncEnabled = true;
+	bool bCachedMmoConnected = false;
+
+	FString CachedLumenModeLabel = TEXT("OFF");
+	FString CachedMmoStatusText = TEXT("OFFLINE - Local Sandbox");
+	FString CachedFpsPrefixText = TEXT("FPS: 60");
+	FString CachedTelemetryDetailLine1;
+	FString CachedTelemetryDetailLine2;
+	FString CachedHudStateLine;
+	FLinearColor CachedFpsColor = FLinearColor(0.28f, 0.88f, 0.45f, 1.0f);
 
 	TArray<FForgeLoreBook> LoadedBooks;
 	bool bAttemptedLoreLoad = false;

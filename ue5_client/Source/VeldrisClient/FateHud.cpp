@@ -2,6 +2,8 @@
 
 #include "FateHud.h"
 
+#include "Algo/Sort.h"
+#include "Containers/ArrayView.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
@@ -11,12 +13,15 @@
 #include "ForgePlayerCharacter.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/PlatformTime.h"
+#include "HAL/UnrealMemory.h"
 #include "InputCoreTypes.h"
-#include "Kismet/GameplayStatics.h"
+#include "Misc/App.h"
 
 namespace FateHudPalette
 {
 	static const FLinearColor PanelBg(0.05f, 0.05f, 0.08f, 0.86f);
+	static const FLinearColor TelemetryStripBg(0.03f, 0.03f, 0.05f, 0.72f);
 	static const FLinearColor SlotBg(0.07f, 0.07f, 0.10f, 0.92f);
 	static const FLinearColor GoldBorder(0.76f, 0.60f, 0.25f, 0.94f);
 	static const FLinearColor SubtleBorder(0.38f, 0.31f, 0.17f, 0.85f);
@@ -25,6 +30,7 @@ namespace FateHudPalette
 	static const FLinearColor MutedText(0.70f, 0.68f, 0.62f, 0.95f);
 	static const FLinearColor OnlineGreen(0.28f, 0.88f, 0.45f, 1.0f);
 	static const FLinearColor OfflineAmber(0.95f, 0.56f, 0.22f, 1.0f);
+	static const FLinearColor FpsRed(0.95f, 0.28f, 0.26f, 1.0f);
 
 	// Lore book parchment & leather tones
 	static const FLinearColor BookDimBackdrop(0.02f, 0.02f, 0.03f, 0.64f);
@@ -38,6 +44,7 @@ namespace FateHudPalette
 AFateHud::AFateHud()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	FMemory::Memzero(FrameTimeHistoryMs, sizeof(FrameTimeHistoryMs));
 }
 
 void AFateHud::BeginPlay()
@@ -47,6 +54,7 @@ void AFateHud::BeginPlay()
 	VisibleSkillBarCount = FMath::Clamp(UForgeSettingsLibrary::GetVisibleSkillBarCount(), 1, 6);
 	ActiveGraphicsQuality = UForgeSettingsLibrary::GetGraphicsQualityPreset();
 	EnsureLoreBooksLoaded();
+	RefreshCachedTelemetry(true);
 }
 
 void AFateHud::EnsureLoreBooksLoaded()
@@ -81,6 +89,7 @@ void AFateHud::ShowStatusToast(const FString& Message)
 void AFateHud::SetVisibleSkillBars(int32 Count)
 {
 	VisibleSkillBarCount = UForgeSettingsLibrary::SetVisibleSkillBarCount(FMath::Clamp(Count, 1, 6));
+	RefreshCachedTelemetry(true);
 	ShowStatusToast(FString::Printf(TEXT("Skill Bars: %d / 6"), VisibleSkillBarCount));
 }
 
@@ -92,8 +101,69 @@ void AFateHud::StepGraphicsQuality(int32 Delta)
 
 	UForgeSettingsLibrary::ApplyGraphicsQualityPreset(NextQuality, true);
 	ActiveGraphicsQuality = NextQuality;
+	RefreshCachedTelemetry(true);
 
 	ShowStatusToast(FString::Printf(TEXT("Graphics Quality: %s"), *GetGraphicsQualityLabel(ActiveGraphicsQuality)));
+}
+
+void AFateHud::RunAutoOptimizeGraphics()
+{
+	const EForgeGraphicsQuality DetectedQuality = UForgeSettingsLibrary::AutoDetectOptimalQuality();
+	ActiveGraphicsQuality = DetectedQuality;
+	RefreshCachedTelemetry(true);
+
+	const FString QualityLabel = GetGraphicsQualityLabel(ActiveGraphicsQuality);
+	const int32 RoundedScalePct = FMath::Clamp(FMath::RoundToInt(CachedScreenPercentage), 25, 200);
+	const TCHAR* LumenDesc = TEXT("Full Lumen");
+	if (CachedLumenModeLabel == TEXT("OFF"))
+	{
+		LumenDesc = TEXT("Lumen Off");
+	}
+	else if (CachedLumenModeLabel == TEXT("FAST"))
+	{
+		LumenDesc = TEXT("Fast Lumen");
+	}
+
+	ShowStatusToast(FString::Printf(
+		TEXT("Auto-tuned GPU -> %s (%d%% TSR, %s)"),
+		*QualityLabel,
+		RoundedScalePct,
+		LumenDesc));
+}
+
+void AFateHud::CycleFrameRateLimit()
+{
+	const float CurrentCap = UForgeSettingsLibrary::GetFrameRateLimit();
+	float NextCap = 60.0f;
+	if (CurrentCap <= 0.5f)
+	{
+		NextCap = 60.0f;
+	}
+	else if (CurrentCap < 90.0f)
+	{
+		NextCap = 120.0f;
+	}
+	else
+	{
+		NextCap = 0.0f;
+	}
+
+	UForgeSettingsLibrary::SetFrameRateLimit(NextCap, true);
+	RefreshCachedTelemetry(true);
+
+	const FString CapToast = (NextCap <= 0.5f)
+		? TEXT("FPS Cap: Uncapped")
+		: FString::Printf(TEXT("FPS Cap: %d FPS"), FMath::RoundToInt(NextCap));
+	ShowStatusToast(CapToast);
+}
+
+void AFateHud::ToggleVSync()
+{
+	const bool bNewVSync = !UForgeSettingsLibrary::IsVSyncEnabled();
+	UForgeSettingsLibrary::SetVSyncEnabled(bNewVSync, true);
+	RefreshCachedTelemetry(true);
+
+	ShowStatusToast(bNewVSync ? TEXT("VSync: ON") : TEXT("VSync: OFF"));
 }
 
 void AFateHud::ToggleLoreBookReader()
@@ -215,6 +285,19 @@ void AFateHud::ProcessHudHotkeys()
 		StepGraphicsQuality(1);
 	}
 
+	if (PC->WasInputKeyJustPressed(EKeys::F9))
+	{
+		RunAutoOptimizeGraphics();
+	}
+	else if (PC->WasInputKeyJustPressed(EKeys::F10))
+	{
+		CycleFrameRateLimit();
+	}
+	else if (PC->WasInputKeyJustPressed(EKeys::F11))
+	{
+		ToggleVSync();
+	}
+
 	if (PC->WasInputKeyJustPressed(EKeys::B))
 	{
 		ToggleLoreBookReader();
@@ -247,11 +330,158 @@ void AFateHud::ProcessHudHotkeys()
 	}
 }
 
+void AFateHud::RecordFrameTelemetrySample()
+{
+	const double DeltaSeconds = FApp::GetDeltaTime();
+	if (DeltaSeconds <= 0.0)
+	{
+		return;
+	}
+
+	const float FrameTimeMs = FMath::Clamp(static_cast<float>(DeltaSeconds * 1000.0), 0.1f, 1000.0f);
+	FrameTimeHistoryMs[FrameTimeWriteIndex] = FrameTimeMs;
+	FrameTimeWriteIndex = (FrameTimeWriteIndex + 1) % PerfHistoryCapacity;
+	if (FrameTimeSampleCount < PerfHistoryCapacity)
+	{
+		++FrameTimeSampleCount;
+	}
+}
+
+void AFateHud::RefreshCachedTelemetry(bool bForce)
+{
+	const double NowSeconds = FPlatformTime::Seconds();
+	if (!bForce && LastTelemetryRefreshTime >= 0.0 && (NowSeconds - LastTelemetryRefreshTime) < TelemetryRefreshIntervalSeconds)
+	{
+		return;
+	}
+	LastTelemetryRefreshTime = NowSeconds;
+
+	// Compute smoothed FPS, frame time (ms), and real-time 1% Low FPS from fixed 120-frame ring buffer (zero heap allocs)
+	const float LibFps = UForgeSettingsLibrary::GetLiveFps();
+	const float LibFrameTimeMs = UForgeSettingsLibrary::GetLiveFrameTimeMs();
+
+	if (FrameTimeSampleCount > 0)
+	{
+		float SortedMs[PerfHistoryCapacity];
+		double SumMs = 0.0;
+		const int32 SampleCount = FrameTimeSampleCount;
+
+		for (int32 Idx = 0; Idx < SampleCount; ++Idx)
+		{
+			const float SampleMs = FrameTimeHistoryMs[Idx];
+			SortedMs[Idx] = SampleMs;
+			SumMs += static_cast<double>(SampleMs);
+		}
+
+		Algo::Sort(MakeArrayView(SortedMs, SampleCount));
+
+		const float AvgMs = static_cast<float>(SumMs / static_cast<double>(SampleCount));
+		CachedFrameTimeMs = (LibFrameTimeMs > 0.05f) ? LibFrameTimeMs : AvgMs;
+		CachedSmoothedFps = (LibFps > 0.1f)
+			? LibFps
+			: ((AvgMs > KINDA_SMALL_NUMBER) ? (1000.0f / AvgMs) : 0.0f);
+
+		const int32 SlowTailCount = FMath::Max(1, FMath::CeilToInt(static_cast<float>(SampleCount) * 0.01f));
+		double WorstTailSumMs = 0.0;
+		for (int32 Idx = SampleCount - SlowTailCount; Idx < SampleCount; ++Idx)
+		{
+			WorstTailSumMs += static_cast<double>(SortedMs[Idx]);
+		}
+		const float WorstTailAvgMs = static_cast<float>(WorstTailSumMs / static_cast<double>(SlowTailCount));
+		const float RawOnePercentLow = (WorstTailAvgMs > KINDA_SMALL_NUMBER) ? (1000.0f / WorstTailAvgMs) : 0.0f;
+		CachedOnePercentLowFps = FMath::Min(RawOnePercentLow, CachedSmoothedFps);
+	}
+	else
+	{
+		CachedFrameTimeMs = (LibFrameTimeMs > 0.05f) ? LibFrameTimeMs : 16.67f;
+		CachedSmoothedFps = (LibFps > 0.1f) ? LibFps : 60.0f;
+		CachedOnePercentLowFps = CachedSmoothedFps;
+	}
+
+	// Throttled engine & process telemetry queries (refreshed every 0.25s)
+	ActiveGraphicsQuality = UForgeSettingsLibrary::GetGraphicsQualityPreset();
+	CachedScreenPercentage = UForgeSettingsLibrary::GetScreenPercentage();
+	CachedFrameRateLimit = UForgeSettingsLibrary::GetFrameRateLimit();
+	CachedProcessMemoryMB = UForgeSettingsLibrary::GetProcessMemoryMB();
+	bCachedVSyncEnabled = UForgeSettingsLibrary::IsVSyncEnabled();
+
+	const FString RawLumenLabel = UForgeSettingsLibrary::GetLumenModeLabel();
+	CachedLumenModeLabel = RawLumenLabel.IsEmpty() ? TEXT("OFF") : RawLumenLabel.ToUpper();
+
+	// Throttled live Rust MMO status & camera mode reads
+	bCachedMmoConnected = false;
+	FString ZoneSuffix;
+	if (UGameInstance* GameInst = GetGameInstance())
+	{
+		if (const UForgeMmoSubsystem* MmoSubsystem = GameInst->GetSubsystem<UForgeMmoSubsystem>())
+		{
+			bCachedMmoConnected = MmoSubsystem->IsConnected();
+			if (bCachedMmoConnected && MmoSubsystem->HasJoined())
+			{
+				const FForgeZoneDescriptor ZoneDesc = MmoSubsystem->GetCurrentZone();
+				if (!ZoneDesc.Name.IsEmpty())
+				{
+					ZoneSuffix = FString::Printf(TEXT("  [%s]"), *ZoneDesc.Name);
+				}
+			}
+		}
+	}
+
+	CachedMmoStatusText = bCachedMmoConnected
+		? FString::Printf(TEXT("CONNECTED 127.0.0.1:8000%s"), *ZoneSuffix)
+		: TEXT("OFFLINE - Local Sandbox");
+
+	const TCHAR* CameraModeLabel = TEXT("3rd Person");
+	if (const APlayerController* PC = GetOwningPlayerController())
+	{
+		if (const AForgePlayerCharacter* ForgeChar = Cast<AForgePlayerCharacter>(PC->GetPawn()))
+		{
+			CameraModeLabel = ForgeChar->IsFirstPerson() ? TEXT("1st Person") : TEXT("3rd Person");
+		}
+	}
+
+	// Pre-format display strings once per 0.25s so DrawHUD() incurs zero string formatting overhead
+	const int32 RoundedFps = FMath::Max(0, FMath::RoundToInt(CachedSmoothedFps));
+	const int32 RoundedOnePercentLow = FMath::Max(0, FMath::RoundToInt(CachedOnePercentLowFps));
+	const int32 RoundedScalePct = FMath::Clamp(FMath::RoundToInt(CachedScreenPercentage), 25, 200);
+	const int32 RoundedRamMB = FMath::Max(0, FMath::RoundToInt(CachedProcessMemoryMB));
+
+	CachedFpsColor = GetFpsStatusColor(static_cast<float>(RoundedFps));
+	CachedFpsPrefixText = FString::Printf(TEXT("FPS: %d"), RoundedFps);
+
+	CachedTelemetryDetailLine1 = FString::Printf(
+		TEXT(" | 1%% Low: %d | %.1fms | Scale: %d%% | Lumen: %s"),
+		RoundedOnePercentLow,
+		CachedFrameTimeMs,
+		RoundedScalePct,
+		*CachedLumenModeLabel);
+
+	const FString CapLabel = (CachedFrameRateLimit <= 0.5f)
+		? TEXT("Uncapped")
+		: FString::Printf(TEXT("%d"), FMath::RoundToInt(CachedFrameRateLimit));
+	const TCHAR* VSyncSuffix = bCachedVSyncEnabled ? TEXT("+VSync") : TEXT("");
+
+	CachedTelemetryDetailLine2 = FString::Printf(
+		TEXT("RAM: %d MB | Cap: %s%s | Quality: %s | %s"),
+		RoundedRamMB,
+		*CapLabel,
+		VSyncSuffix,
+		*GetGraphicsQualityLabel(ActiveGraphicsQuality),
+		CameraModeLabel);
+
+	CachedHudStateLine = FString::Printf(
+		TEXT("Skill Bars: %d/6 (F1-F6)   |   Lore Tomes: %d ([B] Read)"),
+		VisibleSkillBarCount,
+		LoadedBooks.Num());
+}
+
 void AFateHud::DrawHUD()
 {
 	Super::DrawHUD();
 
+	RecordFrameTelemetrySample();
 	ProcessHudHotkeys();
+	RefreshCachedTelemetry(false);
 
 	if (!Canvas || !GEngine)
 	{
@@ -296,16 +526,17 @@ void AFateHud::DrawTopLeftPlate(UFont* MediumFont, UFont* SmallFont)
 {
 	const float PlateX = 16.0f;
 	const float PlateY = 16.0f;
-	const float PlateW = 410.0f;
-	const float PlateH = 98.0f;
+	const float PlateW = 472.0f;
+	const float PlateH = 116.0f;
 
 	DrawFramedBox(PlateX, PlateY, PlateW, PlateH, FateHudPalette::PanelBg, FateHudPalette::GoldBorder, 2.0f);
 
 	// Decorative gold accent stripe along top inner edge
 	DrawRect(FLinearColor(0.76f, 0.60f, 0.25f, 0.28f), PlateX + 2.0f, PlateY + 2.0f, PlateW - 4.0f, 24.0f);
 
+	static const FString PlateTitle(TEXT("FATE OF THE FUTURE - World of Veldris"));
 	DrawText(
-		TEXT("FATE OF THE FUTURE - World of Veldris"),
+		PlateTitle,
 		FateHudPalette::TitleGold,
 		PlateX + 12.0f,
 		PlateY + 6.0f,
@@ -313,59 +544,39 @@ void AFateHud::DrawTopLeftPlate(UFont* MediumFont, UFont* SmallFont)
 		0.92f,
 		false);
 
-	// Live Rust MMO status
-	bool bMmoConnected = false;
-	FString ZoneSuffix;
-	if (UGameInstance* GameInst = GetGameInstance())
-	{
-		if (const UForgeMmoSubsystem* MmoSubsystem = GameInst->GetSubsystem<UForgeMmoSubsystem>())
-		{
-			bMmoConnected = MmoSubsystem->IsConnected();
-			if (bMmoConnected && MmoSubsystem->HasJoined())
-			{
-				const FForgeZoneDescriptor ZoneDesc = MmoSubsystem->GetCurrentZone();
-				if (!ZoneDesc.Name.IsEmpty())
-				{
-					ZoneSuffix = FString::Printf(TEXT("  [%s]"), *ZoneDesc.Name);
-				}
-			}
-		}
-	}
+	// Cached Rust MMO connection status
+	const FLinearColor StatusColor = bCachedMmoConnected ? FateHudPalette::OnlineGreen : FateHudPalette::OfflineAmber;
+	DrawRect(StatusColor, PlateX + 12.0f, PlateY + 35.0f, 8.0f, 8.0f);
+	DrawText(CachedMmoStatusText, StatusColor, PlateX + 26.0f, PlateY + 31.0f, SmallFont, 0.96f, false);
 
-	const FLinearColor StatusColor = bMmoConnected ? FateHudPalette::OnlineGreen : FateHudPalette::OfflineAmber;
-	const FString StatusText = bMmoConnected
-		? FString::Printf(TEXT("CONNECTED 127.0.0.1:8000%s"), *ZoneSuffix)
-		: TEXT("OFFLINE - Local Sandbox");
+	// Recessed live performance telemetry strip (zero per-frame heap/stat churn)
+	DrawRect(FateHudPalette::TelemetryStripBg, PlateX + 6.0f, PlateY + 48.0f, PlateW - 12.0f, 38.0f);
 
-	// Status indicator pip
-	DrawRect(StatusColor, PlateX + 12.0f, PlateY + 36.0f, 8.0f, 8.0f);
-	DrawText(StatusText, StatusColor, PlateX + 26.0f, PlateY + 32.0f, SmallFont, 1.0f, false);
+	const float TelemetryScaleRow1 = 0.92f;
+	float FpsPrefixW = 0.0f;
+	float FpsPrefixH = 0.0f;
+	GetTextSize(CachedFpsPrefixText, FpsPrefixW, FpsPrefixH, SmallFont, TelemetryScaleRow1);
 
-	// Camera perspective check
-	FString CameraModeLabel = TEXT("3rd Person");
-	if (const APlayerController* PC = GetOwningPlayerController())
-	{
-		if (const AForgePlayerCharacter* ForgeChar = Cast<AForgePlayerCharacter>(PC->GetPawn()))
-		{
-			CameraModeLabel = ForgeChar->IsFirstPerson() ? TEXT("1st Person") : TEXT("3rd Person");
-		}
-	}
+	DrawText(CachedFpsPrefixText, CachedFpsColor, PlateX + 12.0f, PlateY + 51.0f, SmallFont, TelemetryScaleRow1, false);
+	DrawText(
+		CachedTelemetryDetailLine1,
+		FateHudPalette::ParchmentText,
+		PlateX + 12.0f + FpsPrefixW,
+		PlateY + 51.0f,
+		SmallFont,
+		TelemetryScaleRow1,
+		false);
 
-	const float LiveFps = UForgeSettingsLibrary::GetLiveFps();
-	const FString QualityLabel = GetGraphicsQualityLabel(ActiveGraphicsQuality);
+	DrawText(
+		CachedTelemetryDetailLine2,
+		FateHudPalette::ParchmentText,
+		PlateX + 12.0f,
+		PlateY + 69.0f,
+		SmallFont,
+		0.90f,
+		false);
 
-	const FString PerfLine = FString::Printf(
-		TEXT("FPS: %.0f   |   Quality: %s   |   Camera: %s"),
-		LiveFps,
-		*QualityLabel,
-		*CameraModeLabel);
-	DrawText(PerfLine, FateHudPalette::ParchmentText, PlateX + 12.0f, PlateY + 54.0f, SmallFont, 1.0f, false);
-
-	const FString HudStateLine = FString::Printf(
-		TEXT("Skill Bars: %d/6 (F1-F6)   |   Lore Tomes: %d ([B] Read)"),
-		VisibleSkillBarCount,
-		LoadedBooks.Num());
-	DrawText(HudStateLine, FateHudPalette::MutedText, PlateX + 12.0f, PlateY + 74.0f, SmallFont, 0.95f, false);
+	DrawText(CachedHudStateLine, FateHudPalette::MutedText, PlateX + 12.0f, PlateY + 93.0f, SmallFont, 0.94f, false);
 }
 
 void AFateHud::DrawHelpOverlay(UFont* SmallFont, float ViewW)
@@ -377,7 +588,8 @@ void AFateHud::DrawHelpOverlay(UFont* SmallFont, float ViewW)
 		const float PillX = ViewW - PillW - 16.0f;
 		const float PillY = 16.0f;
 		DrawFramedBox(PillX, PillY, PillW, PillH, FateHudPalette::PanelBg, FateHudPalette::SubtleBorder, 1.5f);
-		DrawText(TEXT("[H] Controls"), FateHudPalette::MutedText, PillX + 10.0f, PillY + 6.0f, SmallFont, 0.95f, false);
+		static const FString CollapsedControlsLabel(TEXT("[H] Controls"));
+		DrawText(CollapsedControlsLabel, FateHudPalette::MutedText, PillX + 10.0f, PillY + 6.0f, SmallFont, 0.95f, false);
 		return;
 	}
 
@@ -385,6 +597,7 @@ void AFateHud::DrawHelpOverlay(UFont* SmallFont, float ViewW)
 		TEXT("CONTROLS  ([H] Hide)"),
 		TEXT("F1 - F6 : Show 1 to 6 Skill Bars"),
 		TEXT("F7 / F8 : Graphics Quality - / +"),
+		TEXT("F9 Auto-GPU | F10 FPS Cap | F11 VSync"),
 		TEXT("B       : Open / Close Lore Books"),
 		TEXT("[ / ]   : Prev / Next Lore Book"),
 		TEXT(", / .   : Prev / Next Book Pages"),
@@ -393,7 +606,7 @@ void AFateHud::DrawHelpOverlay(UFont* SmallFont, float ViewW)
 	};
 
 	constexpr int32 LineCount = UE_ARRAY_COUNT(HelpLines);
-	const float BoxW = 248.0f;
+	const float BoxW = 272.0f;
 	const float LineH = 17.0f;
 	const float BoxH = 18.0f + (LineCount * LineH);
 	const float BoxX = ViewW - BoxW - 16.0f;
@@ -689,7 +902,7 @@ void AFateHud::DrawStatusToast(UFont* MediumFont, float ViewW)
 	const float ToastW = TextW + 32.0f;
 	const float ToastH = TextH + 16.0f;
 	const float ToastX = FMath::FloorToFloat((ViewW - ToastW) * 0.5f);
-	const float ToastY = 20.0f;
+	const float ToastY = (ToastX < 496.0f) ? 142.0f : 20.0f;
 
 	FLinearColor Fill = FateHudPalette::PanelBg;
 	Fill.A *= Alpha;
@@ -822,6 +1035,19 @@ FString AFateHud::GetGraphicsQualityLabel(EForgeGraphicsQuality Quality)
 	default:
 		return TEXT("High");
 	}
+}
+
+FLinearColor AFateHud::GetFpsStatusColor(float Fps)
+{
+	if (Fps >= 60.0f)
+	{
+		return FateHudPalette::OnlineGreen;
+	}
+	if (Fps >= 30.0f)
+	{
+		return FateHudPalette::TitleGold;
+	}
+	return FateHudPalette::FpsRed;
 }
 
 FString AFateHud::GetSkillBarKeybindLabel(int32 BarIndex, int32 SlotIndex)
