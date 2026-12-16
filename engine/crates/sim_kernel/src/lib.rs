@@ -1043,4 +1043,60 @@ mod tests {
             other => panic!("Expected ShadowBaneElite ambush, got {:?}", other),
         }
     }
+
+    #[test]
+    fn volume_02_ten_books_and_audio_tavern_siege_manifests_validate() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..")
+            .join("game_data");
+
+        // 1. Validate all 10 Volume 02 Lore Books (#29-#38) strictly >= 10 pages & pure ASCII
+        let vol2_dir = root.join("books").join("volume_02");
+        let mut book_files: Vec<_> = std::fs::read_dir(&vol2_dir)
+            .expect("read game_data/books/volume_02")
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
+            .collect();
+        book_files.sort();
+        assert_eq!(book_files.len(), 10, "volume_02 must contain 10 books (#29-#38)");
+
+        let mut seen_ids = std::collections::HashSet::new();
+        let mut total_vol2_pages = 0usize;
+        for path in book_files {
+            let raw = std::fs::read_to_string(&path).expect("read volume_02 book");
+            assert!(raw.is_ascii(), "{:?} must be pure ASCII", path);
+            let book: LoreBook = serde_json::from_str(&raw).expect("parse volume_02 LoreBook");
+            assert!(seen_ids.insert(book.id.clone()), "Duplicate book id {}", book.id);
+            assert!(
+                book.pages.len() >= 10,
+                "Volume 02 book '{}' must have >= 10 pages (found {})",
+                book.id,
+                book.pages.len()
+            );
+            total_vol2_pages += book.pages.len();
+        }
+        assert!(total_vol2_pages >= 100);
+
+        // 2. Validate Audio Score, Tavern Cards (40 cards), and Ten Castles manifests (pure ASCII)
+        let score_raw = std::fs::read_to_string(root.join("audio").join("veldris_score_manifest.json"))
+            .expect("read veldris_score_manifest.json");
+        assert!(score_raw.is_ascii());
+        let score_json: serde_json::Value = serde_json::from_str(&score_raw).expect("parse score manifest");
+        assert!(score_json.is_object());
+
+        let cards_raw = std::fs::read_to_string(root.join("tavern").join("chronicles_cards.json"))
+            .expect("read chronicles_cards.json");
+        assert!(cards_raw.is_ascii());
+        let cards_json: serde_json::Value = serde_json::from_str(&cards_raw).expect("parse chronicles cards");
+        assert!(cards_json.is_object());
+
+        let castles_raw = std::fs::read_to_string(root.join("sieges").join("ten_castles_manifest.json"))
+            .expect("read ten_castles_manifest.json");
+        assert!(castles_raw.is_ascii());
+        let castles_json: serde_json::Value = serde_json::from_str(&castles_raw).expect("parse ten castles manifest");
+        assert!(castles_json.is_object());
+    }
 }

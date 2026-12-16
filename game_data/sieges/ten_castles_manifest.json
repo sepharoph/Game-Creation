@@ -1,0 +1,677 @@
+{
+  "schema_version": 1,
+  "world_name": "Fate of the Future - Veldris",
+  "canon_summary": {
+    "total_castles": 10,
+    "launch_castles": 7,
+    "expansion_castles": 3,
+    "city_scale_range_percent": {
+      "min": 80,
+      "max": 100
+    },
+    "founding_era": "Age II - The Founding of the Ten Strongholds (-2700 to -2500)",
+    "governing_law": "Law of One Castle (Concord of Valenford, -1890): Each guild may hold at most 1 castle; allied guilds may each hold their own castle.",
+    "zero_pay_to_win": true
+  },
+  "bi_weekly_siege_schedule": {
+    "cadence": "BiWeekly",
+    "interval_days": 14,
+    "window_type": "ScheduledWeekend",
+    "siege_duration_minutes": 120,
+    "registration_cutoff_hours_before_start": 24,
+    "max_castles_per_guild": 1,
+    "alliance_multi_castle_allowed": true,
+    "safe_zone_rule": "Adjacent cities remain strict Safe Zones during peace; siege perimeter becomes an active open-PvP warground during the 120-minute window with zero Karma penalty for registered participants.",
+    "victory_condition": "Breach outer and inner fortifications, channel the Guild Sovereign Seal at the Throne Altar for 90 uninterrupted seconds, and hold the seat until the 120-minute timer expires.",
+    "weekend_waves": {
+      "WaveA_Saturday": {
+        "day_of_week": "Saturday",
+        "start_utc": "18:00",
+        "end_utc": "20:00",
+        "assigned_castles": [
+          "highspire_citadel",
+          "sunvault_keep",
+          "ashencrown_fortress",
+          "redstone_bastion",
+          "duskveil_citadel"
+        ]
+      },
+      "WaveB_Sunday": {
+        "day_of_week": "Sunday",
+        "start_utc": "18:00",
+        "end_utc": "20:00",
+        "assigned_castles": [
+          "ironhollow_keep",
+          "thornwatch_bastion",
+          "mirrorwater_citadel",
+          "frostspire_hold",
+          "cinderfall_keep"
+        ]
+      }
+    }
+  },
+  "patron_taxation_rules": {
+    "tax_payer": "Patron",
+    "min_tax_rate_percent": 0.0,
+    "max_tax_rate_percent": 15.0,
+    "rate_change_lockout_hours": 48,
+    "taxed_services": [
+      "NPCShops",
+      "PlayerCrafterStalls",
+      "CityAuctionHouse"
+    ],
+    "auction_house_locality_rule": "Auction House taxes are bound strictly to the specific city where the Auctioneer NPC stands, driving continental trade-route and tax-rate competition.",
+    "town_protection_tax": {
+      "applies_to_tiers": [
+        "Cottage",
+        "Townhouse",
+        "Manor",
+        "PurchasableGuildHall"
+      ],
+      "exempt_tiers": [
+        "ConquerableGuildHall",
+        "CastleVault"
+      ],
+      "max_protection_tax_percent": 15.0,
+      "remittance_destination": "Controlling Castle Sovereign Treasury Vault"
+    },
+    "castle_vault_specs": {
+      "property_tier": "CastleVault",
+      "max_safe_footprint_m2": 250.0,
+      "max_henchmen": 24,
+      "bookshelf_capacity": 1000,
+      "unlimited_gold_with_expanding_physical_footprint": true
+    }
+  },
+  "monthly_conquerable_guild_hall_rules": {
+    "cadence": "Monthly",
+    "interval_days": 28,
+    "siege_duration_minutes": 90,
+    "property_tier": "ConquerableGuildHall",
+    "acquisition_method": "MonthlySiege",
+    "town_protection_tax_rate": 0.0,
+    "max_safe_footprint_m2": 96.0,
+    "max_henchmen": 10,
+    "bookshelf_capacity": 600,
+    "eligibility_rule": "Designed for rising and mid-sized guilds; a guild holding a Major Castle cannot simultaneously hold a Conquerable Guild Hall."
+  },
+  "castles": [
+    {
+      "castle_id": "highspire_citadel",
+      "castle_name": "Highspire Citadel",
+      "adjacent_city": "Valenford",
+      "release_phase": "Launch",
+      "siege_enabled_at_launch": true,
+      "referenced_in_launch_lore": true,
+      "city_scale_percent": 100,
+      "biome": "Golden River Valley Crossroads",
+      "recommended_hub_level_range": "15-20 (Continental Crossroads & 1st Class Transfer Hub)",
+      "visual_identity": "Terraced pale-limestone citadel with bronze-tipped spires overlooking a grand sunlit river-port and open-air Auction Square.",
+      "audio_theme_id": "HighspireCastle",
+      "city_audio_theme_id": "ValenfordSafeTown",
+      "siege_wave": "WaveA_Saturday",
+      "default_tax_rate_percent": 8.0,
+      "max_tax_rate_percent": 15.0,
+      "regional_economy": {
+        "primary_industries": [
+          "Continental Trade Crossroads",
+          "Caravan Exchange & Brokering",
+          "Guild Charter Administration",
+          "Limestone Masonry & Timber Milling"
+        ],
+        "signature_exports": [
+          "Valen Standard Trade Crates",
+          "Caravan Provisions",
+          "Guild Charter Parchments",
+          "Balanced Steel Arms"
+        ],
+        "auction_house_specialty": "Highest continental volume across all goods, crafting uniforms, and rare Lore Books",
+        "key_professions": [
+          "Blacksmithing",
+          "Lumberjack",
+          "Weaving",
+          "Carpentry"
+        ],
+        "trade_route_partners": [
+          "Durnwick",
+          "Oakhaven",
+          "Elowen Reach",
+          "Blackwater Crossing"
+        ]
+      },
+      "historical_anchor": "First limestone watchtower raised by Lord Vaelor the First Smith (-4120); site of the Concord of Valenford (-1890).",
+      "in_town_purchasable_guild_halls": [
+        {
+          "estate_id": "estate_valenford_hall_of_the_dawn",
+          "name": "Guild Hall of the Dawn",
+          "default_protection_tax_percent": 8.0
+        }
+      ],
+      "conquerable_guild_hall_link": {
+        "hall_id": "cgh_valenford_riverwatch_keep",
+        "hall_name": "Riverwatch Crossing Stronghold",
+        "location": "North Ford Bluffs overlooking the Valenford-Durnwick Caravan Road",
+        "monthly_siege_window": "First Saturday of Month, 16:00-17:30 UTC",
+        "tax_free_status": true
+      }
+    },
+    {
+      "castle_id": "ironhollow_keep",
+      "castle_name": "Ironhollow Keep",
+      "adjacent_city": "Durnwick",
+      "release_phase": "Launch",
+      "siege_enabled_at_launch": true,
+      "referenced_in_launch_lore": true,
+      "city_scale_percent": 95,
+      "biome": "Misty Alpine Crags & Deep Mines",
+      "recommended_hub_level_range": "20-35",
+      "visual_identity": "Dark granite mountain fortress beside waterfalls with narrow switchback siege ramps above a forge-lit slate-roofed mining city.",
+      "audio_theme_id": "DurnwickIronhollow",
+      "city_audio_theme_id": "DurnwickIronhollow",
+      "siege_wave": "WaveB_Sunday",
+      "default_tax_rate_percent": 6.5,
+      "max_tax_rate_percent": 15.0,
+      "regional_economy": {
+        "primary_industries": [
+          "Deep Alpine Ore Mining (Miner's Outfit Heartlands)",
+          "Rare Ore Smelting & Assaying",
+          "Master Heavy Armor & Weapon Forging",
+          "Reinforced Safe & Lock Vault Engineering"
+        ],
+        "signature_exports": [
+          "Alpine High-Carbon Ingots",
+          "Deepanvil Vault Safes",
+          "Masterwork Plate Armor",
+          "Tempered Mining Pickaxes"
+        ],
+        "auction_house_specialty": "Raw ores, smelted alloys, blacksmithing schematics, and siege ironwork",
+        "key_professions": [
+          "Mining",
+          "Blacksmithing",
+          "Siege-Craft"
+        ],
+        "trade_route_partners": [
+          "Valenford",
+          "Solmere",
+          "Oakhaven"
+        ]
+      },
+      "historical_anchor": "Carved straight into alpine granite by Thane Durgan Ironbrow (-1620), author of the Universal Guild Uniform Charter.",
+      "in_town_purchasable_guild_halls": [
+        {
+          "estate_id": "estate_durnwick_stonekin_miners_hall",
+          "name": "Stonekin Miners' Guild Hall",
+          "default_protection_tax_percent": 6.5
+        }
+      ],
+      "conquerable_guild_hall_link": {
+        "hall_id": "cgh_durnwick_anvil_ridge",
+        "hall_name": "Anvil Ridge Outpost Hall",
+        "location": "Upper Waterfall Switchback above Durgan's Shaft",
+        "monthly_siege_window": "First Sunday of Month, 16:00-17:30 UTC",
+        "tax_free_status": true
+      }
+    },
+    {
+      "castle_id": "sunvault_keep",
+      "castle_name": "Sunvault Keep",
+      "adjacent_city": "Solmere",
+      "release_phase": "Launch",
+      "siege_enabled_at_launch": true,
+      "referenced_in_launch_lore": true,
+      "city_scale_percent": 95,
+      "biome": "Sun-Baked Terraced Canyons & Golden Steppes",
+      "recommended_hub_level_range": "25-42",
+      "visual_identity": "Towering ochre-and-ivory sandstone fortress with carved sun-arches overlooking tiered oasis plazas and arched bazaar streets.",
+      "audio_theme_id": "WildernessDay",
+      "city_audio_theme_id": "ValenfordSafeTown",
+      "siege_wave": "WaveA_Saturday",
+      "default_tax_rate_percent": 7.5,
+      "max_tax_rate_percent": 15.0,
+      "regional_economy": {
+        "primary_industries": [
+          "Gem-Cutting & Fine Jewelry",
+          "Silk Weaving & Rare Dyes",
+          "Exotic Spice Caravans",
+          "Long-Haul Steppe Trade"
+        ],
+        "signature_exports": [
+          "Sun-Cut Canyon Rubies",
+          "Solmere Spun Silks",
+          "Saffron & Crimson Guild Dyes",
+          "Jewelcrafted Amulets"
+        ],
+        "auction_house_specialty": "Cut gemstones, enchanted rings/amulets, high-tier weaver textiles, and rare dyes",
+        "key_professions": [
+          "Jewelcrafting",
+          "Weaving",
+          "Enchanting"
+        ],
+        "trade_route_partners": [
+          "Valenford",
+          "Durnwick",
+          "Lyrhaven"
+        ]
+      },
+      "historical_anchor": "Raised along ancient oasis cisterns during the Founding of the Ten Strongholds (-2640) as Veldris's jewel-cutting seat.",
+      "in_town_purchasable_guild_halls": [
+        {
+          "estate_id": "estate_solmere_sunarch_exchange",
+          "name": "Guild Hall of the Ochre Arch",
+          "default_protection_tax_percent": 7.5
+        }
+      ],
+      "conquerable_guild_hall_link": {
+        "hall_id": "cgh_solmere_oasis_bastion",
+        "hall_name": "Canyon Cistern Stronghold",
+        "location": "Eastern Terraced Gorge overlooking the Solmere Spice Road",
+        "monthly_siege_window": "Second Saturday of Month, 16:00-17:30 UTC",
+        "tax_free_status": true
+      }
+    },
+    {
+      "castle_id": "thornwatch_bastion",
+      "castle_name": "Thornwatch Bastion",
+      "adjacent_city": "Elowen Reach",
+      "release_phase": "Launch",
+      "siege_enabled_at_launch": true,
+      "referenced_in_launch_lore": true,
+      "city_scale_percent": 90,
+      "biome": "Ancient Mist-Forest & Sunken Ruins",
+      "recommended_hub_level_range": "25-45",
+      "visual_identity": "Slender silver-grey gothic towers woven around ancient trees and monoliths, linked by sky-bridges above a lantern-lit river-forest city.",
+      "audio_theme_id": "LumberjackConiferForest",
+      "city_audio_theme_id": "LumberjackConiferForest",
+      "siege_wave": "WaveB_Sunday",
+      "default_tax_rate_percent": 7.0,
+      "max_tax_rate_percent": 15.0,
+      "regional_economy": {
+        "primary_industries": [
+          "Enchanted Conifer & Heartwood Lumber",
+          "Master Bowyery & Staff Carpentry",
+          "Botanical Herbalism & Alchemy",
+          "Ancient Relic & Aqueduct Scholarship"
+        ],
+        "signature_exports": [
+          "Heartwood Longbows & Greatbows",
+          "Alchemical Elixirs & Tonics",
+          "Carved Bookshelves for Estates",
+          "Restored First-Age Manuscripts"
+        ],
+        "auction_house_specialty": "Seasoned timber, bows, caster staves, rare herbs, potions, and ancient Lore Books",
+        "key_professions": [
+          "Lumberjack",
+          "Carpentry",
+          "Herbalism",
+          "Alchemy"
+        ],
+        "trade_route_partners": [
+          "Valenford",
+          "Lyrhaven",
+          "Oakhaven"
+        ]
+      },
+      "historical_anchor": "Stands beside Aerindel's Arch, the moss-covered aqueduct bridge built by Queen Aerindel (-4450).",
+      "in_town_purchasable_guild_halls": [
+        {
+          "estate_id": "estate_elowen_silverleaf_conclave",
+          "name": "Silverleaf Skybridge Hall",
+          "default_protection_tax_percent": 7.0
+        }
+      ],
+      "conquerable_guild_hall_link": {
+        "hall_id": "cgh_elowen_monolith_keep",
+        "hall_name": "Sunken Monolith Guild Stronghold",
+        "location": "Mist-Forest Canopy Crossing west of Aerindel's Arch",
+        "monthly_siege_window": "Second Sunday of Month, 16:00-17:30 UTC",
+        "tax_free_status": true
+      }
+    },
+    {
+      "castle_id": "ashencrown_fortress",
+      "castle_name": "Ashencrown Fortress",
+      "adjacent_city": "Blackwater Crossing",
+      "release_phase": "Launch",
+      "siege_enabled_at_launch": true,
+      "referenced_in_launch_lore": true,
+      "city_scale_percent": 90,
+      "biome": "Storm-Swept Basalt Coast",
+      "recommended_hub_level_range": "35-52",
+      "visual_identity": "Stark dark-basalt fortress on volcanic sea cliffs with twin amber-lit lighthouse siege towers above a rugged sea-walled port city.",
+      "audio_theme_id": "SiegeBattleground",
+      "city_audio_theme_id": "WildernessNight",
+      "siege_wave": "WaveA_Saturday",
+      "default_tax_rate_percent": 9.0,
+      "max_tax_rate_percent": 15.0,
+      "regional_economy": {
+        "primary_industries": [
+          "Maritime Shipping & Smuggler Wharves",
+          "Mercenary & Henchman Contracting",
+          "Deep-Sea Rare Harvests & Leviathan Oil",
+          "High-Risk Frontier Trade"
+        ],
+        "signature_exports": [
+          "Sea-Salt Tempered Blades",
+          "Lantern Oil & Naval Timber",
+          "Mercenary Escort Contracts",
+          "Deep-Sea Pearls & Coral Reagents"
+        ],
+        "auction_house_specialty": "PvP siege consumables, mercenary gear, coastal reagents, and bounty contracts",
+        "key_professions": [
+          "Skinning",
+          "Leatherworking",
+          "Blacksmithing",
+          "Alchemy"
+        ],
+        "trade_route_partners": [
+          "Valenford",
+          "Lyrhaven",
+          "Solmere"
+        ]
+      },
+      "historical_anchor": "Connected to Valenford by the road passing the Broken Crown Obelisk, monument to King Veyl's fall.",
+      "in_town_purchasable_guild_halls": [
+        {
+          "estate_id": "estate_blackwater_beacon_hall",
+          "name": "Amber Beacon Mariners' Hall",
+          "default_protection_tax_percent": 9.0
+        }
+      ],
+      "conquerable_guild_hall_link": {
+        "hall_id": "cgh_blackwater_tidebreak_tower",
+        "hall_name": "Tidebreak Sea-Stack Citadel",
+        "location": "Basalt Sea-Arch guarding Blackwater Harbor's northern channel",
+        "monthly_siege_window": "Third Saturday of Month, 16:00-17:30 UTC",
+        "tax_free_status": true
+      }
+    },
+    {
+      "castle_id": "mirrorwater_citadel",
+      "castle_name": "Mirrorwater Citadel",
+      "adjacent_city": "Lyrhaven",
+      "release_phase": "Launch",
+      "siege_enabled_at_launch": true,
+      "referenced_in_launch_lore": true,
+      "city_scale_percent": 90,
+      "biome": "Crystal Lake & Canal Isles",
+      "recommended_hub_level_range": "38-55",
+      "visual_identity": "Gleaming white-and-blue-slate island citadel connected by graceful stone causeways to a terraced canal city of bridges and spires.",
+      "audio_theme_id": "HighspireCastle",
+      "city_audio_theme_id": "ValenfordSafeTown",
+      "siege_wave": "WaveB_Sunday",
+      "default_tax_rate_percent": 8.5,
+      "max_tax_rate_percent": 15.0,
+      "regional_economy": {
+        "primary_industries": [
+          "Arcane Scroll Scribing & Runecraft",
+          "High-Grade Enchanting Catalysts",
+          "Fine Crystal Glasswork & Sight-Threads",
+          "Inland Canal Barge Shipping"
+        ],
+        "signature_exports": [
+          "Lyrhaven Sight-Thread Cloaks (Used by Arcane Sentinels)",
+          "Spell Scrolls & Ward Crystals",
+          "Mirror-Glass Alchemical Lenses",
+          "Fine Canal-Shipped Luxuries"
+        ],
+        "auction_house_specialty": "Enchanting catalysts, arcane scrolls, caster vestments, and crystal focus trinkets",
+        "key_professions": [
+          "Enchanting",
+          "Weaving",
+          "Jewelcrafting"
+        ],
+        "trade_route_partners": [
+          "Elowen Reach",
+          "Solmere",
+          "Blackwater Crossing"
+        ]
+      },
+      "historical_anchor": "Home of Sage Sera of Lyrhaven (-680) and Sera's Mirror-Pool, final shrine of the 3-day Pilgrimage of Unbinding.",
+      "in_town_purchasable_guild_halls": [
+        {
+          "estate_id": "estate_lyrhaven_glass_arch_hall",
+          "name": "Causeway Scholars' Guild Hall",
+          "default_protection_tax_percent": 8.5
+        }
+      ],
+      "conquerable_guild_hall_link": {
+        "hall_id": "cgh_lyrhaven_spire_isle",
+        "hall_name": "Glass-Spire Canal Keep",
+        "location": "Western Causeway Island facing Sera's Mirror-Pool",
+        "monthly_siege_window": "Third Sunday of Month, 16:00-17:30 UTC",
+        "tax_free_status": true
+      }
+    },
+    {
+      "castle_id": "redstone_bastion",
+      "castle_name": "Redstone Bastion",
+      "adjacent_city": "Oakhaven",
+      "release_phase": "Launch",
+      "siege_enabled_at_launch": true,
+      "referenced_in_launch_lore": true,
+      "city_scale_percent": 85,
+      "biome": "Rolling Amber Plains & Horse-Lords' Heartland",
+      "recommended_hub_level_range": "30-50",
+      "visual_identity": "Warm red-stone hill fortress ringed by wooden palisades and stone watchtowers above a sprawling plains trade city and grand stables.",
+      "audio_theme_id": "WildernessDay",
+      "city_audio_theme_id": "ValenfordSafeTown",
+      "siege_wave": "WaveA_Saturday",
+      "default_tax_rate_percent": 6.0,
+      "max_tax_rate_percent": 15.0,
+      "regional_economy": {
+        "primary_industries": [
+          "Warhorse & Mount Breeding Stables",
+          "Continental Grain & Siege Provisions",
+          "Master Hide Tanning & Leathercraft",
+          "Cavalry Lances & Archery Quivers"
+        ],
+        "signature_exports": [
+          "Amber-Plains Warhorses & Pack Mules",
+          "Cured Leather Brigandines & Quivers",
+          "Long-Keep Siege Rations",
+          "Recurve Plains Bows"
+        ],
+        "auction_house_specialty": "Mounts, saddles, leather armor, cooking provisions, and archery ammunition",
+        "key_professions": [
+          "Skinning",
+          "Leatherworking",
+          "Carpentry"
+        ],
+        "trade_route_partners": [
+          "Valenford",
+          "Durnwick",
+          "Elowen Reach"
+        ]
+      },
+      "historical_anchor": "Historic staging ground for Valen cavalry and Grommash Redtusk's Olympiad plains-riders.",
+      "in_town_purchasable_guild_halls": [
+        {
+          "estate_id": "estate_oakhaven_bridle_hall",
+          "name": "Grand Stables Guild Hall",
+          "default_protection_tax_percent": 6.0
+        }
+      ],
+      "conquerable_guild_hall_link": {
+        "hall_id": "cgh_oakhaven_palisade_fort",
+        "hall_name": "Amber-Hill Riders' Stronghold",
+        "location": "Redstone Ridge overseeing the Great Plains Stockyards",
+        "monthly_siege_window": "Fourth Saturday of Month, 16:00-17:30 UTC",
+        "tax_free_status": true
+      }
+    },
+    {
+      "castle_id": "frostspire_hold",
+      "castle_name": "Frostspire Hold",
+      "adjacent_city": "Karngard",
+      "release_phase": "Expansion1",
+      "siege_enabled_at_launch": false,
+      "referenced_in_launch_lore": true,
+      "city_scale_percent": 85,
+      "biome": "Glacial Tundra & Frozen Mountain Pass",
+      "recommended_hub_level_range": "Expansion 1 Endgame Frontier",
+      "visual_identity": "Heavy buttressed frost-stone fortress crowned with jagged ice-rimmed battlements above a timber-and-stone hearth-lit winter city.",
+      "audio_theme_id": "DurnwickIronhollow",
+      "city_audio_theme_id": "WildernessNight",
+      "siege_wave": "WaveB_Sunday",
+      "default_tax_rate_percent": 7.5,
+      "max_tax_rate_percent": 15.0,
+      "regional_economy": {
+        "primary_industries": [
+          "Cold-Forged Glacier Steel",
+          "Heavy Tundra Pelts & Winter Cloaks",
+          "Monster-Hunting Trophies & Bonecraft",
+          "Hardy Northern War-Beasts"
+        ],
+        "signature_exports": [
+          "Frost-Tempered Greatswords",
+          "Tundra Bearskin War-Cloaks",
+          "Ice-Wyrm Trophy Reagents",
+          "Northern Wool & Horn Bows"
+        ],
+        "auction_house_specialty": "Cold-forged steel, frost-resist furs, beast-hunt trophies, and winter mounts",
+        "key_professions": [
+          "Mining",
+          "Skinning",
+          "Blacksmithing",
+          "Leatherworking"
+        ],
+        "trade_route_partners": [
+          "Durnwick",
+          "Valenford",
+          "Oakhaven"
+        ]
+      },
+      "historical_anchor": "Sealed in -310 by the White Silence; Captain Halvar the Frostbound escaped through Halvar's Watch swearing Karngard's frost-forges still burn.",
+      "in_town_purchasable_guild_halls": [
+        {
+          "estate_id": "estate_karngard_hearthstone_hall",
+          "name": "Hearthstone Hunters' Hall (Locked until Expansion 1)",
+          "default_protection_tax_percent": 7.5
+        }
+      ],
+      "conquerable_guild_hall_link": {
+        "hall_id": "cgh_karngard_halvars_watch",
+        "hall_name": "Halvar's Watch Glacier Keep",
+        "location": "High Northern Pass Gate above the Frozen Approach",
+        "monthly_siege_window": "Fourth Sunday of Month, 16:00-17:30 UTC (Activates in Expansion 1)",
+        "tax_free_status": true
+      }
+    },
+    {
+      "castle_id": "duskveil_citadel",
+      "castle_name": "Duskveil Citadel",
+      "adjacent_city": "Grimhollow",
+      "release_phase": "Expansion2",
+      "siege_enabled_at_launch": false,
+      "referenced_in_launch_lore": true,
+      "city_scale_percent": 80,
+      "biome": "Fog-Shrouded Marshlands & Ancient Barrows",
+      "recommended_hub_level_range": "Expansion 2 Endgame Frontier",
+      "visual_identity": "Tall, brooding gothic black-stone spire citadel rising out of mist-choked wetlands above a cobbled, lantern-lit border city.",
+      "audio_theme_id": "WildernessNight",
+      "city_audio_theme_id": "DeepMine",
+      "siege_wave": "WaveA_Saturday",
+      "default_tax_rate_percent": 9.5,
+      "max_tax_rate_percent": 15.0,
+      "regional_economy": {
+        "primary_industries": [
+          "Shadow & Rare Necrotic Reagents",
+          "Swamp Botanicals & Mire Alchemy",
+          "Dark Enchanting Catalysts",
+          "Bounty-Hunter & PK-Tracker Contracts"
+        ],
+        "signature_exports": [
+          "Barrow-Mist Distillates",
+          "Paleblood Night-Herbs",
+          "Shadow-Bane Locksmith Tools",
+          "Bounty Writ Seals"
+        ],
+        "auction_house_specialty": "Dark enchanting materials, swamp alchemy reagents, stealth gear, and Red-Karma bounty writs",
+        "key_professions": [
+          "Herbalism",
+          "Alchemy",
+          "Enchanting",
+          "Weaving"
+        ],
+        "trade_route_partners": [
+          "Blackwater Crossing",
+          "Lyrhaven",
+          "Elowen Reach"
+        ]
+      },
+      "historical_anchor": "Site of King Veyl the Deathless's cursed ritual (-2150) and the Sunken Throne of Veyl; swallowed by the Fog of Barrows in -225.",
+      "in_town_purchasable_guild_halls": [
+        {
+          "estate_id": "estate_grimhollow_lantern_hall",
+          "name": "Lantern-Walk Wardens' Hall (Locked until Expansion 2)",
+          "default_protection_tax_percent": 9.5
+        }
+      ],
+      "conquerable_guild_hall_link": {
+        "hall_id": "cgh_grimhollow_causeway_abbey",
+        "hall_name": "Sunken Causeway Stronghold",
+        "location": "Lantern-lit Barrow Spit overlooking the Sunken Throne of Veyl",
+        "monthly_siege_window": "First Saturday of Month, 18:00-19:30 UTC (Activates in Expansion 2)",
+        "tax_free_status": true
+      }
+    },
+    {
+      "castle_id": "cinderfall_keep",
+      "castle_name": "Cinderfall Keep",
+      "adjacent_city": "Vaelor's Anvil",
+      "release_phase": "Expansion3",
+      "siege_enabled_at_launch": false,
+      "referenced_in_launch_lore": true,
+      "city_scale_percent": 80,
+      "biome": "Scorched Obsidian Highlands & Geothermal Ridges",
+      "recommended_hub_level_range": "Expansion 3 Endgame Frontier",
+      "visual_identity": "Massive obsidian-and-iron war citadel perched over glowing lava fissures above an armored endgame frontier bastion-city.",
+      "audio_theme_id": "SiegeBattleground",
+      "city_audio_theme_id": "DeepMine",
+      "siege_wave": "WaveB_Sunday",
+      "default_tax_rate_percent": 10.0,
+      "max_tax_rate_percent": 15.0,
+      "regional_economy": {
+        "primary_industries": [
+          "Endgame Volcanic & Obsidian Ore Mining",
+          "Master-Tier Weapon Enchanting Catalysts",
+          "World-Boss & Raid Trophy Markets",
+          "Heavy Siege Engine Manufacturing"
+        ],
+        "signature_exports": [
+          "Obsidian-Core Ingots",
+          "Caldera Enchanting Sparks",
+          "Endgame Raid-Boss Trophies",
+          "Siege Trebuchet Counterweights"
+        ],
+        "auction_house_specialty": "Volcanic endgame ores, master enchanting catalysts, siege weaponry, and raid trophies",
+        "key_professions": [
+          "Mining",
+          "Blacksmithing",
+          "Enchanting",
+          "Siege-Craft"
+        ],
+        "trade_route_partners": [
+          "Durnwick",
+          "Solmere",
+          "Valenford"
+        ]
+      },
+      "historical_anchor": "Named after Lord Vaelor the First Smith, who vanished into these eastern peaks after -4120; sealed by the Caldera Awakening in -150.",
+      "in_town_purchasable_guild_halls": [
+        {
+          "estate_id": "estate_vaelors_anvil_crucible_hall",
+          "name": "First-Smith Crucible Guild Hall (Locked until Expansion 3)",
+          "default_protection_tax_percent": 10.0
+        }
+      ],
+      "conquerable_guild_hall_link": {
+        "hall_id": "cgh_vaelors_anvil_obsidian_bridge",
+        "hall_name": "Obsidian Span Bastion",
+        "location": "Rebuilt Caldera Ridge Gate facing Vaelor's Ancient Forge",
+        "monthly_siege_window": "First Sunday of Month, 18:00-19:30 UTC (Activates in Expansion 3)",
+        "tax_free_status": true
+      }
+    }
+  ]
+}

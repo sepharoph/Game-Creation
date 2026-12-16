@@ -1,0 +1,694 @@
+{
+  "schema_version": 1,
+  "game_title": "Chronicles of Veldris",
+  "world_name": "Fate of the Future - Veldris",
+  "zero_pay_to_win_policy": {
+    "strictly_enforced": true,
+    "paid_card_packs_allowed": false,
+    "paid_tournament_entries_allowed": false,
+    "acquisition_rule": "All 40 cards are 100% earned in-game through tavern NPC matches, organic town quests, collectible Lore Books, craft milestones, and tournament rewards."
+  },
+  "tournament_rules": {
+    "format": "On-Demand 16-Player Single-Elimination Bracket",
+    "players_required": 16,
+    "rounds": 4,
+    "bracket_progression": "16 -> 8 -> 4 -> 2 -> Tavern Champion",
+    "auto_launch_on_full_signup": true,
+    "deck_size": 30,
+    "max_copies_standard_card": 2,
+    "max_copies_lore_hero_card": 1,
+    "starting_champion_health": 30,
+    "starting_mana": 1,
+    "max_mana": 10,
+    "turn_timer_seconds": 45,
+    "discovery_locations": [
+      "The Gilded Stag Tavern (Valenford Village Square)",
+      "The Ember Flagon Inn (Durnwick Forge Square)",
+      "The Silver Lantern Tavern (Elowen Reach)",
+      "The Sun-Arch Caravanserai (Solmere)"
+    ]
+  },
+  "schools": [
+    "Water",
+    "Wind",
+    "Fire",
+    "Light",
+    "Dark",
+    "Martial",
+    "LoreHero"
+  ],
+  "keyword_glossary": {
+    "Taunt": "Enemy units must attack this unit before striking other targets or the rival champion.",
+    "Haste": "May attack or activate immediately on the turn it enters the tavern board.",
+    "Lifesteal": "Damage dealt by this card restores an equal amount of health to your champion.",
+    "Ward": "Absorbs the first spell or combat damage instance targeting this unit.",
+    "Stealth": "Cannot be targeted by attacks or single-target spells until it deals damage.",
+    "Siege": "Deals double bonus pressure to fortifications and carries excess combat damage to the enemy champion."
+  },
+  "cards": [
+    {
+      "id": "water_01_silverglade_springling",
+      "name": "Silverglade Springling",
+      "school": "Water",
+      "card_type": "Unit",
+      "mana_cost": 1,
+      "attack": 1,
+      "health": 3,
+      "spell_value": 0,
+      "keywords": [
+        "Ward"
+      ],
+      "effect_text": "Holds a calm Ward veil woven from Silverglade aqueduct springs.",
+      "lore_caption": "Even a single cup drawn from Silverglade's conduits remembers Queen Aerindel's First Spring.",
+      "acquisition_source": "Starter Tavern Deck (Learned from Innkeeper Maren at The Gilded Stag Tavern)"
+    },
+    {
+      "id": "water_02_aqueduct_mender",
+      "name": "Aelari Aqueduct Mender",
+      "school": "Water",
+      "card_type": "Unit",
+      "mana_cost": 2,
+      "attack": 2,
+      "health": 3,
+      "spell_value": 0,
+      "keywords": [
+        "Lifesteal"
+      ],
+      "effect_text": "Restores health to your champion whenever it trades in combat.",
+      "lore_caption": "While other races pray or brew salves, High Elves mend bone and sinew with living river-song.",
+      "acquisition_source": "Starter Tavern Deck"
+    },
+    {
+      "id": "water_03_tidal_surge",
+      "name": "Tidal Surge of Elowen",
+      "school": "Water",
+      "card_type": "Spell",
+      "mana_cost": 3,
+      "attack": 0,
+      "health": 0,
+      "spell_value": 3,
+      "keywords": [],
+      "effect_text": "Deal 3 Water damage to an enemy unit. Draw 1 card if you control a Water or Light unit.",
+      "lore_caption": "Floodwaters beneath Aerindel's Arch rise without warning when trespassers threaten Elowen Reach.",
+      "acquisition_source": "Town Quest Reward: Clearing the Sunken Sluice of Elowen Reach"
+    },
+    {
+      "id": "water_04_mirrorwater_tideweaver",
+      "name": "Mirrorwater Tideweaver",
+      "school": "Water",
+      "card_type": "Unit",
+      "mana_cost": 5,
+      "attack": 4,
+      "health": 5,
+      "spell_value": 2,
+      "keywords": [
+        "Ward"
+      ],
+      "effect_text": "On play, deal 2 frost-water damage to an enemy unit and delay its next attack by 1 turn.",
+      "lore_caption": "For four thousand four hundred years, no lineage outside the Aelari has mastered true hydromancy.",
+      "acquisition_source": "Tavern Rival Victory: Scholar Lyra of Lyrhaven"
+    },
+    {
+      "id": "water_05_deluge_of_aerindel",
+      "name": "Deluge of Queen Aerindel",
+      "school": "Water",
+      "card_type": "Spell",
+      "mana_cost": 7,
+      "attack": 0,
+      "health": 0,
+      "spell_value": 4,
+      "keywords": [
+        "Siege"
+      ],
+      "effect_text": "Deal 4 Water damage to all enemy units and 2 Siege damage to the rival champion.",
+      "lore_caption": "The same living water that fed Silverglade can wash a siege camp cleanly off the valley floor.",
+      "acquisition_source": "Lore Book Discovery: Aqueduct Riddles of the First Spring"
+    },
+    {
+      "id": "wind_01_nyxspire_zephyr",
+      "name": "Nyxspire Cavern Zephyr",
+      "school": "Wind",
+      "card_type": "Unit",
+      "mana_cost": 1,
+      "attack": 2,
+      "health": 1,
+      "spell_value": 0,
+      "keywords": [
+        "Haste"
+      ],
+      "effect_text": "Strikes immediately on entry with razor-sharp cavern air.",
+      "lore_caption": "Beneath Nyxspire's basalt vaults, even a whisper cuts like honed obsidian.",
+      "acquisition_source": "Starter Tavern Deck"
+    },
+    {
+      "id": "wind_02_gale_blade_skirmisher",
+      "name": "Vael'Dusk Gale Skirmisher",
+      "school": "Wind",
+      "card_type": "Unit",
+      "mana_cost": 2,
+      "attack": 3,
+      "health": 2,
+      "spell_value": 0,
+      "keywords": [
+        "Stealth"
+      ],
+      "effect_text": "Remains hidden in Stealth until striking from the shadows.",
+      "lore_caption": "Duskborn scouts travel silent as drafts along subterranean corridors.",
+      "acquisition_source": "Starter Tavern Deck"
+    },
+    {
+      "id": "wind_03_tempest_arc",
+      "name": "Tempest Arc",
+      "school": "Wind",
+      "card_type": "Spell",
+      "mana_cost": 3,
+      "attack": 0,
+      "health": 0,
+      "spell_value": 4,
+      "keywords": [],
+      "effect_text": "Deal 3 Wind damage to an enemy unit and 1 chaining lightning damage to an adjacent foe.",
+      "lore_caption": "The exclusive storm-craft claimed by the Vael'Dusk during the Schism of Star and Shadow.",
+      "acquisition_source": "Tavern Rival Victory: Dusk-Sniper Vexil at Blackwater Crossing"
+    },
+    {
+      "id": "wind_04_duskborn_gale_howler",
+      "name": "Duskborn Gale-Howler",
+      "school": "Wind",
+      "card_type": "Unit",
+      "mana_cost": 5,
+      "attack": 5,
+      "health": 4,
+      "spell_value": 2,
+      "keywords": [
+        "Haste"
+      ],
+      "effect_text": "Charges with Haste and deals 2 Wind damage to an enemy unit on arrival.",
+      "lore_caption": "When a Gale-Howler raises both hands, banners tear from castle battlements.",
+      "acquisition_source": "Town Quest Reward: Escorting the Nyxspire Silk Envoy"
+    },
+    {
+      "id": "wind_05_pale_comet_squall",
+      "name": "Pale Comet Squall",
+      "school": "Wind",
+      "card_type": "Spell",
+      "mana_cost": 8,
+      "attack": 0,
+      "health": 0,
+      "spell_value": 6,
+      "keywords": [
+        "Siege"
+      ],
+      "effect_text": "Strip Ward from all enemy units and deal 6 storm damage to target enemy or champion.",
+      "lore_caption": "Called down in memory of the Pale Comet of -3410 that tore the elven kin in two.",
+      "acquisition_source": "16-Player Tavern Tournament Top-4 Finish"
+    },
+    {
+      "id": "fire_01_cinder_spark",
+      "name": "Hearth-Ember Spark",
+      "school": "Fire",
+      "card_type": "Spell",
+      "mana_cost": 1,
+      "attack": 0,
+      "health": 0,
+      "spell_value": 2,
+      "keywords": [],
+      "effect_text": "Deal 2 Fire damage to any unit or rival champion.",
+      "lore_caption": "The first lesson of every Basic Mage apprentice in Valenford: control the spark before it claims the sleeve.",
+      "acquisition_source": "Starter Tavern Deck"
+    },
+    {
+      "id": "fire_02_valen_pyromancer",
+      "name": "Valen Pyromancer",
+      "school": "Fire",
+      "card_type": "Unit",
+      "mana_cost": 3,
+      "attack": 3,
+      "health": 3,
+      "spell_value": 2,
+      "keywords": [],
+      "effect_text": "On play, hurl a 2-damage flame bolt at an enemy unit.",
+      "lore_caption": "Trained along the Golden Valley crossroads, Valen fire-casters turn siege ladders to charcoal.",
+      "acquisition_source": "Starter Tavern Deck"
+    },
+    {
+      "id": "fire_03_brimstone_stalker",
+      "name": "Brimstone Stalker",
+      "school": "Fire",
+      "card_type": "Unit",
+      "mana_cost": 4,
+      "attack": 4,
+      "health": 3,
+      "spell_value": 0,
+      "keywords": [
+        "Stealth",
+        "Haste"
+      ],
+      "effect_text": "Ambushes with ember-forged hex-bolts from Stealth or strikes swiftly with Haste.",
+      "lore_caption": "Hellbound bowmen dip every quarrel in ash hauled from Brimstone Gate.",
+      "acquisition_source": "Tavern Rival Victory: Ember-Eye Taren"
+    },
+    {
+      "id": "fire_04_slag_furnace_golem",
+      "name": "Durnwick Slag Golem",
+      "school": "Fire",
+      "card_type": "Unit",
+      "mana_cost": 6,
+      "attack": 5,
+      "health": 7,
+      "spell_value": 0,
+      "keywords": [
+        "Taunt",
+        "Siege"
+      ],
+      "effect_text": "Blocks enemy chargers with Taunt and crushes fortifications with Siege.",
+      "lore_caption": "Bound with alpine granite and furnace coal beneath Ironhollow Keep.",
+      "acquisition_source": "Profession Milestone: Smelting Alpine Steel in Durnwick"
+    },
+    {
+      "id": "fire_05_caldera_eruption",
+      "name": "Caldera Awakening",
+      "school": "Fire",
+      "card_type": "Spell",
+      "mana_cost": 8,
+      "attack": 0,
+      "health": 0,
+      "spell_value": 7,
+      "keywords": [
+        "Siege"
+      ],
+      "effect_text": "Deal 7 Fire damage to an enemy unit, or 5 Siege damage directly to the enemy champion.",
+      "lore_caption": "In Year -150, the obsidian ridges around Vaelor's Anvil woke and shattered every bridge.",
+      "acquisition_source": "Lore Book Discovery: Rumors of the Third Seal"
+    },
+    {
+      "id": "light_01_alderwatch_acolyte",
+      "name": "Alderwatch Lantern Acolyte",
+      "school": "Light",
+      "card_type": "Unit",
+      "mana_cost": 1,
+      "attack": 1,
+      "health": 2,
+      "spell_value": 1,
+      "keywords": [
+        "Ward"
+      ],
+      "effect_text": "At the end of your turn, restore 1 health to your champion.",
+      "lore_caption": "Young clerics of Alderwatch walk Valenford's safe streets tending caravan wounds.",
+      "acquisition_source": "Starter Tavern Deck"
+    },
+    {
+      "id": "light_02_hearthfire_blessing",
+      "name": "Oath-Stone Ward",
+      "school": "Light",
+      "card_type": "Spell",
+      "mana_cost": 2,
+      "attack": 0,
+      "health": 0,
+      "spell_value": 3,
+      "keywords": [
+        "Ward"
+      ],
+      "effect_text": "Grant a friendly unit +1/+2 and Ward (3 total value).",
+      "lore_caption": "Carved in the spirit of the Boundary Stone where Lord Vaelor swore safe passage for honest merchants.",
+      "acquisition_source": "Starter Tavern Deck"
+    },
+    {
+      "id": "light_03_aelari_blade_cantor",
+      "name": "Aelari Blade-Cantor",
+      "school": "Light",
+      "card_type": "Unit",
+      "mana_cost": 4,
+      "attack": 3,
+      "health": 4,
+      "spell_value": 2,
+      "keywords": [
+        "Ward"
+      ],
+      "effect_text": "Rhythmic defensive hymn grants adjacent friendly units +0/+2 health.",
+      "lore_caption": "Not a main tank, yet no frontline holds steadier than one lifted by a Blade-Cantor's song.",
+      "acquisition_source": "Town Quest Reward: Escorting the Silverglade Envoy"
+    },
+    {
+      "id": "light_04_solmere_sun_warden",
+      "name": "Solmere Sun-Arch Warden",
+      "school": "Light",
+      "card_type": "Unit",
+      "mana_cost": 5,
+      "attack": 4,
+      "health": 6,
+      "spell_value": 0,
+      "keywords": [
+        "Taunt",
+        "Ward"
+      ],
+      "effect_text": "Shielded defender combining Taunt and Ward to halt aggressive rush decks.",
+      "lore_caption": "Ochre-cloaked wardens watch over Solmere's jewel bazaars from ivory canyon arches.",
+      "acquisition_source": "Tavern Rival Victory: Caravan Master Zafira of Solmere"
+    },
+    {
+      "id": "light_05_concord_sanctuary",
+      "name": "Concord of Valenford",
+      "school": "Light",
+      "card_type": "Spell",
+      "mana_cost": 6,
+      "attack": 0,
+      "health": 0,
+      "spell_value": 6,
+      "keywords": [
+        "Ward"
+      ],
+      "effect_text": "Restore 6 health to your champion and grant Ward to all friendly units.",
+      "lore_caption": "Enacted in -1890 so every town stays a safe zone and no single guild may hoard two crowns.",
+      "acquisition_source": "Lore Book Discovery: The Concord Charter of Valenford"
+    },
+    {
+      "id": "dark_01_mournhaven_initiate",
+      "name": "Mournhaven Paleblood",
+      "school": "Dark",
+      "card_type": "Unit",
+      "mana_cost": 2,
+      "attack": 2,
+      "health": 2,
+      "spell_value": 0,
+      "keywords": [
+        "Lifesteal"
+      ],
+      "effect_text": "Siphons life back to your champion with every strike.",
+      "lore_caption": "Graveborn apprentices cultivate night-blooming herbs and quiet endurance alike.",
+      "acquisition_source": "Starter Tavern Deck"
+    },
+    {
+      "id": "dark_02_shadow_dancer",
+      "name": "Vael'Dusk Shadow-Dancer",
+      "school": "Dark",
+      "card_type": "Unit",
+      "mana_cost": 3,
+      "attack": 4,
+      "health": 2,
+      "spell_value": 1,
+      "keywords": [
+        "Stealth"
+      ],
+      "effect_text": "Enters in Stealth; aggressive war-dance gives adjacent allies +1 attack this turn.",
+      "lore_caption": "Twin blades flash in rhythm, turning cautious skirmishers into relentless reapers.",
+      "acquisition_source": "Starter Tavern Deck"
+    },
+    {
+      "id": "dark_03_barrow_hunter",
+      "name": "Graveborn Barrow-Hunter",
+      "school": "Dark",
+      "card_type": "Unit",
+      "mana_cost": 4,
+      "attack": 4,
+      "health": 3,
+      "spell_value": 0,
+      "keywords": [
+        "Lifesteal"
+      ],
+      "effect_text": "Looses cursed bone arrows that drain enemy vitality via Lifesteal.",
+      "lore_caption": "From fog-drenched marsh mounds, Barrow-Hunters never miss a heartbeat.",
+      "acquisition_source": "Tavern Rival Victory: Pale Warden Orlov"
+    },
+    {
+      "id": "dark_04_cinder_pact_warlock",
+      "name": "Malakor Pact-Warlock",
+      "school": "Dark",
+      "card_type": "Unit",
+      "mana_cost": 5,
+      "attack": 5,
+      "health": 4,
+      "spell_value": 2,
+      "keywords": [
+        "Lifesteal"
+      ],
+      "effect_text": "On play, siphon 2 health from the enemy champion to yours.",
+      "lore_caption": "Horned heirs of Prince Kaelen's Cinder Pact wield curses with calculating poise.",
+      "acquisition_source": "Town Quest Reward: Recovering the Brimstone Ledger"
+    },
+    {
+      "id": "dark_05_siphon_of_grimhollow",
+      "name": "Fog of Barrows Siphon",
+      "school": "Dark",
+      "card_type": "Spell",
+      "mana_cost": 6,
+      "attack": 0,
+      "health": 0,
+      "spell_value": 5,
+      "keywords": [
+        "Lifesteal"
+      ],
+      "effect_text": "Deal 5 Dark damage to an enemy unit and restore 5 health to your champion.",
+      "lore_caption": "When treasure-hunters cracked King Veyl's outer crypt in -225, the marsh drank deep.",
+      "acquisition_source": "16-Player Tavern Tournament Top-8 Finish"
+    },
+    {
+      "id": "martial_01_brackenfolk_shieldbearer",
+      "name": "Brackenfolk Shield-Tank",
+      "school": "Martial",
+      "card_type": "Unit",
+      "mana_cost": 2,
+      "attack": 1,
+      "health": 4,
+      "spell_value": 0,
+      "keywords": [
+        "Taunt"
+      ],
+      "effect_text": "Stout low-cost Taunt defender immovable under heavy blows.",
+      "lore_caption": "Never laugh at a Halfling behind a tower shield; Little Giant's Resolve breaks knees and charges alike.",
+      "acquisition_source": "Starter Tavern Deck"
+    },
+    {
+      "id": "martial_02_valen_crown_marksman",
+      "name": "Valen Crown Marksman",
+      "school": "Martial",
+      "card_type": "Unit",
+      "mana_cost": 3,
+      "attack": 3,
+      "health": 3,
+      "spell_value": 0,
+      "keywords": [
+        "Siege"
+      ],
+      "effect_text": "Disciplined longbow volley carries Siege pressure over enemy walls.",
+      "lore_caption": "Steady of breath from Highspire's battlements, Crown Marksmen measure wind by the river mist.",
+      "acquisition_source": "Starter Tavern Deck"
+    },
+    {
+      "id": "martial_03_starbow_sentinel",
+      "name": "Aelari Starbow Sentinel",
+      "school": "Martial",
+      "card_type": "Unit",
+      "mana_cost": 3,
+      "attack": 3,
+      "health": 2,
+      "spell_value": 0,
+      "keywords": [
+        "Haste"
+      ],
+      "effect_text": "Mobile kiting archer able to strike the turn it enters play.",
+      "lore_caption": "Loose, step, breathe, loose again -- Starbow Sentinels outpace cavalry across wooded hills.",
+      "acquisition_source": "Starter Tavern Deck"
+    },
+    {
+      "id": "martial_04_disguised_estate_guard",
+      "name": "Estate Guard (Hidden Tier)",
+      "school": "Martial",
+      "card_type": "Unit",
+      "mana_cost": 4,
+      "attack": 3,
+      "health": 5,
+      "spell_value": 0,
+      "keywords": [
+        "Taunt",
+        "Ward"
+      ],
+      "effect_text": "Removes Stealth from all enemy units on play; plain watchman cloak hides Shadow-Bane training.",
+      "lore_caption": "Every homeowner's favorite bluff: is he a 150-gold watchman or a 4,200-gold Shadow-Bane Elite?",
+      "acquisition_source": "Lore Book Discovery: Codex of the Shadow-Bane Watch (Book 27)"
+    },
+    {
+      "id": "martial_05_orc_warbow_ravager",
+      "name": "Grimnar Warbow Ravager",
+      "school": "Martial",
+      "card_type": "Unit",
+      "mana_cost": 4,
+      "attack": 5,
+      "health": 3,
+      "spell_value": 0,
+      "keywords": [
+        "Siege"
+      ],
+      "effect_text": "Heavy iron-and-bone greatbow shafts pierce armor with Siege carryover.",
+      "lore_caption": "Ironhide Orcs string their bows with wire thick enough to haul timber carts.",
+      "acquisition_source": "Tavern Rival Victory: War-Drummer Korg of Kraghold"
+    },
+    {
+      "id": "martial_06_draken_scale_vanguard",
+      "name": "Wyrmcrest Scale Vanguard",
+      "school": "Martial",
+      "card_type": "Unit",
+      "mana_cost": 6,
+      "attack": 5,
+      "health": 6,
+      "spell_value": 0,
+      "keywords": [
+        "Taunt"
+      ],
+      "effect_text": "Natural dragon-age scales anchor the frontline with commanding Taunt.",
+      "lore_caption": "Heirs of Wyrmcrest carry ancient scale armor and an appraiser's sharp eye for bullion.",
+      "acquisition_source": "Town Quest Reward: Guarding the Redridge Ore Caravan"
+    },
+    {
+      "id": "martial_07_ironhollow_siege_ram",
+      "name": "Ironhollow Timber-Steel Ram",
+      "school": "Martial",
+      "card_type": "Unit",
+      "mana_cost": 7,
+      "attack": 6,
+      "health": 8,
+      "spell_value": 0,
+      "keywords": [
+        "Siege",
+        "Taunt"
+      ],
+      "effect_text": "Lumberjack-hewn conifer beam shod in Durnwick iron; smashes fortifications with Siege.",
+      "lore_caption": "Built where Elowen timber meets Durnwick steel to decide bi-weekly Castle Sieges.",
+      "acquisition_source": "Profession Milestone: Carpentry and Blacksmithing Charter"
+    },
+    {
+      "id": "hero_01_pippin_bramble",
+      "name": "Burglar Pippin Bramble",
+      "school": "LoreHero",
+      "card_type": "Unit",
+      "mana_cost": 4,
+      "attack": 4,
+      "health": 3,
+      "spell_value": 1,
+      "keywords": [
+        "Stealth",
+        "Haste"
+      ],
+      "effect_text": "Legend (1 per deck). When Pippin hits the enemy champion from Stealth, draw 1 card and gain 1 temporary mana.",
+      "lore_caption": "Year -420: Robbed a Castle Vault blind, outran a Shadow-Bane Elite, and published his notes.",
+      "acquisition_source": "Lore Book Discovery: Pippin Bramble's Vault Confession (Book 28)"
+    },
+    {
+      "id": "hero_02_sera_of_lyrhaven",
+      "name": "Sage Sera of Lyrhaven",
+      "school": "LoreHero",
+      "card_type": "Unit",
+      "mana_cost": 5,
+      "attack": 4,
+      "health": 5,
+      "spell_value": 3,
+      "keywords": [
+        "Ward"
+      ],
+      "effect_text": "Legend (1 per deck). Pilgrimage of Unbinding: Cleanse debuffs from a friendly unit and restore 3 health.",
+      "lore_caption": "Year -680: Proved at Sera's Mirror-Pool that permanent stats yield only to three days of true trial.",
+      "acquisition_source": "Quest Milestone: Completing the 3-Day Pilgrimage of Unbinding"
+    },
+    {
+      "id": "hero_03_kaelen_malakor",
+      "name": "Prince Kaelen Malakor",
+      "school": "LoreHero",
+      "card_type": "Unit",
+      "mana_cost": 6,
+      "attack": 6,
+      "health": 5,
+      "spell_value": 2,
+      "keywords": [
+        "Lifesteal"
+      ],
+      "effect_text": "Legend (1 per deck). Cinder Pact: Deal 2 Fire damage to all enemy units and heal 2 on play.",
+      "lore_caption": "Year -2980: Paid an irreversible planar price to save his besieged people and raise Brimstone Gate.",
+      "acquisition_source": "Tavern Rival Victory: Archivist Malrik at Blackwater Crossing"
+    },
+    {
+      "id": "hero_04_thane_durgan_ironbrow",
+      "name": "Thane Durgan Ironbrow",
+      "school": "LoreHero",
+      "card_type": "Unit",
+      "mana_cost": 7,
+      "attack": 6,
+      "health": 7,
+      "spell_value": 0,
+      "keywords": [
+        "Taunt",
+        "Siege"
+      ],
+      "effect_text": "Legend (1 per deck). Guild Uniform Charter: Grant all other friendly Martial units +1/+1.",
+      "lore_caption": "Year -1620: Carved Ironhollow Keep from granite and opened every profession to every race.",
+      "acquisition_source": "Town Quest Reward: Securing Durgan's Shaft in Durnwick"
+    },
+    {
+      "id": "hero_05_grommash_redtusk",
+      "name": "War-Chief Grommash Redtusk",
+      "school": "LoreHero",
+      "card_type": "Unit",
+      "mana_cost": 7,
+      "attack": 7,
+      "health": 5,
+      "spell_value": 0,
+      "keywords": [
+        "Haste",
+        "Siege"
+      ],
+      "effect_text": "Legend (1 per deck). Blood-Fury Surge: Gains +2 attack whenever damaged during battle.",
+      "lore_caption": "Year -940: Co-founded the Olympiad with High-General Cassian so Hero crowns are won by skill alone.",
+      "acquisition_source": "Olympiad Participation Milestone (Zero Pay-to-Win)"
+    },
+    {
+      "id": "hero_06_malveth_the_unbound",
+      "name": "Arch-Tempest Malveth",
+      "school": "LoreHero",
+      "card_type": "Unit",
+      "mana_cost": 8,
+      "attack": 7,
+      "health": 6,
+      "spell_value": 3,
+      "keywords": [
+        "Haste",
+        "Stealth"
+      ],
+      "effect_text": "Legend (1 per deck). On play, unleash a 3-damage lightning strike that ignores Taunt.",
+      "lore_caption": "Year -3410: Condemned by Silverglade as Traitor of the Gale, revered in Nyxspire as Liberator.",
+      "acquisition_source": "16-Player Tavern Tournament Finalist Reward"
+    },
+    {
+      "id": "hero_07_king_veyl_deathless",
+      "name": "King Veyl the Deathless",
+      "school": "LoreHero",
+      "card_type": "Unit",
+      "mana_cost": 9,
+      "attack": 8,
+      "health": 7,
+      "spell_value": 2,
+      "keywords": [
+        "Lifesteal",
+        "Siege"
+      ],
+      "effect_text": "Legend (1 per deck). Undying Crown: Summon a 2/2 Graveborn retainer whenever an enemy unit falls.",
+      "lore_caption": "Year -2150: Held four castles at once, until his immortality ritual birthed the Graveborn in Grimhollow.",
+      "acquisition_source": "16-Player Tavern Tournament Champion Trophy"
+    },
+    {
+      "id": "hero_08_lord_vaelor",
+      "name": "Lord Vaelor the First Smith",
+      "school": "LoreHero",
+      "card_type": "Unit",
+      "mana_cost": 10,
+      "attack": 9,
+      "health": 9,
+      "spell_value": 3,
+      "keywords": [
+        "Taunt",
+        "Ward",
+        "Siege"
+      ],
+      "effect_text": "Legend (1 per deck). The First Oath: Grant all friendly units +2/+2 and deal 3 forged-steel damage to an enemy.",
+      "lore_caption": "Year -4120: United seven river clans at Valenford and swore no crown rules Veldris without consent of steel.",
+      "acquisition_source": "Grand Tavern Chronicle Milestone (Win 3 Tavern Tournaments or Complete Valenford Oath Quest)"
+    }
+  ]
+}

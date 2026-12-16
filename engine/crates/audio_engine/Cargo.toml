@@ -1,0 +1,13 @@
+[package]
+name = "audio_engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+world_schema = { path = "../world_schema" }
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

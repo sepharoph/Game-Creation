@@ -6,6 +6,7 @@
 #include "Containers/Set.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
@@ -47,9 +48,25 @@ FString UForgeLoreLibrary::ResolveDefaultLoreBooksPath()
 TArray<FString> UForgeLoreLibrary::ResolveDefaultLoreBookPaths()
 {
 	TArray<FString> Paths;
-	Paths.Reserve(2);
-	Paths.Add(ResolveLoreBookFilePath(TEXT("starter_lore_books.json")));
+	Paths.Reserve(16);
+	const FString StarterPath = ResolveLoreBookFilePath(TEXT("starter_lore_books.json"));
+	Paths.Add(StarterPath);
 	Paths.Add(ResolveLoreBookFilePath(TEXT("housing_thieves_books.json")));
+
+	// Auto-discover individual volume_02/*.json Lore Books (Books #29-#38+) sorted deterministically.
+	const FString BooksRootDir = FPaths::GetPath(StarterPath);
+	const FString Volume02Dir = FPaths::Combine(BooksRootDir, TEXT("volume_02"));
+	if (FPaths::DirectoryExists(Volume02Dir))
+	{
+		TArray<FString> FoundFiles;
+		IFileManager::Get().FindFiles(FoundFiles, *FPaths::Combine(Volume02Dir, TEXT("*.json")), true, false);
+		FoundFiles.Sort();
+		for (const FString& FileName : FoundFiles)
+		{
+			Paths.Add(FPaths::ConvertRelativePathToFull(FPaths::Combine(Volume02Dir, FileName)));
+		}
+	}
+
 	return Paths;
 }
 
@@ -246,11 +263,26 @@ bool UForgeLoreLibrary::ParseLoreBooksFromFile(const FString& FilePath, TArray<F
 		return false;
 	}
 
-	TArray<TSharedPtr<FJsonValue>> RootArray;
+	TSharedPtr<FJsonValue> RootValue;
 	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonText);
-	if (!FJsonSerializer::Deserialize(Reader, RootArray))
+	if (!FJsonSerializer::Deserialize(Reader, RootValue) || !RootValue.IsValid())
 	{
-		UE_LOG(LogForgeBridge, Error, TEXT("Failed to deserialize JSON array from: %s"), *FilePath);
+		UE_LOG(LogForgeBridge, Error, TEXT("Failed to deserialize Lore Book JSON from: %s"), *FilePath);
+		return false;
+	}
+
+	TArray<TSharedPtr<FJsonValue>> RootArray;
+	if (RootValue->Type == EJson::Array)
+	{
+		RootArray = RootValue->AsArray();
+	}
+	else if (RootValue->Type == EJson::Object)
+	{
+		RootArray.Add(RootValue);
+	}
+	else
+	{
+		UE_LOG(LogForgeBridge, Error, TEXT("Unexpected Lore Book JSON root type in: %s"), *FilePath);
 		return false;
 	}
 

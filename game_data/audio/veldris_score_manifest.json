@@ -1,0 +1,1060 @@
+{
+  "schema_version": 1,
+  "world_name": "Fate of the Future - Veldris",
+  "audio_architecture": {
+    "ip_ownership": "100% Original Proprietary Score - All Rights Reserved",
+    "style_direction": "Skyrim x Lineage 2 x Lord of the Rings grounded orchestral and folk tapestry",
+    "transition_engine": "Beat-aligned vertical stem crossfading and horizontal phrase bridging (zero jarring cuts)",
+    "default_crossfade_beats": 4,
+    "day_cycle_hours": {
+      "dawn_start": 5.5,
+      "day_start": 7.0,
+      "dusk_start": 18.5,
+      "night_start": 20.0
+    },
+    "stem_channels": [
+      "ambient_bed",
+      "strings_woodwinds",
+      "folk_acoustic",
+      "brass_horns",
+      "percussion_anvils",
+      "choir_vocals"
+    ],
+    "combat_and_stealth_overrides": {
+      "stealth_heist_tension": {
+        "ambient_bed": 0.65,
+        "strings_woodwinds": 0.45,
+        "folk_acoustic": 0.1,
+        "brass_horns": 0.15,
+        "percussion_anvils": 0.3,
+        "choir_vocals": 0.05
+      },
+      "hidden_guard_ambush": {
+        "ambient_bed": 0.2,
+        "strings_woodwinds": 0.85,
+        "folk_acoustic": 0.0,
+        "brass_horns": 0.95,
+        "percussion_anvils": 1.0,
+        "choir_vocals": 0.65
+      },
+      "pvp_flagged_skirmish": {
+        "ambient_bed": 0.15,
+        "strings_woodwinds": 0.8,
+        "folk_acoustic": 0.1,
+        "brass_horns": 0.9,
+        "percussion_anvils": 0.92,
+        "choir_vocals": 0.55
+      },
+      "chaotic_red_karma_hunted": {
+        "ambient_bed": 0.5,
+        "strings_woodwinds": 0.75,
+        "folk_acoustic": 0.0,
+        "brass_horns": 0.8,
+        "percussion_anvils": 0.7,
+        "choir_vocals": 0.85
+      }
+    }
+  },
+  "regional_themes": [
+    {
+      "theme_id": "ValenfordSafeTown",
+      "display_name": "Golden Ford of Valen",
+      "region_binding": "Valenford Village Square & Golden River Valley Crossroads (100% Hub City)",
+      "mood": "Sunlit, hopeful, noble pastoral warmth with bustling medieval market life",
+      "key_signature": "D Major",
+      "time_signature": "4/4",
+      "bpm": 86,
+      "loop_bars": 64,
+      "crossfade_beats": 4,
+      "instrumentation": [
+        "Solo French Horn",
+        "Chamber String Ensemble (Cellos, Violas, Violins)",
+        "Celtic Wooden Flute",
+        "12-String Valen Lute",
+        "Concert Harp",
+        "Soft Frame Drum",
+        "River & Market Murmur Bed"
+      ],
+      "day_night_variants": {
+        "day": {
+          "active_hours": "06:00-19:00",
+          "tempo_scale": 1.0,
+          "brightness_filter_hz": 16500,
+          "arrangement_shift": "Full sunlit French horn theme over brisk lute arpeggios and bright strings echoing off limestone plazas.",
+          "stem_multipliers": {
+            "ambient_bed": 0.75,
+            "strings_woodwinds": 1.0,
+            "folk_acoustic": 0.95,
+            "brass_horns": 0.85,
+            "percussion_anvils": 0.45,
+            "choir_vocals": 0.35
+          }
+        },
+        "night": {
+          "active_hours": "19:00-06:00",
+          "tempo_scale": 0.84,
+          "brightness_filter_hz": 6800,
+          "arrangement_shift": "Brass rests; solo cello, lantern-warm harp, and distant night-watch bells carry a hushed lullaby.",
+          "stem_multipliers": {
+            "ambient_bed": 0.9,
+            "strings_woodwinds": 0.82,
+            "folk_acoustic": 0.6,
+            "brass_horns": 0.2,
+            "percussion_anvils": 0.1,
+            "choir_vocals": 0.45
+          }
+        }
+      },
+      "stem_fade_weights": {
+        "ambient_bed": 0.6,
+        "strings_woodwinds": 0.92,
+        "folk_acoustic": 0.8,
+        "brass_horns": 0.72,
+        "percussion_anvils": 0.3,
+        "choir_vocals": 0.35
+      }
+    },
+    {
+      "theme_id": "HighspireCastle",
+      "display_name": "Spires of the First Oath",
+      "region_binding": "Highspire Citadel & Sovereign Courtyard",
+      "mood": "Regal, soaring gothic limestone grandeur haunted by five millennia of guild diplomacy",
+      "key_signature": "G Major",
+      "time_signature": "3/4",
+      "bpm": 78,
+      "loop_bars": 48,
+      "crossfade_beats": 6,
+      "instrumentation": [
+        "Heroic French Horn Choir",
+        "Full Symphonic Strings",
+        "Cathedral Mixed Choir",
+        "Trumpets & Tenor Trombones",
+        "Concert Timpani",
+        "Bronze Bell Chimes",
+        "High Wind Over Battlements"
+      ],
+      "day_night_variants": {
+        "day": {
+          "active_hours": "06:00-19:00",
+          "tempo_scale": 1.0,
+          "brightness_filter_hz": 17000,
+          "arrangement_shift": "Noble brass fanfares and sweeping waltz-meter strings rise like bronze-tipped towers above the river valley.",
+          "stem_multipliers": {
+            "ambient_bed": 0.5,
+            "strings_woodwinds": 0.95,
+            "folk_acoustic": 0.25,
+            "brass_horns": 1.0,
+            "percussion_anvils": 0.65,
+            "choir_vocals": 0.85
+          }
+        },
+        "night": {
+          "active_hours": "19:00-06:00",
+          "tempo_scale": 0.82,
+          "brightness_filter_hz": 7400,
+          "arrangement_shift": "Solemn choir sustains and muted low horns evoke moonlit watchtowers and the ancient Oath of Lord Vaelor.",
+          "stem_multipliers": {
+            "ambient_bed": 0.78,
+            "strings_woodwinds": 0.8,
+            "folk_acoustic": 0.15,
+            "brass_horns": 0.45,
+            "percussion_anvils": 0.25,
+            "choir_vocals": 0.92
+          }
+        }
+      },
+      "stem_fade_weights": {
+        "ambient_bed": 0.45,
+        "strings_woodwinds": 0.9,
+        "folk_acoustic": 0.2,
+        "brass_horns": 0.95,
+        "percussion_anvils": 0.55,
+        "choir_vocals": 0.85
+      }
+    },
+    {
+      "theme_id": "DurnwickIronhollow",
+      "display_name": "Anvils of Thane Durgan",
+      "region_binding": "Durnwick Mining City & Ironhollow Keep Alpine Crags",
+      "mood": "Granite-carved resilience, mountain pride, forge heat, and thunderous alpine majesty",
+      "key_signature": "D Dorian",
+      "time_signature": "4/4",
+      "bpm": 92,
+      "loop_bars": 64,
+      "crossfade_beats": 4,
+      "instrumentation": [
+        "Deep Alpine Horns & Bass Trombones",
+        "Tempered Steel Anvils & Sledge Percussion",
+        "Low Male Dwarven Choir",
+        "Hammered Dulcimer",
+        "Double Basses & Cellos",
+        "Waterfall & Smeltery Furnace Ambience"
+      ],
+      "day_night_variants": {
+        "day": {
+          "active_hours": "06:00-19:00",
+          "tempo_scale": 1.0,
+          "brightness_filter_hz": 14800,
+          "arrangement_shift": "Rhythmic anvil strikes interlock with roaring alpine horns and steady miner work-chants.",
+          "stem_multipliers": {
+            "ambient_bed": 0.7,
+            "strings_woodwinds": 0.75,
+            "folk_acoustic": 0.65,
+            "brass_horns": 1.0,
+            "percussion_anvils": 1.0,
+            "choir_vocals": 0.8
+          }
+        },
+        "night": {
+          "active_hours": "19:00-06:00",
+          "tempo_scale": 0.85,
+          "brightness_filter_hz": 6400,
+          "arrangement_shift": "Furnaces bank to a steady ember drone; low male choir and hammered dulcimer echo across misty granite waterfalls.",
+          "stem_multipliers": {
+            "ambient_bed": 0.88,
+            "strings_woodwinds": 0.72,
+            "folk_acoustic": 0.55,
+            "brass_horns": 0.58,
+            "percussion_anvils": 0.48,
+            "choir_vocals": 0.9
+          }
+        }
+      },
+      "stem_fade_weights": {
+        "ambient_bed": 0.65,
+        "strings_woodwinds": 0.72,
+        "folk_acoustic": 0.58,
+        "brass_horns": 0.92,
+        "percussion_anvils": 0.95,
+        "choir_vocals": 0.82
+      }
+    },
+    {
+      "theme_id": "LumberjackConiferForest",
+      "display_name": "Timberline of Elowen Pines",
+      "region_binding": "Northern Conifer Timberlands, Valenford Pine Belt & Elowen Reach Outskirts",
+      "mood": "Ancient wooded stillness, dappled pine sunlight, and watchful frontier wonder",
+      "key_signature": "A Dorian",
+      "time_signature": "6/8",
+      "bpm": 74,
+      "loop_bars": 48,
+      "crossfade_beats": 6,
+      "instrumentation": [
+        "Alto Flute & Tin Whistle",
+        "Nyckelharpa & Acoustic Folk Harp",
+        "Warm Divisi Violas & Cellos",
+        "Soft Bodhran Pulse",
+        "Distant Horn Echoes",
+        "Pine Canopy Wind & Birdsong Bed"
+      ],
+      "day_night_variants": {
+        "day": {
+          "active_hours": "06:00-19:00",
+          "tempo_scale": 1.0,
+          "brightness_filter_hz": 15200,
+          "arrangement_shift": "Rolling 6/8 harp and woodwind motifs dance through sunbeams while distant axe-chimes blend into the breeze.",
+          "stem_multipliers": {
+            "ambient_bed": 0.85,
+            "strings_woodwinds": 0.95,
+            "folk_acoustic": 0.9,
+            "brass_horns": 0.45,
+            "percussion_anvils": 0.35,
+            "choir_vocals": 0.3
+          }
+        },
+        "night": {
+          "active_hours": "19:00-06:00",
+          "tempo_scale": 0.8,
+          "brightness_filter_hz": 5900,
+          "arrangement_shift": "Owl calls and pine needles whisper under ghostly alto flute harmonics and a hushed Aelari vocal pad.",
+          "stem_multipliers": {
+            "ambient_bed": 0.95,
+            "strings_woodwinds": 0.85,
+            "folk_acoustic": 0.45,
+            "brass_horns": 0.15,
+            "percussion_anvils": 0.1,
+            "choir_vocals": 0.55
+          }
+        }
+      },
+      "stem_fade_weights": {
+        "ambient_bed": 0.82,
+        "strings_woodwinds": 0.9,
+        "folk_acoustic": 0.84,
+        "brass_horns": 0.35,
+        "percussion_anvils": 0.22,
+        "choir_vocals": 0.38
+      }
+    },
+    {
+      "theme_id": "WildernessDay",
+      "display_name": "Horizons of the Free Guilds",
+      "region_binding": "Open-World Valenford Roads, Amber Plains & Contested Frontier Ridges (Day)",
+      "mood": "Expansive Skyrim-style roaming adventure laced with open-world PvP vigilance",
+      "key_signature": "E Dorian",
+      "time_signature": "4/4",
+      "bpm": 80,
+      "loop_bars": 64,
+      "crossfade_beats": 4,
+      "instrumentation": [
+        "Sweeping Full String Orchestra",
+        "Distant Pastoral French Horns",
+        "Solo Oboe & English Horn",
+        "Celtic Acoustic Guitar & Cittern",
+        "Soft Field Snare & Gran Cassa",
+        "Open Grassland Wind Bed"
+      ],
+      "day_night_variants": {
+        "day": {
+          "active_hours": "06:00-19:00",
+          "tempo_scale": 1.0,
+          "brightness_filter_hz": 16000,
+          "arrangement_shift": "Broad string horizons swell over solitary horn intervals as caravans and scouts cross contested roads.",
+          "stem_multipliers": {
+            "ambient_bed": 0.72,
+            "strings_woodwinds": 1.0,
+            "folk_acoustic": 0.65,
+            "brass_horns": 0.78,
+            "percussion_anvils": 0.4,
+            "choir_vocals": 0.45
+          }
+        },
+        "night": {
+          "active_hours": "19:00-06:00",
+          "tempo_scale": 0.82,
+          "brightness_filter_hz": 5500,
+          "arrangement_shift": "Seamless twilight bridge thinning brass and drums before handing off to WildernessNight.",
+          "stem_multipliers": {
+            "ambient_bed": 0.9,
+            "strings_woodwinds": 0.68,
+            "folk_acoustic": 0.3,
+            "brass_horns": 0.22,
+            "percussion_anvils": 0.12,
+            "choir_vocals": 0.5
+          }
+        }
+      },
+      "stem_fade_weights": {
+        "ambient_bed": 0.7,
+        "strings_woodwinds": 0.95,
+        "folk_acoustic": 0.55,
+        "brass_horns": 0.7,
+        "percussion_anvils": 0.32,
+        "choir_vocals": 0.4
+      }
+    },
+    {
+      "theme_id": "WildernessNight",
+      "display_name": "Starlight Over Broken Crowns",
+      "region_binding": "Open-World Veldris Roads, Ancient Ruins & Duskborn Stalking Grounds (Night)",
+      "mood": "Luminous aurora calm shadowed by the danger of nocturnal ambushes and Red PK hunters",
+      "key_signature": "C# Minor",
+      "time_signature": "4/4",
+      "bpm": 62,
+      "loop_bars": 48,
+      "crossfade_beats": 8,
+      "instrumentation": [
+        "Muted Sul-Tasto String Pads",
+        "Glass Harp & Lyrhaven Bell Harmonics",
+        "Ethereal Wordless Soprano Choir",
+        "Solo Bass Clarinet & Low Cello",
+        "Cricket, Wind & Distant Wolf Ambience"
+      ],
+      "day_night_variants": {
+        "day": {
+          "active_hours": "06:00-19:00",
+          "tempo_scale": 1.08,
+          "brightness_filter_hz": 9000,
+          "arrangement_shift": "Dawn handover state: warm cello harmonics rise toward major intervals to bridge cleanly into WildernessDay.",
+          "stem_multipliers": {
+            "ambient_bed": 0.75,
+            "strings_woodwinds": 0.78,
+            "folk_acoustic": 0.25,
+            "brass_horns": 0.2,
+            "percussion_anvils": 0.05,
+            "choir_vocals": 0.55
+          }
+        },
+        "night": {
+          "active_hours": "19:00-06:00",
+          "tempo_scale": 1.0,
+          "brightness_filter_hz": 7200,
+          "arrangement_shift": "Wide, shimmering nocturnal chords float above sparse cello notes while stealth predators prowl the dark.",
+          "stem_multipliers": {
+            "ambient_bed": 0.95,
+            "strings_woodwinds": 0.92,
+            "folk_acoustic": 0.15,
+            "brass_horns": 0.18,
+            "percussion_anvils": 0.08,
+            "choir_vocals": 0.82
+          }
+        }
+      },
+      "stem_fade_weights": {
+        "ambient_bed": 0.92,
+        "strings_woodwinds": 0.88,
+        "folk_acoustic": 0.15,
+        "brass_horns": 0.15,
+        "percussion_anvils": 0.08,
+        "choir_vocals": 0.78
+      }
+    },
+    {
+      "theme_id": "DeepMine",
+      "display_name": "Veins of Redridge and Durgan's Shaft",
+      "region_binding": "Contested Ore Mines, Redridge Iron Outcrop & Subterranean Deepanvil Galleries",
+      "mood": "Claustrophobic tension, metallic resonance, and high-stakes Miner's Outfit vulnerability",
+      "key_signature": "F Minor",
+      "time_signature": "5/4",
+      "bpm": 68,
+      "loop_bars": 40,
+      "crossfade_beats": 5,
+      "instrumentation": [
+        "Bowed Metal & Subterranean Cavern Drone",
+        "Contrabassoon & Low Tremolo Cellos",
+        "Distant Pickaxe & Chain Percussion",
+        "Muted Bass Trombone Swells",
+        "Whispering Deep Cavern Choir",
+        "Dripping Water & Rock Creak Bed"
+      ],
+      "day_night_variants": {
+        "day": {
+          "active_hours": "06:00-19:00",
+          "tempo_scale": 1.0,
+          "brightness_filter_hz": 8200,
+          "arrangement_shift": "Unsettling 5/4 low pulses and metallic pings underscore the constant threat of enemy guild raiders.",
+          "stem_multipliers": {
+            "ambient_bed": 0.95,
+            "strings_woodwinds": 0.7,
+            "folk_acoustic": 0.05,
+            "brass_horns": 0.45,
+            "percussion_anvils": 0.72,
+            "choir_vocals": 0.42
+          }
+        },
+        "night": {
+          "active_hours": "19:00-06:00",
+          "tempo_scale": 0.92,
+          "brightness_filter_hz": 6200,
+          "arrangement_shift": "Deeper sub-bass resonance and haunted subterranean choir intensify torchlit midnight ore runs.",
+          "stem_multipliers": {
+            "ambient_bed": 1.0,
+            "strings_woodwinds": 0.65,
+            "folk_acoustic": 0.0,
+            "brass_horns": 0.55,
+            "percussion_anvils": 0.62,
+            "choir_vocals": 0.68
+          }
+        }
+      },
+      "stem_fade_weights": {
+        "ambient_bed": 0.95,
+        "strings_woodwinds": 0.68,
+        "folk_acoustic": 0.05,
+        "brass_horns": 0.48,
+        "percussion_anvils": 0.68,
+        "choir_vocals": 0.5
+      }
+    },
+    {
+      "theme_id": "TavernInterior",
+      "display_name": "Hearth of the Gilded Stag",
+      "region_binding": "The Gilded Stag Tavern (Valenford) & All Safe-Zone Inns, Card Tables & Bard Hearths",
+      "mood": "Cozy, boisterous medieval fellowship alive with hearthfire, clinking tankards, and bard song",
+      "key_signature": "G Major",
+      "time_signature": "6/8",
+      "bpm": 112,
+      "loop_bars": 48,
+      "crossfade_beats": 4,
+      "instrumentation": [
+        "Acoustic 12-String Lute & Bouzouki",
+        "Folk Fiddle & Bowed Cittern",
+        "Wooden Recorder & Penny Whistle",
+        "Bodhran & Foot-Stomp Percussion",
+        "Hammered Dulcimer",
+        "Crackling Fireplace & Cheerful Crowd Bed"
+      ],
+      "day_night_variants": {
+        "day": {
+          "active_hours": "06:00-19:00",
+          "tempo_scale": 0.94,
+          "brightness_filter_hz": 15800,
+          "arrangement_shift": "Relaxed acoustic lute and dulcimer reels accompany daytime travelers learning Chronicles of Veldris.",
+          "stem_multipliers": {
+            "ambient_bed": 0.68,
+            "strings_woodwinds": 0.65,
+            "folk_acoustic": 1.0,
+            "brass_horns": 0.05,
+            "percussion_anvils": 0.42,
+            "choir_vocals": 0.25
+          }
+        },
+        "night": {
+          "active_hours": "19:00-06:00",
+          "tempo_scale": 1.06,
+          "brightness_filter_hz": 14400,
+          "arrangement_shift": "Lively night-time tavern revelry with full fiddle leads, bodhran pulse, and featured bard ballad vocals.",
+          "stem_multipliers": {
+            "ambient_bed": 0.85,
+            "strings_woodwinds": 0.78,
+            "folk_acoustic": 1.0,
+            "brass_horns": 0.1,
+            "percussion_anvils": 0.68,
+            "choir_vocals": 0.75
+          }
+        }
+      },
+      "stem_fade_weights": {
+        "ambient_bed": 0.75,
+        "strings_woodwinds": 0.7,
+        "folk_acoustic": 1.0,
+        "brass_horns": 0.08,
+        "percussion_anvils": 0.55,
+        "choir_vocals": 0.5
+      }
+    },
+    {
+      "theme_id": "SiegeBattleground",
+      "display_name": "Banners Against the Wall",
+      "region_binding": "Bi-Weekly Ten Castles Siege Windows & Monthly Conquerable Guild Hall Assaults",
+      "mood": "Colossal, earth-shaking war symphony built for 500-player alliance clashes and throne imprints",
+      "key_signature": "D Minor",
+      "time_signature": "4/4",
+      "bpm": 134,
+      "loop_bars": 64,
+      "crossfade_beats": 4,
+      "instrumentation": [
+        "12-Horn War Brass Section & Low Tubas",
+        "Taiko, Surdo, Field Snares & Siege Anvils",
+        "Aggressive Ostinato Symphonic Strings",
+        "Full Latin-Inspired Veldris War Choir",
+        "Cimbasso & Sub-Bass Impacts",
+        "Distant Trebuchet & War-Horn Bed"
+      ],
+      "day_night_variants": {
+        "day": {
+          "active_hours": "06:00-19:00",
+          "tempo_scale": 1.0,
+          "brightness_filter_hz": 18000,
+          "arrangement_shift": "Blazing brass fanfares and relentless snare cadences drive daylight wall breaches and ram advances.",
+          "stem_multipliers": {
+            "ambient_bed": 0.45,
+            "strings_woodwinds": 0.95,
+            "folk_acoustic": 0.05,
+            "brass_horns": 1.0,
+            "percussion_anvils": 1.0,
+            "choir_vocals": 0.95
+          }
+        },
+        "night": {
+          "active_hours": "19:00-06:00",
+          "tempo_scale": 1.02,
+          "brightness_filter_hz": 15500,
+          "arrangement_shift": "Torchlit siege intensity leans harder into apocalyptic choir chants and thunderous low brass surges.",
+          "stem_multipliers": {
+            "ambient_bed": 0.5,
+            "strings_woodwinds": 0.9,
+            "folk_acoustic": 0.0,
+            "brass_horns": 1.0,
+            "percussion_anvils": 1.0,
+            "choir_vocals": 1.0
+          }
+        }
+      },
+      "stem_fade_weights": {
+        "ambient_bed": 0.45,
+        "strings_woodwinds": 0.92,
+        "folk_acoustic": 0.05,
+        "brass_horns": 1.0,
+        "percussion_anvils": 1.0,
+        "choir_vocals": 0.96
+      }
+    },
+    {
+      "theme_id": "OlympiadArena",
+      "display_name": "Crucible of the Earned Crown",
+      "region_binding": "Monthly Olympiad Tournament Arenas & Class Hero Finals",
+      "mood": "Razor-sharp ceremonial duel prestige honoring skill-earned Hero Weapons and fair single combat",
+      "key_signature": "B Minor",
+      "time_signature": "7/8",
+      "bpm": 124,
+      "loop_bars": 48,
+      "crossfade_beats": 2,
+      "instrumentation": [
+        "Heroic Trumpet & French Horn Duet",
+        "Driving Spiccato Strings",
+        "Kraghold War-Drums & Crisp Timpani",
+        "Solo Violin & Martial Frame Drum",
+        "Antiphonal Arena Choir",
+        "Colosseum Stone Echo & Crowd Anticipation Bed"
+      ],
+      "day_night_variants": {
+        "day": {
+          "active_hours": "06:00-19:00",
+          "tempo_scale": 1.0,
+          "brightness_filter_hz": 17500,
+          "arrangement_shift": "Taut 7/8 spiccato strings and ceremonial brass punctuate rapid 1v1 class-mirror duels under open sky.",
+          "stem_multipliers": {
+            "ambient_bed": 0.4,
+            "strings_woodwinds": 0.98,
+            "folk_acoustic": 0.25,
+            "brass_horns": 0.92,
+            "percussion_anvils": 0.9,
+            "choir_vocals": 0.78
+          }
+        },
+        "night": {
+          "active_hours": "19:00-06:00",
+          "tempo_scale": 1.04,
+          "brightness_filter_hz": 16200,
+          "arrangement_shift": "Brazier-lit Grand Finals elevate the antiphonal choir and blazing Hero-crowning trumpet theme.",
+          "stem_multipliers": {
+            "ambient_bed": 0.48,
+            "strings_woodwinds": 0.96,
+            "folk_acoustic": 0.2,
+            "brass_horns": 1.0,
+            "percussion_anvils": 0.95,
+            "choir_vocals": 0.95
+          }
+        }
+      },
+      "stem_fade_weights": {
+        "ambient_bed": 0.42,
+        "strings_woodwinds": 0.96,
+        "folk_acoustic": 0.22,
+        "brass_horns": 0.94,
+        "percussion_anvils": 0.9,
+        "choir_vocals": 0.84
+      }
+    }
+  ],
+  "tavern_bard_ballads": [
+    {
+      "ballad_id": "ballad_01_lord_vaelor",
+      "title": "The Consent of Steel (Ballad of Lord Vaelor)",
+      "bard_voice": "Warm Valen Baritone",
+      "instrument": "12-String Valen Lute and Soft Bodhran",
+      "key_signature": "D Dorian",
+      "bpm": 96,
+      "historical_era": "Age I - The First Anvil (-4120)",
+      "hero_featured": "Lord Vaelor the First Smith",
+      "monument_referenced": "Weathered Statue of Lord Vaelor (Valenford) & Vaelor's Anvil",
+      "tavern_context": "Sung at sunset in The Gilded Stag Tavern as adventurers gather around Valenford Square.",
+      "verses": [
+        {
+          "section": "Verse 1",
+          "lines": [
+            "Five thousand winters past the break of dawn,",
+            "Seven river clans bled dry upon the stone,",
+            "Till Vaelor came with hammer rough and drawn,",
+            "No gilded scepter and no borrowed throne."
+          ]
+        },
+        {
+          "section": "Chorus",
+          "lines": [
+            "Raise up the cup to Vaelor of the Ford,",
+            "Who carved the boundary where the rivers kneel,",
+            "And swore the First Oath on his tempered sword:",
+            "No crown rules Veldris sans consent of steel!"
+          ]
+        },
+        {
+          "section": "Verse 2",
+          "lines": [
+            "He piled pale limestone where the eagles wheel,",
+            "The first tall watchtower of Highspire's height,",
+            "Taught warring tribes to trade instead of steal,",
+            "And lit the crossroads with a hearthfire bright."
+          ]
+        },
+        {
+          "section": "Verse 3",
+          "lines": [
+            "Then eastward where obsidian ridges burn,",
+            "He walked alone into the smoking peak,",
+            "Yet weathered stone still waits for his return,",
+            "Whenever free guilds gather strong and sleek."
+          ]
+        },
+        {
+          "section": "Final Chorus",
+          "lines": [
+            "Raise up the cup to Vaelor of the Ford,",
+            "Who carved the boundary where the rivers kneel,",
+            "And swore the First Oath on his tempered sword:",
+            "No crown rules Veldris sans consent of steel!"
+          ]
+        }
+      ]
+    },
+    {
+      "ballad_id": "ballad_02_queen_aerindel",
+      "title": "Silver Waters of Aerindel's Arch",
+      "bard_voice": "Clear Aelari Mezzo-Soprano",
+      "instrument": "Silverglade Willow-Harp and Wooden Flute",
+      "key_signature": "G Major",
+      "bpm": 82,
+      "historical_era": "Age I - The First Anvil (-4450)",
+      "hero_featured": "Queen Aerindel of the First Spring",
+      "monument_referenced": "Silverglade Aqueducts & Aerindel's Arch (Elowen Reach)",
+      "tavern_context": "Performed in quiet evening hours in Elowen Reach and Valenford inns when rain falls on the eaves.",
+      "verses": [
+        {
+          "section": "Verse 1",
+          "lines": [
+            "Before the castles crowned the highland crest,",
+            "When dry winds cracked the ancient forest floor,",
+            "Queen Aerindel sang waters from the west,",
+            "And taught the living stone to thirst no more."
+          ]
+        },
+        {
+          "section": "Chorus",
+          "lines": [
+            "Flow clear, flow silver down the mossy arch,",
+            "From Silverglade to Elowen's quiet stream,",
+            "No other bloodline breaks the Aelari march,",
+            "Where tide and song run woven like a dream."
+          ]
+        },
+        {
+          "section": "Verse 2",
+          "lines": [
+            "She bound no storm with iron chain or flame,",
+            "She asked the spring to climb the carved canal,",
+            "Four thousand years have whispered of her name,",
+            "Through every mist-hung tower and woodland hall."
+          ]
+        },
+        {
+          "section": "Verse 3",
+          "lines": [
+            "So pause, young traveler, by her weathered span,",
+            "Drop one bright copper where the lilies bend,",
+            "For water remembers every oath and plan,",
+            "And carries hidden riddles to the end."
+          ]
+        }
+      ]
+    },
+    {
+      "ballad_id": "ballad_03_malveth_unbound",
+      "title": "Two Songs of the Pale Comet (Malveth's Gale)",
+      "bard_voice": "Haunting Tenor",
+      "instrument": "Duskborn Bowed Cittern and Frame Drum",
+      "key_signature": "A Minor",
+      "bpm": 104,
+      "historical_era": "Age II - The Schism of Star and Shadow (-3410)",
+      "hero_featured": "Arch-Tempest Malveth the Unbound",
+      "monument_referenced": "Malveth's Spire (Nyxspire)",
+      "tavern_context": "A daring ballad that sparks fierce debates between High Elf and Duskborn patrons over mugs of spiced wine.",
+      "verses": [
+        {
+          "section": "Verse 1",
+          "lines": [
+            "A pale white comet split the midnight sky,",
+            "The Silverglade elders locked the storm-gate tight,",
+            "Said blood and lightning are too steep to buy,",
+            "Yet Malveth answered in the thunder's light."
+          ]
+        },
+        {
+          "section": "Chorus",
+          "lines": [
+            "Call him the Traitor of the Broken Gale,",
+            "Or call him Liberator of the Deep,",
+            "Two books are written of one stormy tale,",
+            "And both still wake the lightning from its sleep."
+          ]
+        },
+        {
+          "section": "Verse 2",
+          "lines": [
+            "He led the Duskborn down the basalt stair,",
+            "To raise dark Nyxspire under cavern stone,",
+            "He chained the howling tempest in the air,",
+            "And claimed the Wind for Vael'Dusk blood alone."
+          ]
+        },
+        {
+          "section": "Verse 3",
+          "lines": [
+            "Now High Elf scholars curse his rebel line,",
+            "While Shadow-Dancers toast his sharpened name,",
+            "Drink deep, my friends, for neither side is fine,",
+            "When storm-clouds gather round the siege-ground flame."
+          ]
+        }
+      ]
+    },
+    {
+      "ballad_id": "ballad_04_king_veyl",
+      "title": "Four Crowns in the Mire (Lament of King Veyl)",
+      "bard_voice": "Deep Bass-Baritone",
+      "instrument": "Mournhaven Hurdy-Gurdy and Muted Cello",
+      "key_signature": "E Minor",
+      "bpm": 88,
+      "historical_era": "Age III - The War of the Undying Crown (-2150 to -1890)",
+      "hero_featured": "King Veyl the Deathless",
+      "monument_referenced": "Sunken Throne of Veyl (Grimhollow) & Broken Crown Obelisk",
+      "tavern_context": "Sung late at night before bi-weekly Castle Sieges to remind guildmasters why the Law of One Castle exists.",
+      "verses": [
+        {
+          "section": "Verse 1",
+          "lines": [
+            "King Veyl held four high castles in his hand,",
+            "Yet wept to watch the fortnight banners bleed,",
+            "He swore one timeless ruler over the land",
+            "Would end the wars of avarice and greed."
+          ]
+        },
+        {
+          "section": "Chorus",
+          "lines": [
+            "One castle to a guild, the Concord swore,",
+            "Let towns stand safe and free of tyrant's tread,",
+            "Lest four proud crowns sink deep forevermore,",
+            "Beneath Grimhollow's marsh among the dead."
+          ]
+        },
+        {
+          "section": "Verse 2",
+          "lines": [
+            "He worked forbidden rites in lantern fog,",
+            "To stay the grave and halt the passing year,",
+            "His legion rose pale-blooded from the bog,",
+            "The Graveborn lords of Mournhaven severe."
+          ]
+        },
+        {
+          "section": "Verse 3",
+          "lines": [
+            "Now pass the Broken Crown along the road,",
+            "Between bright Valenford and Blackwater's shore,",
+            "No single guild may bear an empire's load,",
+            "By Concord law, one castle and no more!"
+          ]
+        }
+      ]
+    },
+    {
+      "ballad_id": "ballad_05_thane_durgan",
+      "title": "The Apron and the Pick (Hammer of Thane Durgan)",
+      "bard_voice": "Boisterous Stonekin Baritone",
+      "instrument": "Durnwick Hammered Dulcimer and Anvil Chime",
+      "key_signature": "D Major",
+      "bpm": 118,
+      "historical_era": "Age III - The War of the Undying Crown (-1620)",
+      "hero_featured": "Thane Durgan Ironbrow",
+      "monument_referenced": "Ironhollow Keep & Durgan's Shaft (Durnwick Mines)",
+      "tavern_context": "A table-thumping Durnwick drinking song cheered by miners, blacksmiths, and lumberjacks of every race.",
+      "verses": [
+        {
+          "section": "Verse 1",
+          "lines": [
+            "Old Durgan stared straight up the granite crag,",
+            "Where waterfalls froze silver in the wind,",
+            "Said bring the wedges, hoist the iron flag,",
+            "We'll carve a fortress stone by stone, my friend!"
+          ]
+        },
+        {
+          "section": "Chorus",
+          "lines": [
+            "So strap the Miner's Outfit, grip the pick!",
+            "Tie on the Smithy's Apron, swing the sledge!",
+            "By Durgan's Charter, every craft is slick",
+            "For any soul who dares the mountain ledge!"
+          ]
+        },
+        {
+          "section": "Verse 2",
+          "lines": [
+            "The snooty lords cried craft belongs by birth,",
+            "Keep elves at looms and dwarves beneath the hill,",
+            "Thane Durgan laughed and shook the alpine earth:",
+            "The uniform makes the master, plus the will!"
+          ]
+        },
+        {
+          "section": "Verse 3",
+          "lines": [
+            "So Orcs can weave and Halflings haul the ore,",
+            "And Humans brave the shafts with blades stowed neat,",
+            "Just keep an escort watching by the door,",
+            "Lest Red-named raiders make the haul retreat!"
+          ]
+        },
+        {
+          "section": "Final Chorus",
+          "lines": [
+            "So strap the Miner's Outfit, grip the pick!",
+            "Tie on the Smithy's Apron, swing the sledge!",
+            "By Durgan's Charter, every craft is slick",
+            "For any soul who dares the mountain ledge!"
+          ]
+        }
+      ]
+    },
+    {
+      "ballad_id": "ballad_06_first_olympiad",
+      "title": "The First Olympiad (Spear and Greatbow)",
+      "bard_voice": "Valen Tenor and Ironhide Orc Baritone Duet",
+      "instrument": "Kraghold War-Drum and Valen Fiddle",
+      "key_signature": "G Dorian",
+      "bpm": 122,
+      "historical_era": "Age IV - The Golden Crucible (-940)",
+      "hero_featured": "High-General Cassian of Alderwatch & War-Chief Grommash Redtusk",
+      "monument_referenced": "Redtusk Arena (Kraghold) & Olympiad Grounds",
+      "tavern_context": "Sung on the eve of the monthly Olympiad matches to salute rival duelists.",
+      "verses": [
+        {
+          "section": "Verse 1",
+          "lines": [
+            "For forty winters Cassian held the wall,",
+            "For forty summers Redtusk bent the bow,",
+            "No siege could break them, neither side would fall,",
+            "Till both old captains met amidst the snow."
+          ]
+        },
+        {
+          "section": "Chorus",
+          "lines": [
+            "No coin can buy the radiance of the blade!",
+            "No merchant sells the mantle of the bold!",
+            "In fair Olympiad the Heroes are made,",
+            "By sweat and steel, and never bought with gold!"
+          ]
+        },
+        {
+          "section": "Verse 2",
+          "lines": [
+            "Let every race and every class step forth,",
+            "Said Grommash as he laid his greatbow down,",
+            "Let archer, cantor, warlock prove their worth,",
+            "And earn each month their own resplendent crown."
+          ]
+        },
+        {
+          "section": "Verse 3",
+          "lines": [
+            "Now fifty Heroes shine upon the field,",
+            "From Starbow Sentinel to Blade-Cantor's hymn,",
+            "Lift high your glass to spear and bow and shield,",
+            "May worthy rivals keep the glory trim!"
+          ]
+        }
+      ]
+    },
+    {
+      "ballad_id": "ballad_07_pippin_bramble",
+      "title": "Never Trust a Plain Cloak (Ballad of Pippin Bramble)",
+      "bard_voice": "Mischievous Brackenfolk Alto",
+      "instrument": "Acoustic Bouzouki, Tin Whistle and Hand-Claps",
+      "key_signature": "E Dorian",
+      "bpm": 128,
+      "historical_era": "Age IV - The Golden Crucible (-420)",
+      "hero_featured": "Burglar Pippin Bramble",
+      "monument_referenced": "Pippin's Hollow (Bramblehill)",
+      "tavern_context": "A roaring tavern favorite among stealth rogues, householders, and lockpick crafters alike.",
+      "verses": [
+        {
+          "section": "Verse 1",
+          "lines": [
+            "Young Pippin crept beneath a baron's eaves,",
+            "With three fine lockpicks tucked inside his shoe,",
+            "He laughed to see a watchman in plain sleeves:",
+            "Just cheap Militia! I'll slip right past you!"
+          ]
+        },
+        {
+          "section": "Chorus",
+          "lines": [
+            "Oh, never trust a plain cloak in the hall!",
+            "You never know what tier stands by the door!",
+            "Snap one sweet pin or trip against the wall,",
+            "And Red-name Karma hunts you off the floor!"
+          ]
+        },
+        {
+          "section": "Verse 2",
+          "lines": [
+            "He found the safe so swollen wide with coin,",
+            "It filled the cellar stone from beam to beam,",
+            "Yet as he turned the tumbler at the join,",
+            "The humble watchman flashed a violet gleam!"
+          ]
+        },
+        {
+          "section": "Verse 3",
+          "lines": [
+            "A Shadow-Bane Elite beneath the wool!",
+            "Poor Pippin vaulted through the pantry chute,",
+            "Left half his boots, yet kept his satchel full,",
+            "And wrote a treatise warning every brute!"
+          ]
+        },
+        {
+          "section": "Final Chorus",
+          "lines": [
+            "Oh, never trust a plain cloak in the hall!",
+            "You never know what tier stands by the door!",
+            "Snap one sweet pin or trip against the wall,",
+            "And Red-name Karma hunts you off the floor!"
+          ]
+        }
+      ]
+    },
+    {
+      "ballad_id": "ballad_08_halvar_three_seals",
+      "title": "Halvar's Watch and the Three Seals",
+      "bard_voice": "Weathered Northern Baritone",
+      "instrument": "Low Nyckelharpa and Solo Acoustic Guitar",
+      "key_signature": "C Minor",
+      "bpm": 76,
+      "historical_era": "Age IV - The Three Seals (-310 to -150)",
+      "hero_featured": "Captain Halvar the Frostbound",
+      "monument_referenced": "Halvar's Watch (Northern Pass), Karngard, Grimhollow & Vaelor's Anvil",
+      "tavern_context": "Sung in hushed tavern corners as travelers whisper that the three ancient frontier seals are cracking.",
+      "verses": [
+        {
+          "section": "Verse 1",
+          "lines": [
+            "Old Halvar stumbled down the frozen pass,",
+            "With frost-burnt fingers clutching Karngard's seal,",
+            "He swore the glacier swallowed tower and brass,",
+            "Yet deep beneath the ice the forges peal."
+          ]
+        },
+        {
+          "section": "Chorus",
+          "lines": [
+            "Three seals lie heavy on the continent's rim:",
+            "White ice on Karngard, fog on Grimhollow's mire,",
+            "And Vaelor's Anvil glowing red and grim,",
+            "Wait for the guilds to brave the frost and fire."
+          ]
+        },
+        {
+          "section": "Verse 2",
+          "lines": [
+            "Then black mist rose around King Veyl's dark crypt,",
+            "And swallowed Duskveil's causeway in a night,",
+            "Then Cinderfall's obsidian bridges slipped,",
+            "Beneath the caldera's waking furnace light."
+          ]
+        },
+        {
+          "section": "Verse 3",
+          "lines": [
+            "Seven great castles ring with horns today,",
+            "Yet Halvar's Watch still scans the northern snow,",
+            "For cracks are widening where the glaciers lay,",
+            "And three lost thrones await the brave below."
+          ]
+        }
+      ]
+    }
+  ]
+}
