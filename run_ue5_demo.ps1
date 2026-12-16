@@ -71,34 +71,37 @@ function Find-UnrealEngine55 {
         $candidates.Add($env:UE5_ROOT.Trim().TrimEnd('\', '/'))
     }
 
-    # 2. Windows Registry (official Epic Games Launcher key for UE 5.5)
-    $regPaths = @(
-        "HKLM:\SOFTWARE\EpicGames\Unreal Engine\5.5",
-        "HKLM:\SOFTWARE\WOW6432Node\EpicGames\Unreal Engine\5.5"
-    )
-    foreach ($regPath in $regPaths) {
-        if (Test-Path $regPath) {
-            try {
-                $props = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue
-                if ($props -and $props.InstalledDirectory) {
-                    $candidates.Add($props.InstalledDirectory.ToString().Trim().TrimEnd('\', '/'))
+    # 2. Windows Registry (official Epic Games Launcher keys for UE 5.9 down to 5.5)
+    foreach ($ver in @("5.9", "5.8", "5.7", "5.6", "5.5")) {
+        foreach ($regPath in @(
+            "HKLM:\SOFTWARE\EpicGames\Unreal Engine\$ver",
+            "HKLM:\SOFTWARE\WOW6432Node\EpicGames\Unreal Engine\$ver"
+        )) {
+            if (Test-Path $regPath) {
+                try {
+                    $props = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue
+                    if ($props -and $props.InstalledDirectory) {
+                        $candidates.Add($props.InstalledDirectory.ToString().Trim().TrimEnd('\', '/'))
+                    }
+                } catch {
+                    # Ignore inaccessible registry keys
                 }
-            } catch {
-                # Ignore inaccessible registry keys
             }
         }
     }
 
-    # 3. Standard Epic Games Launcher install directories across drives
-    $standardDirs = @(
-        "C:\Program Files\Epic Games\UE_5.5",
-        "D:\Epic Games\UE_5.5",
-        "E:\Epic Games\UE_5.5",
-        "D:\Program Files\Epic Games\UE_5.5",
-        "E:\Program Files\Epic Games\UE_5.5"
-    )
-    foreach ($dir in $standardDirs) {
-        $candidates.Add($dir)
+    # 3. Standard Epic Games Launcher install directories (including user profile installs)
+    $parentBases = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+        $parentBases.Add([System.IO.Path]::Combine($env:USERPROFILE, "Epic Games"))
+    }
+    foreach ($b in @("C:\Program Files\Epic Games", "D:\Epic Games", "E:\Epic Games", "D:\Program Files\Epic Games", "E:\Program Files\Epic Games")) {
+        $parentBases.Add($b)
+    }
+    foreach ($base in $parentBases) {
+        foreach ($ver in @("UE_5.9", "UE_5.8", "UE_5.7", "UE_5.6", "UE_5.5")) {
+            $candidates.Add([System.IO.Path]::Combine($base, $ver))
+        }
     }
 
     # 4. Source-built / custom engine registrations in HKCU
@@ -127,12 +130,14 @@ function Find-UnrealEngine55 {
         $seen[$norm] = $true
 
         $editorExe = [System.IO.Path]::Combine($root, "Engine\Binaries\Win64\UnrealEditor.exe")
+        $buildBat  = [System.IO.Path]::Combine($root, "Engine\Build\BatchFiles\Build.bat")
         $ubtExe    = [System.IO.Path]::Combine($root, "Engine\Binaries\DotNET\UnrealBuildTool\UnrealBuildTool.exe")
-        if ([System.IO.File]::Exists($editorExe) -and [System.IO.File]::Exists($ubtExe)) {
+        $builder   = if ([System.IO.File]::Exists($buildBat)) { $buildBat } else { $ubtExe }
+        if ([System.IO.File]::Exists($editorExe) -and [System.IO.File]::Exists($builder)) {
             return @{
                 Root      = $root
                 EditorExe = $editorExe
-                UbtExe    = $ubtExe
+                UbtExe    = $builder
             }
         }
     }
@@ -199,6 +204,20 @@ function Find-VisualStudio2022Cpp {
             HasVs2022     = $true
             InstallPath   = $anyVs2022.Trim()
             Detail        = "Visual Studio 2022 is installed at '$($anyVs2022.Trim())', but the C++ toolchain (Microsoft.VisualStudio.Component.VC.Tools.x86.x64) is missing."
+        }
+    }
+
+    # Direct filesystem fallback if vswhere.exe returns empty (e.g. restricted COM/ProgramData)
+    foreach ($edition in @("Community", "Professional", "Enterprise", "BuildTools")) {
+        $vsDir   = [System.IO.Path]::Combine("C:\Program Files\Microsoft Visual Studio\2022", $edition)
+        $msvcDir = [System.IO.Path]::Combine($vsDir, "VC\Tools\MSVC")
+        if ([System.IO.Directory]::Exists($msvcDir)) {
+            return @{
+                Found       = $true
+                HasVs2022   = $true
+                InstallPath = $vsDir
+                Detail      = "Visual Studio 2022 ($edition) MSVC C++ toolchain found."
+            }
         }
     }
 

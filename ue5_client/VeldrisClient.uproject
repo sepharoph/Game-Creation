@@ -1,8 +1,8 @@
 {
 	"FileVersion": 3,
-	"EngineAssociation": "5.5",
+	"EngineAssociation": "5.9",
 	"Category": "",
-	"Description": "Veldris Unreal Engine 5.5 Client bridged to the authoritative Rust MMO & AI-Agent Engine via ForgeBridge.",
+	"Description": "Veldris Unreal Engine 5.9 Client bridged to the authoritative Rust MMO & AI-Agent Engine via ForgeBridge.",
 	"Modules": [
 		{
 			"Name": "VeldrisClient",
