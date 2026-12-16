@@ -1,7 +1,7 @@
-# Class & Party Buff Bible — All 50 Unique Race-Named Classes
+# Fate of the Future - Class & Party Buff Bible (All 50 Unique Race-Named Classes)
 
-> **Proprietary Game Content — All Rights Reserved.**  
-> Every one of the **50 final classes** below has a race-unique name, distinct stat-targeted party buffs, and its own **Olympiad Tournament Hero** crown (with exclusive **Hero Weapons & Hero Abilities** at Max Level 60).
+> **Fate of the Future (World of Veldris) -- Proprietary Game Content, All Rights Reserved.**  
+> Every one of the **50 final classes** across Veldris below has a race-unique name, distinct stat-targeted party buffs, and its own **Olympiad Tournament Hero** crown (with exclusive **Hero Weapons & Hero Abilities** at Max Level 60).
 
 ---
 

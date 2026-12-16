@@ -1,6 +1,6 @@
-# Engine Architecture Blueprint — Hybrid UE5 Photorealistic Client + Open-Source Rust MMO & AI-Agent Engine
+# Fate of the Future - Engine Architecture Blueprint (Hybrid UE5 Client + Open-Source Rust MMO & AI-Agent Engine)
 
-> **Mission:** Deliver true ***GTA 6 × Lineage 2 × Lord of the Rings* photorealism** via an **Unreal Engine 5 (C++) Client** (Nanite, Lumen, Quixel Megascans medieval castles/forests, MetaHumans, World Partition, Mass Entity NPCs) driven by a **100% original, open-source MIT Rust MMO & AI-Agent-Native Backend** (`core_ecs`, `world_schema`, `sim_kernel`, 25,000-player `net_mmo`, and `agent_bus`).
+> **Mission:** Power **Fate of the Future** (set in the mythic world of **Veldris**) with true ***GTA 6 x Lineage 2 x Lord of the Rings* photorealism** via an **Unreal Engine 5 (C++) Client** (Nanite, Lumen, Quixel Megascans medieval castles/forests, MetaHumans, World Partition, Mass Entity NPCs) driven by a **100% original, open-source MIT Rust MMO & AI-Agent-Native Backend** (`core_ecs`, `world_schema`, `sim_kernel`, 25,000-player `net_mmo`, and `agent_bus`).
 
 ---
 
@@ -29,7 +29,7 @@ engine/
 │   ├── net_mmo/           # Authoritative multi-zone server, spatial interest management & siege culling
 │   ├── agent_bus/         # AI-Agent-Native I/O protocol (JSON-RPC / IPC / WebSocket / MCP + Pub/Sub Blackboard)
 │   └── client_app/        # Playable 3D client (toggleable 1st/3rd-person camera, UI, input)
-└── game_data/             # Proprietary game content (Valenford, 10 castles, 9 races, ~50 classes, 5,000-yr lore)
+└── game_data/             # Proprietary Fate of the Future content (Veldris, Valenford, 10 castles, 9 races, ~50 classes, 5,000-yr lore)
 ```
 
 ---

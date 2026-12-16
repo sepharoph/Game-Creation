@@ -1,6 +1,6 @@
-# Veldris — Unreal Engine 5.5 Photorealistic Client Quickstart
+# Fate of the Future - Unreal Engine 5 Photorealistic Client Quickstart
 
-This Unreal Engine 5.5 client (`ue5_client/`) connects directly to the **100% open-source MIT Rust MMO & AI-Agent Backend** (`engine/`):
+This Unreal Engine 5 client (`ue5_client/`) for **Fate of the Future** (set in the mythic world of **Veldris**) connects directly to the **100% open-source MIT Rust MMO & AI-Agent Backend** (`engine/`):
 
 | Service | Default Endpoint | Binary / Crate | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -119,7 +119,7 @@ Useful optional switches:
      3. Bind **`OnConnectionChanged`** → when `bConnected == true`, call **`SendJoin(PlayerName="Aldric", Archetype=Fighter)`**.
      4. Bind **`OnWelcome`**, **`OnWorldDelta`**, **`OnZoneHandoff`**, and **`OnCombatEvent`**.
    - Press **Play (PIE)** and walk around: `AForgePlayerCharacter` automatically syncs Unreal cm (Z-up) → Rust meters (Y-up) at 20 Hz (`MmoSyncIntervalSeconds = 0.05`) using `UForgeMmoSubsystem::UnrealCmToRustMeters`.
-   - **Verify live connectivity:** Watch the dedicated **Veldris Rust MMO Server** PowerShell window — you will immediately see the TCP connection, `Join` acceptance, authoritative `EntityId` assignment, and zone handoff logs as you cross `X = +2800 cm` (+28 m) out of Valenford Safe Town!
+   - **Verify live connectivity:** Watch the dedicated **Fate of the Future (Veldris) Rust MMO Server** PowerShell window -- you will immediately see the TCP connection, `Join` acceptance, authoritative `EntityId` assignment, and zone handoff logs as you cross `X = +2800 cm` (+28 m) out of Valenford Safe Town!
 3. **Settings, 1–6 WoW Skill Bars & 25+ Lore Books (UMG HUD Blueprints):**
    - **Graphics Quality & Skill Bars (`UForgeSettingsLibrary`):** Call `ApplyGraphicsQualityPreset` (`Low / Medium / High / Epic / Cinematic`), `SetVSyncEnabled`, `GetLiveFps`, and `GetVisibleSkillBarCount` / `SetVisibleSkillBarCount(1..6)` (persisted to `ue5_client/Saved/Config/ForgeUserPrefs.json`).
    - **Skyrim-Style Multi-Page Lore Books (`UForgeLoreLibrary`):** Call `LoadAllLoreBooks` (auto-resolves `game_data/books/starter_lore_books.json`) and `GetTwoPageSpread(Book, SpreadIndex)` to populate left/right UMG parchment pages.

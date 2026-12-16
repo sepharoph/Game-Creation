@@ -1,4 +1,4 @@
-﻿# Launch a $0 Local Multi-Zone MMO Test on Windows:
+﻿# Launch a Fate of the Future (Veldris) $0 Local Multi-Zone MMO Test on Windows:
 #   1. Authoritative Multi-Zone Server (tcp://127.0.0.1:8000) + AI Agent Bus (:7777)
 #   2. Player 1 (Fighter — "Aldric") 3D Window
 #   3. Player 2 (Mage — "Vex") 3D Window
@@ -18,10 +18,10 @@ if (-not (Test-Path $serverExe) -or -not (Test-Path $clientExe)) {
     Pop-Location
 }
 
-Write-Host "Starting Authoritative Multi-Zone Server on 127.0.0.1:8000 (AgentBus :7777)..."
+Write-Host "Starting Fate of the Future (Veldris) Authoritative Multi-Zone Server on 127.0.0.1:8000 (AgentBus :7777)..."
 Start-Process -FilePath $serverExe -WorkingDirectory "$PSScriptRoot\engine"
 Start-Sleep -Seconds 1
 
-Write-Host "Launching Player 1 (Aldric - Basic Fighter) & Player 2 (Vex - Basic Mage)..."
+Write-Host "Launching Fate of the Future Clients: Player 1 (Aldric - Basic Fighter) & Player 2 (Vex - Basic Mage)..."
 Start-Process -FilePath $clientExe -WorkingDirectory "$PSScriptRoot\engine" -ArgumentList "--connect 127.0.0.1:8000 --name Aldric --class fighter"
 Start-Process -FilePath $clientExe -WorkingDirectory "$PSScriptRoot\engine" -ArgumentList "--connect 127.0.0.1:8000 --name Vex --class mage"

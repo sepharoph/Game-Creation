@@ -1,7 +1,7 @@
-# World Lore Bible — The 5,000-Year Chronicle of Veldris
+# Fate of the Future - World Lore Bible: The 5,000-Year Chronicle of Veldris
 
-> **Proprietary Game Content — All Rights Reserved.**  
-> Working World Name: **Veldris** *(100% original — rename anytime)*.  
+> **Official Game Title:** **Fate of the Future** *(Proprietary Game Content -- All Rights Reserved)*.  
+> **In-Universe World / Continent:** **Veldris** *(100% original mythic setting)*.  
 > Spanning **5,000 years prior to the present day (Year 0)**, every castle, village, weathered statue, tavern ballad, and entry in the **~1,000 collectible Skyrim-style Lore Books** anchors directly into this timeline.
 
 ---

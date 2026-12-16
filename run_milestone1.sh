@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch Forge Engine Milestone 1 on Linux (Vulkan) or macOS (Metal)
+# Launch Fate of the Future (Veldris) - Forge Engine Milestone 1 on Linux (Vulkan) or macOS (Metal)
 # Starts the native 3D Client + Live AI Agent Bus on tcp://127.0.0.1:7777
 set -euo pipefail
 
@@ -11,6 +11,6 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 OS_NAME="$(uname -s)"
-echo "Launching Forge Engine Milestone 1 on ${OS_NAME}..."
+echo "Launching Fate of the Future (Veldris) - Forge Engine Milestone 1 on ${OS_NAME}..."
 cd "${SCRIPT_DIR}/engine"
 cargo run -p client_app

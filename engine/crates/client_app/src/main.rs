@@ -836,7 +836,7 @@ impl ApplicationHandler for ForgeClientApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
             let attrs = Window::default_attributes()
-                .with_title("Forge Engine — Veldris 3D PBR (Shadows, Sky, 6 Skill Bars, Quality Scaling & Keybinds)")
+                .with_title("Fate of the Future — Veldris (Forge Engine 3D PBR | Shadows, Sky, 6 Skill Bars & Keybinds)")
                 .with_inner_size(winit::dpi::LogicalSize::new(1360.0, 820.0));
             let win = Arc::new(event_loop.create_window(attrs).expect("create window"));
             win.focus_window();

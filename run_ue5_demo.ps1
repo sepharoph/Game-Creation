@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
-    Veldris Unreal Engine 5.5 + Rust MMO Server & AI Agent Bus Launch Automator.
+    Fate of the Future (Veldris) - Unreal Engine 5.9 / UE 5.x + Rust MMO Server & AI Agent Bus Launch Automator.
 
 .DESCRIPTION
     Windows PowerShell 5.1 compatible launcher that:
-      1. Auto-detects Unreal Engine 5.5 (`$env:UE5_ROOT`, Windows Registry, and standard Epic Games paths).
+      1. Auto-detects Unreal Engine 5.9 / UE 5.x (`$env:UE5_ROOT`, Windows Registry, and standard Epic Games paths).
       2. Verifies Visual Studio 2022 with the C++ ("Game development with C++") toolchain via `vswhere.exe`.
       3. Builds & launches the Rust authoritative `mmo_server` (127.0.0.1:8000) + embedded `agent_bus` (127.0.0.1:7777)
          in a dedicated PowerShell window (optionally also running `agent_swarm_demo`).
@@ -112,7 +112,7 @@ function Find-UnrealEngine55 {
             if ($item) {
                 foreach ($valName in $item.GetValueNames()) {
                     $val = $item.GetValue($valName)
-                    if ($val -and ($val.ToString() -match "5\.5")) {
+                    if ($val -and ($val.ToString() -match "5\.[5-9]")) {
                         $candidates.Add($val.ToString().Trim().TrimEnd('\', '/'))
                     }
                 }
@@ -262,9 +262,9 @@ function Add-RustToolchainToPath {
 }
 
 # ==============================================================================
-# Step 1: Prerequisite Detection (UE 5.5 + Visual Studio 2022 C++)
+# Step 1: Prerequisite Detection (UE 5.9 / UE 5.x + Visual Studio 2022 C++)
 # ==============================================================================
-Write-Section "Veldris UE 5.5 Launch Automator — Environment Check"
+Write-Section "Fate of the Future (Veldris) - UE 5.9 / UE 5.x Launch Automator"
 
 if (-not (Test-Path $uprojectPath)) {
     Write-Host "[ERROR] Could not find VeldrisClient.uproject at:" -ForegroundColor Red
@@ -276,9 +276,9 @@ $ue5 = Find-UnrealEngine55
 $vs  = Find-VisualStudio2022Cpp
 
 if ($ue5) {
-    Write-Host "  [OK]      Unreal Engine 5.5 : $($ue5.Root)" -ForegroundColor Green
+    Write-Host "  [OK]      Unreal Engine 5.x : $($ue5.Root)" -ForegroundColor Green
 } else {
-    Write-Host "  [MISSING] Unreal Engine 5.5 : Not found" -ForegroundColor Yellow
+    Write-Host "  [MISSING] Unreal Engine 5.x : Not found" -ForegroundColor Yellow
 }
 
 if ($vs.Found) {
@@ -293,11 +293,11 @@ if (-not $ue5 -or -not $vs.Found) {
     Write-Host ""
 
     if (-not $ue5) {
-        Write-Host "  1) Install Unreal Engine 5.5 (Free):" -ForegroundColor Cyan
-        Write-Host "     - Open Epic Games Launcher -> Unreal Engine -> Library -> click '+' -> select 5.5."
+        Write-Host "  1) Install Unreal Engine 5.9 / UE 5.x (Free):" -ForegroundColor Cyan
+        Write-Host "     - Open Epic Games Launcher -> Unreal Engine -> Library -> click '+' -> select 5.9 (or 5.5+)."
         Write-Host "     - Tip: Click 'Options' before installing and uncheck Android/iOS/Linux targets to save ~25 GB."
-        Write-Host "     - If UE 5.5 is installed in a custom directory, set UE5_ROOT before running this script:"
-        Write-Host '       $env:UE5_ROOT = "D:\CustomPath\UE_5.5"' -ForegroundColor Gray
+        Write-Host "     - If UE 5.9 / UE 5.x is installed in a custom directory, set UE5_ROOT before running this script:"
+        Write-Host '       $env:UE5_ROOT = "D:\CustomPath\UE_5.9"' -ForegroundColor Gray
         Write-Host ""
     }
 
@@ -321,7 +321,7 @@ if (-not $ue5 -or -not $vs.Found) {
 
 if ($CheckOnly) {
     Write-Host ""
-    Write-Host "[OK] All UE 5.5 & Visual Studio 2022 C++ prerequisites verified (-CheckOnly)." -ForegroundColor Green
+    Write-Host "[OK] All UE 5.9 / UE 5.x & Visual Studio 2022 C++ prerequisites verified (-CheckOnly)." -ForegroundColor Green
     exit 0
 }
 
@@ -381,7 +381,7 @@ if (-not $SkipServer) {
         $escEngineDir = $engineDir.Replace("'", "''")
         $escServerExe = $serverExe.Replace("'", "''")
         $escPath      = $env:PATH.Replace("'", "''")
-        $serverScript = "`$env:PATH = '$escPath'; Set-Location '$escEngineDir'; `$Host.UI.RawUI.WindowTitle = 'Veldris Rust MMO Server (:8000) + Agent Bus (:7777)'; Write-Host '=== Veldris Rust MMO Server (tcp://127.0.0.1:8000) + AI Agent Bus (tcp://127.0.0.1:7777) ===' -ForegroundColor Cyan; & '$escServerExe'"
+        $serverScript = "`$env:PATH = '$escPath'; Set-Location '$escEngineDir'; `$Host.UI.RawUI.WindowTitle = 'Fate of the Future - Rust MMO Server (:8000) + Agent Bus (:7777)'; Write-Host '=== Fate of the Future (Veldris) - Rust MMO Server (tcp://127.0.0.1:8000) + AI Agent Bus (tcp://127.0.0.1:7777) ===' -ForegroundColor Cyan; & '$escServerExe'"
 
         Start-Process -FilePath "powershell.exe" -WorkingDirectory $engineDir -ArgumentList @("-NoExit", "-ExecutionPolicy", "Bypass", "-Command", $serverScript)
 
@@ -449,16 +449,16 @@ if (-not $SkipBuild) {
 # ==============================================================================
 # Step 4: Launch Unreal Editor with VeldrisClient.uproject
 # ==============================================================================
-Write-Section "Step 3/3 — Launching Unreal Engine 5.5 Editor"
+Write-Section "Step 3/3 - Launching Fate of the Future (UE 5.9 / UE 5.x Editor)"
 Write-Host "  Editor  : $($ue5.EditorExe)" -ForegroundColor Gray
 Write-Host "  Project : $uprojectPath" -ForegroundColor Gray
 Write-Host ""
 
 Start-Process -FilePath $ue5.EditorExe -WorkingDirectory $ue5ClientDir -ArgumentList "`"$uprojectPath`""
 
-Write-Host "  [OK] Unreal Engine 5.5 Editor is launching!" -ForegroundColor Green
+Write-Host "  [OK] Fate of the Future - Unreal Engine 5.9 / UE 5.x Editor is launching!" -ForegroundColor Green
 Write-Host ""
-Write-Host "  Next inside UE 5.5 Editor:" -ForegroundColor Cyan
+Write-Host "  Next inside UE 5.9 / UE 5.x Editor:" -ForegroundColor Cyan
 Write-Host "    - Populate Valenford Outskirts from JSON over agent_bus:"
 Write-Host "      Tools -> Execute Python Script -> ue5_client\Scripts\forge_agent_bridge.py" -ForegroundColor White
 Write-Host "    - Or press Play (PIE) with a Blueprint derived from AForgePlayerCharacter"

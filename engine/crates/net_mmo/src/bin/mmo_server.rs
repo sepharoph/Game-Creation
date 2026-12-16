@@ -1,4 +1,4 @@
-//! Local $0 Authoritative Multi-Zone MMO Server + Live AI Agent Bus.
+//! Fate of the Future (Veldris) — Local $0 Authoritative Multi-Zone MMO Server + Live AI Agent Bus.
 //!
 //! Run: cargo run -p net_mmo --bin mmo_server
 //!   - MMO Gateway : tcp://127.0.0.1:8000 (supports 2+ local or LAN/Tailscale clients)
@@ -36,13 +36,16 @@ fn find_manifest() -> Option<PathBuf> {
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    log::info!(
+        "=== Fate of the Future (Veldris) — Authoritative Multi-Zone MMO Server (:8000) + AI Agent Bus (:7777) ==="
+    );
 
     let mut world = SimWorld::new();
     if let Some(path) = find_manifest() {
         if let Ok(raw) = std::fs::read_to_string(&path) {
             if let Ok(manifest) = serde_json::from_str::<WorldManifest>(&raw) {
                 log::info!(
-                    "Server loaded region '{}' ({} zones, {} books)",
+                    "Fate of the Future server loaded region '{}' ({} zones, {} books)",
                     manifest.region_name,
                     manifest.zones.len(),
                     manifest.books.len()

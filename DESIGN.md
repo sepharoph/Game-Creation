@@ -1,15 +1,16 @@
-# Game Design Outline (Working Title: TBD)
+# Fate of the Future - Game Design Document
 
-> **Ownership Note:** This document captures original game design, worldbuilding, and mechanics inspired by classic MMORPGs (*Lineage 2*, *Last Kingdom*, *World of Warcraft*) and epic high fantasy (*Lord of the Rings*). All names, lore, races, classes, and assets will be 100% original.
+> **Ownership Note:** This document captures the official game design, worldbuilding, and mechanics for **Fate of the Future** (set in the mythic world of **Veldris**), inspired by classic MMORPGs (*Lineage 2*, *Last Kingdom*, *World of Warcraft*) and epic high fantasy (*Lord of the Rings*). All names, lore, races, classes, and assets are 100% original.
 
 ---
 
 ## 1. High-Level Vision & Setting
 
+- **Official Game Title:** **Fate of the Future** *(set in the mythic continent/world of **Veldris**)*
 - **Genre:** High-Fantasy MMORPG (online multiplayer, open-world PvP)
-- **Target Platforms (Tier-1 Native):** **Windows (DX12/Vulkan)**, **Linux (Vulkan — X11 & Wayland)**, and **macOS (Metal — Apple Silicon & Intel)**.
+- **Target Platforms (Tier-1 Native):** **Windows (DX12/Vulkan)**, **Linux (Vulkan -- X11 & Wayland)**, and **macOS (Metal -- Apple Silicon & Intel)**.
 - **Server Scale Target:** Designed from day one to support **25,000+ concurrent players** per seamless realm (via distributed Rust Multi-Zone Servers + isolated Arena/Mini-game fleet), with turnkey **horizontal multi-server/realm expansion** as population grows.
-- **Setting & Era:** Grounded mythic high fantasy in a medieval/ancient timeline (swords, sorcery, ancient kingdoms, epic conflicts—*no* futuristic sci-fi or cyberpunk).
+- **Setting & Era:** Grounded mythic high fantasy set in the continent of **Veldris** across a medieval/ancient timeline (swords, sorcery, ancient kingdoms, epic conflicts -- *no* futuristic sci-fi or cyberpunk).
 - **Perspective & Camera:** **3D** with player-selectable **Third-Person and First-Person view** (toggleable / smooth zoom between over-the-shoulder/third-person and first-person).
 - **Fidelity & Performance Target:** **GTA 6–caliber realism, living world immersion, and frame-rate optimization** combined with the **large-scale multiplayer world & siege performance** of *Lineage 2* and *World of Warcraft* (PBR realism, seamless open-world streaming, NPC daily routines, aggressive LOD/culling & spatial networking for high-player-count cities and castle sieges).
 - **Tech Stack / Engine (Hybrid Architecture — Unreal Engine 5 Client + Open-Source Rust MMO & AI-Agent Backend):**

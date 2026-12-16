@@ -1,4 +1,5 @@
-# Launch Forge Engine Milestone 3 directly into Region #2: Ironhollow Keep & Durnwick!
+# Launch Fate of the Future (Veldris) directly into Region #2: Ironhollow Keep & Durnwick!
+Write-Host "=== Fate of the Future (Veldris) - Region #2: Ironhollow Keep & Durnwick ===" -ForegroundColor Cyan
 $mingwBin = "C:\Users\Jonat\AppData\Local\Microsoft\WinGet\Packages\BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\mingw64\bin"
 $cargoBin = "C:\Users\Jonat\.cargo\bin"
 $env:PATH = "$mingwBin;$cargoBin;$env:PATH"

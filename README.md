@@ -1,17 +1,18 @@
-# Project Mythos & Forge Engine
+# Fate of the Future & Forge Engine
 
-An **open-source, AI-Agent-Native 3D Engine** (`engine/`, MIT Licensed) paired with a **high-fantasy open-world PvP MMORPG** (`game_data/` & design docs, All Rights Reserved).
+**Fate of the Future** -- a **high-fantasy open-world PvP MMORPG** set in the mythic world of **Veldris** (`game_data/` & design docs, All Rights Reserved) -- paired with an **open-source, AI-Agent-Native 3D Engine** (`engine/`, MIT Licensed).
 
 ## Ownership & Licensing Split
 - **Engine (`engine/`):** Open-source under [LICENSE-ENGINE-MIT.txt](LICENSE-ENGINE-MIT.txt).
-- **Game Content (`game_data/`, `DESIGN.md`, lore, books, world maps, classes, art):** Proprietary — All Rights Reserved under [game_data/PROPRIETARY_LICENSE.txt](game_data/PROPRIETARY_LICENSE.txt).
+- **Game Content -- Fate of the Future (`game_data/`, `DESIGN.md`, lore, books, world maps, classes, art):** Proprietary -- All Rights Reserved under [game_data/PROPRIETARY_LICENSE.txt](game_data/PROPRIETARY_LICENSE.txt).
 
 ## Key Design, Lore & Architecture Documents
-- [DESIGN.md](DESIGN.md) — Master MMORPG design blueprint (10 Castles & Cities, 9 Races, 50 Race-Named Classes, L2 Flag/Karma, Last Kingdom Uniforms/Mining, 3-Day Stat Reset Quest, Physical Safes & Stealth Heists, 5,000-Year Lore & ~1,000 Books, 3 Tavern Multiplayer Mini-Games, Zero Pay-to-Win).
-- [CLASSES.md](CLASSES.md) — Complete **50 Unique Race-Named Classes & Asymmetric Party Buff Bible** (50 Olympiad Heroes).
-- [LORE.md](LORE.md) — The **5,000-Year Chronicle of Veldris** (5 Ages, 10 Castles, Expansion hooks, Statues & Landmarks).
-- [game_data/books/starter_lore_books.json](game_data/books/starter_lore_books.json) — Starter Skyrim-style collectible Lore Books database.
-- [ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) — Custom Rust 3D Engine & AI-Agent-Native Bus architecture.
+- [DESIGN.md](DESIGN.md) -- Master MMORPG design blueprint for **Fate of the Future** (10 Castles & Cities, 9 Races, 50 Race-Named Classes, L2 Flag/Karma, Last Kingdom Uniforms/Mining, 3-Day Stat Reset Quest, Physical Safes & Stealth Heists, 5,000-Year Lore & ~1,000 Books, 3 Tavern Multiplayer Mini-Games, Zero Pay-to-Win).
+- [CLASSES.md](CLASSES.md) -- Complete **50 Unique Race-Named Classes & Asymmetric Party Buff Bible** (50 Olympiad Heroes).
+- [LORE.md](LORE.md) -- The **5,000-Year Chronicle of Veldris** (the mythic world of *Fate of the Future* -- 5 Ages, 10 Castles, Expansion hooks, Statues & Landmarks).
+- [game_data/books/starter_lore_books.json](game_data/books/starter_lore_books.json) -- Starter Skyrim-style collectible Lore Books database.
+- [ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) -- Hybrid Unreal Engine 5 Photorealistic Client + Custom Rust MMO & AI-Agent-Native Bus architecture.
+- [ue5_client/UE5_QUICKSTART.md](ue5_client/UE5_QUICKSTART.md) -- Unreal Engine 5 photorealistic client quickstart for **Fate of the Future**.
 
 ## Running Milestone 2 ($0 Local Multi-Zone Multiplayer + 1,000-Bot Stress Test)
 
