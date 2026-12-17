@@ -8,12 +8,24 @@
 //! into **Tank**, **DPS**, or **Heals** between Level 15 and Level 25.
 
 pub mod branching;
+pub mod dialogue;
+pub mod leveling_paths;
 pub mod quests;
 pub mod town_state;
 
 pub use branching::{
     BranchingError, PlaystyleRole, RoleBranchDecision, RoleBranchingState, RoleRecommendation,
     StarterPath, ROLE_BRANCH_MAX_LEVEL, ROLE_BRANCH_MIN_LEVEL,
+};
+pub use dialogue::{
+    find_veldris_npc, veldris_npc_quest_givers, DialogueAction, DialogueChoiceOutcome,
+    DialogueError, DialogueTone, NpcQuestGiver, NpcQuestMarker, SwtorDialogueChoice,
+    SwtorDialogueNode,
+};
+pub use leveling_paths::{
+    all_leveling_routes, route_for_level, routes_for_path, xp_required_to_reach_level,
+    xp_step_for_level, LevelBracketRoute, LevelUpSummary, LevelingPathKind, LevelingProgress,
+    MAX_PLAYER_LEVEL, MIN_PLAYER_LEVEL,
 };
 pub use quests::{
     validate_living_quest_catalog, veldris_living_town_quests, ActiveQuestProgress,
@@ -548,5 +560,392 @@ mod tests {
         let branch_json = serde_json::to_string_pretty(&branch).unwrap();
         let parsed_branch: RoleBranchingState = serde_json::from_str(&branch_json).unwrap();
         assert_eq!(parsed_branch, branch);
+    }
+
+    #[test]
+    fn xp_curve_escalates_smoothly_from_level_1_to_60() {
+        assert_eq!(MAX_PLAYER_LEVEL, 60);
+        assert_eq!(xp_required_to_reach_level(0), 0);
+        assert_eq!(xp_required_to_reach_level(1), 0);
+
+        let mut prev_total = 0u64;
+        let mut prev_step = 0u64;
+        for level in 2..=MAX_PLAYER_LEVEL {
+            let total = xp_required_to_reach_level(level);
+            let step = xp_step_for_level(level - 1);
+            assert!(
+                total > prev_total,
+                "cumulative XP must strictly increase at level {level}"
+            );
+            assert!(
+                step > prev_step,
+                "per-level XP step must escalate smoothly at level {level}"
+            );
+            assert_eq!(total - prev_total, step);
+            prev_total = total;
+            prev_step = step;
+        }
+
+        // Levels past MAX_PLAYER_LEVEL clamp cleanly to the Lv. 60 threshold.
+        assert_eq!(
+            xp_required_to_reach_level(65),
+            xp_required_to_reach_level(MAX_PLAYER_LEVEL)
+        );
+        assert_eq!(xp_step_for_level(MAX_PLAYER_LEVEL), 0);
+    }
+
+    #[test]
+    fn all_four_leveling_paths_have_20_distinct_routes_covering_levels_1_to_60() {
+        let expected_brackets: [(u8, u8); 5] = [(1, 14), (15, 24), (25, 39), (40, 50), (51, 60)];
+        let all_routes = all_leveling_routes();
+        assert_eq!(all_routes.len(), 20);
+
+        let mut unique_ids = BTreeSet::new();
+        let mut unique_regions = BTreeSet::new();
+
+        for path in LevelingPathKind::all() {
+            let routes = routes_for_path(path);
+            assert_eq!(routes.len(), 5);
+            for (route, &(min_lvl, max_lvl)) in routes.iter().zip(expected_brackets.iter()) {
+                assert_eq!(route.path, path);
+                assert_eq!(route.min_level, min_lvl);
+                assert_eq!(route.max_level, max_lvl);
+                assert!(route.suggested_xp_per_clear > 0);
+                assert!(!route.primary_activity.is_empty());
+                assert!(!route.activity_loop.is_empty());
+                assert!(unique_ids.insert(route.id.clone()));
+                assert!(unique_regions.insert(route.region_name.clone()));
+            }
+
+            // Every single level 1..=60 maps to an unambiguous bracket route.
+            for lvl in MIN_PLAYER_LEVEL..=MAX_PLAYER_LEVEL {
+                let matched = route_for_level(path, lvl);
+                assert!(matched.contains_level(lvl));
+            }
+        }
+
+        assert_eq!(unique_ids.len(), 20);
+        assert_eq!(unique_regions.len(), 20);
+    }
+
+    fn level_purely_on_path(path: LevelingPathKind) -> LevelingProgress {
+        let mut progress = LevelingProgress::new();
+        let mut saw_role_window_entry = false;
+        let mut saw_max_level_event = false;
+        let mut clears = 0u32;
+
+        while !progress.is_max_level() {
+            let route = progress.active_route(path);
+            let summary = progress.award_xp(path, route.suggested_xp_per_clear);
+            if summary.entered_role_branch_window {
+                saw_role_window_entry = true;
+            }
+            if summary.reached_max_level {
+                saw_max_level_event = true;
+            }
+            clears += 1;
+            assert!(clears < 5_000, "path {:?} failed to reach Lv. 60 cleanly", path);
+        }
+
+        assert!(saw_role_window_entry);
+        assert!(saw_max_level_event);
+        assert_eq!(progress.level, MAX_PLAYER_LEVEL);
+        assert_eq!(progress.xp_to_next_level(), 0);
+        assert!((progress.current_level_progress_ratio() - 1.0).abs() < f32::EPSILON);
+        assert_eq!(progress.dominant_path(), Some(path));
+        assert!((progress.path_share(path) - 1.0).abs() < 1e-6);
+        assert_eq!(progress.xp_for_path(path), progress.total_xp);
+        for other in LevelingPathKind::all() {
+            if other != path {
+                assert_eq!(progress.xp_for_path(other), 0);
+            }
+        }
+        progress
+    }
+
+    #[test]
+    fn pure_living_town_campaign_reaches_level_60_independently() {
+        let progress = level_purely_on_path(LevelingPathKind::LivingTownCampaign);
+        assert!(progress.total_xp >= xp_required_to_reach_level(60));
+    }
+
+    #[test]
+    fn pure_wilderness_grind_reaches_level_60_independently() {
+        let progress = level_purely_on_path(LevelingPathKind::WildernessGrindAndDungeons);
+        assert!(progress.total_xp >= xp_required_to_reach_level(60));
+    }
+
+    #[test]
+    fn pure_artisan_trade_frontier_reaches_level_60_independently() {
+        let progress = level_purely_on_path(LevelingPathKind::ArtisanTradeFrontier);
+        assert!(progress.total_xp >= xp_required_to_reach_level(60));
+    }
+
+    #[test]
+    fn pure_contested_pvp_and_tavern_reaches_level_60_independently() {
+        let progress = level_purely_on_path(LevelingPathKind::ContestedPvpAndTavern);
+        assert!(progress.total_xp >= xp_required_to_reach_level(60));
+    }
+
+    #[test]
+    fn blended_four_path_progression_reaches_level_60_with_accurate_shares() {
+        let mut progress = LevelingProgress::new();
+        let paths = LevelingPathKind::all();
+        let mut step = 0usize;
+
+        while !progress.is_max_level() {
+            let path = paths[step % paths.len()];
+            let route = progress.active_route(path);
+            progress.award_xp(path, route.suggested_xp_per_clear);
+            step += 1;
+        }
+
+        assert_eq!(progress.level, MAX_PLAYER_LEVEL);
+        let sum_by_path: u64 = progress.xp_by_path.iter().sum();
+        assert_eq!(sum_by_path, progress.total_xp);
+
+        let mut share_sum = 0.0f32;
+        for path in paths {
+            let share = progress.path_share(path);
+            assert!(share > 0.15 && share < 0.35, "expected balanced share for {:?}", path);
+            share_sum += share;
+        }
+        assert!((share_sum - 1.0).abs() < 1e-5);
+        assert!(progress.dominant_path().is_some());
+    }
+
+    #[test]
+    fn four_flagship_veldris_npcs_cover_all_eight_living_town_quests() {
+        let npcs = veldris_npc_quest_givers();
+        assert_eq!(npcs.len(), 4);
+
+        let names: Vec<&str> = npcs.iter().map(|n| n.npc_name.as_str()).collect();
+        assert!(names.contains(&"Captain Elara"));
+        assert!(names.contains(&"Blacksmith Torin"));
+        assert!(names.contains(&"Chronicler Maelis"));
+        assert!(names.contains(&"Sentinel Varen"));
+
+        let mut bound_quest_ids = BTreeSet::new();
+        for npc in &npcs {
+            assert!(!npc.quests.is_empty());
+            for q in &npc.quests {
+                assert!(
+                    bound_quest_ids.insert(q.id.clone()),
+                    "quest '{}' should not be bound to multiple NPCs",
+                    q.id
+                );
+            }
+        }
+
+        let catalog_ids: BTreeSet<String> = veldris_living_town_quests()
+            .into_iter()
+            .map(|q| q.id)
+            .collect();
+        assert_eq!(bound_quest_ids, catalog_ids);
+    }
+
+    #[test]
+    fn wow_quest_marker_transitions_gold_bang_to_silver_q_to_gold_q_to_none() {
+        let torin = find_veldris_npc("blacksmith_torin").expect("Blacksmith Torin must exist");
+        let mut log = QuestLog::new();
+        let mut town_state = TownLivingState::new();
+        let mut leveling = LevelingProgress::at_level(7);
+
+        // Below Lv. 6 (Torin's first quest requires Lv. 6) -> no marker yet.
+        assert_eq!(torin.compute_marker(&log, 5), NpcQuestMarker::None);
+
+        // At Lv. 7 -> Gold `!` available for "dw_torin_ore_cart".
+        assert_eq!(
+            torin.compute_marker(&log, leveling.level),
+            NpcQuestMarker::AvailableGoldBang
+        );
+        assert_eq!(NpcQuestMarker::AvailableGoldBang.symbol(), "!");
+
+        // Accept via SWTOR choice 0 -> Silver `?` in progress.
+        let accept = torin
+            .choose_dialogue_option(0, &mut log, &mut town_state, &mut leveling)
+            .unwrap();
+        assert_eq!(accept.action_taken, DialogueAction::AcceptQuest);
+        assert_eq!(accept.next_marker, NpcQuestMarker::InProgressSilverQuestion);
+        assert_eq!(NpcQuestMarker::InProgressSilverQuestion.symbol(), "?");
+
+        // Stage 0 -> still Silver `?` in progress.
+        let s0 = torin
+            .choose_dialogue_option(0, &mut log, &mut town_state, &mut leveling)
+            .unwrap();
+        assert_eq!(s0.action_taken, DialogueAction::AdvanceStage);
+        assert_eq!(s0.next_marker, NpcQuestMarker::InProgressSilverQuestion);
+
+        // Stage 1 -> final stage reached, transitions to Gold `?` ReadyToTurnIn!
+        let s1 = torin
+            .choose_dialogue_option(1, &mut log, &mut town_state, &mut leveling)
+            .unwrap();
+        assert_eq!(s1.action_taken, DialogueAction::AdvanceStage);
+        assert_eq!(s1.next_marker, NpcQuestMarker::ReadyToTurnInGoldQuestion);
+        assert_eq!(NpcQuestMarker::ReadyToTurnInGoldQuestion.symbol(), "?");
+
+        // Stage 2 turn-in -> completes quest; Torin's next quest requires Lv. 11 so marker clears to None!
+        let turn_in = torin
+            .choose_dialogue_option(2, &mut log, &mut town_state, &mut leveling)
+            .unwrap();
+        assert_eq!(turn_in.action_taken, DialogueAction::TurnInQuest);
+        assert!(turn_in.stage_outcome.as_ref().unwrap().quest_completed);
+        assert_eq!(turn_in.next_marker, NpcQuestMarker::None);
+        assert_eq!(torin.compute_marker(&log, leveling.level), NpcQuestMarker::None);
+    }
+
+    #[test]
+    fn chronicler_maelis_shows_purple_class_branch_bang_in_lv15_to_25_window() {
+        let maelis = find_veldris_npc("chronicler_maelis").expect("Chronicler Maelis must exist");
+        let log = QuestLog::new();
+        let mut branching = RoleBranchingState::new(StarterPath::BasicFighter);
+
+        // Below Lv. 12 -> None; Lv. 12-14 -> Gold `!` for tavern quest; Lv. 15-25 -> Purple `!`.
+        assert_eq!(maelis.compute_marker(&log, 10), NpcQuestMarker::None);
+        assert_eq!(
+            maelis.compute_marker(&log, 12),
+            NpcQuestMarker::AvailableGoldBang
+        );
+        assert_eq!(
+            maelis.compute_marker(&log, 15),
+            NpcQuestMarker::ClassBranchPurpleBang
+        );
+        assert_eq!(
+            maelis.compute_marker_with_branching(&log, 18, Some(&branching)),
+            NpcQuestMarker::ClassBranchPurpleBang
+        );
+
+        // Once the player locks their Lv. 15-25 role branch, purple `!` falls back to normal Gold `!` for remaining tavern quest.
+        branching
+            .choose_role(18, PlaystyleRole::Tank, &log.affinity)
+            .unwrap();
+        assert_eq!(
+            maelis.compute_marker_with_branching(&log, 18, Some(&branching)),
+            NpcQuestMarker::AvailableGoldBang
+        );
+    }
+
+    #[test]
+    fn swtor_three_choice_dialogue_updates_quests_affinity_town_prosperity_and_xp() {
+        let elara = find_veldris_npc("captain_elara").expect("Captain Elara must exist");
+        let varen = find_veldris_npc("sentinel_varen").expect("Sentinel Varen must exist");
+        let mut log = QuestLog::new();
+        let mut town_state = TownLivingState::new();
+        let mut leveling = LevelingProgress::at_level(5);
+        let starting_xp = leveling.total_xp;
+
+        // Inspect Elara's SWTOR dialogue node before accepting "vf_burned_bridge".
+        let offer_node = elara.interact(&log, leveling.level);
+        assert_eq!(offer_node.npc_name, "Captain Elara");
+        assert_eq!(offer_node.marker, NpcQuestMarker::AvailableGoldBang);
+        assert_eq!(offer_node.quest_id.as_deref(), Some("vf_burned_bridge"));
+        assert_eq!(offer_node.choices[0].index, 0);
+        assert_eq!(offer_node.choices[0].tone, DialogueTone::VanguardNoble);
+        assert_eq!(
+            offer_node.choices[0].resolution_style,
+            QuestResolutionStyle::VanguardShield
+        );
+        assert_eq!(offer_node.choices[1].index, 1);
+        assert_eq!(offer_node.choices[1].tone, DialogueTone::BoldTactical);
+        assert_eq!(
+            offer_node.choices[1].resolution_style,
+            QuestResolutionStyle::FlankAndStrike
+        );
+        assert_eq!(offer_node.choices[2].index, 2);
+        assert_eq!(offer_node.choices[2].tone, DialogueTone::CompassionateArcane);
+        assert_eq!(
+            offer_node.choices[2].resolution_style,
+            QuestResolutionStyle::MendAndProtect
+        );
+
+        // Accept and resolve all 3 stages with VanguardNoble (Tank) responses.
+        elara
+            .choose_dialogue_option(0, &mut log, &mut town_state, &mut leveling)
+            .unwrap();
+        elara
+            .choose_dialogue_option(0, &mut log, &mut town_state, &mut leveling)
+            .unwrap();
+        elara
+            .choose_dialogue_option(0, &mut log, &mut town_state, &mut leveling)
+            .unwrap();
+        let finish_bridge = elara
+            .choose_dialogue_option(0, &mut log, &mut town_state, &mut leveling)
+            .unwrap();
+
+        assert!(finish_bridge.stage_outcome.as_ref().unwrap().quest_completed);
+        assert_eq!(finish_bridge.level_up.as_ref().unwrap().xp_awarded, 1_200);
+        assert_eq!(leveling.total_xp, starting_xp + 1_200);
+        assert_eq!(
+            leveling.xp_for_path(LevelingPathKind::LivingTownCampaign),
+            1_200
+        );
+        assert_eq!(log.affinity.vanguard_shield_count, 3);
+        assert_eq!(town_state.town(TownId::Valenford).prosperity, 40);
+        assert!(town_state.has_shortcut_unlocked(TownId::Valenford));
+
+        // Now advance player to Lv. 15 and resolve Sentinel Varen's "dw_wounded_scouts" via CompassionateArcane (Heals).
+        let mut high_leveling = LevelingProgress::at_level(15);
+        varen
+            .choose_dialogue_option(2, &mut log, &mut town_state, &mut high_leveling)
+            .unwrap();
+        varen
+            .choose_dialogue_option(2, &mut log, &mut town_state, &mut high_leveling)
+            .unwrap();
+        varen
+            .choose_dialogue_option(2, &mut log, &mut town_state, &mut high_leveling)
+            .unwrap();
+        let finish_scouts = varen
+            .choose_dialogue_option(2, &mut log, &mut town_state, &mut high_leveling)
+            .unwrap();
+
+        assert!(finish_scouts.stage_outcome.as_ref().unwrap().quest_completed);
+        assert_eq!(finish_scouts.level_up.as_ref().unwrap().xp_awarded, 3_100);
+        assert_eq!(log.affinity.mend_and_protect_count, 3);
+        assert_eq!(town_state.town(TownId::Durnwick).prosperity, 40);
+        assert!(town_state
+            .town(TownId::Durnwick)
+            .has_feature(WorldFeature::AlpineApothecaryElixirs));
+    }
+
+    #[test]
+    fn swtor_dialogue_open_leveling_paths_close_validation_and_json_roundtrip() {
+        let maelis = find_veldris_npc("chronicler_maelis").expect("Chronicler Maelis must exist");
+        let mut log = QuestLog::new();
+        let mut town_state = TownLivingState::new();
+        let mut leveling = LevelingProgress::at_level(18);
+
+        // Out-of-bounds choice index returns DialogueError::InvalidChoiceIndex cleanly.
+        assert_eq!(
+            maelis.choose_dialogue_option(3, &mut log, &mut town_state, &mut leveling),
+            Err(DialogueError::InvalidChoiceIndex(3))
+        );
+
+        // Choice 1 on Maelis at Lv. 18 opens all 4 leveling paths for the Lv. 15-24 bracket.
+        let paths_outcome = maelis
+            .choose_dialogue_option(1, &mut log, &mut town_state, &mut leveling)
+            .unwrap();
+        assert_eq!(paths_outcome.action_taken, DialogueAction::OpenLevelingPaths);
+        let routes = paths_outcome.leveling_routes.expect("must return 4 routes");
+        assert_eq!(routes.len(), 4);
+        assert!(routes.iter().all(|r| r.contains_level(18)));
+
+        // Choice 2 cleanly closes dialogue without mutating quest log or XP.
+        let xp_before = leveling.total_xp;
+        let close_outcome = maelis
+            .choose_dialogue_option(2, &mut log, &mut town_state, &mut leveling)
+            .unwrap();
+        assert_eq!(close_outcome.action_taken, DialogueAction::Close);
+        assert_eq!(leveling.total_xp, xp_before);
+        assert_eq!(log.completed_count(), 0);
+
+        // Verify JSON serialization roundtrip for new leveling & dialogue structures.
+        let node = maelis.interact(&log, leveling.level);
+        let node_json = serde_json::to_string_pretty(&node).unwrap();
+        let parsed_node: SwtorDialogueNode = serde_json::from_str(&node_json).unwrap();
+        assert_eq!(parsed_node, node);
+
+        let prog_json = serde_json::to_string_pretty(&leveling).unwrap();
+        let parsed_prog: LevelingProgress = serde_json::from_str(&prog_json).unwrap();
+        assert_eq!(parsed_prog, leveling);
     }
 }

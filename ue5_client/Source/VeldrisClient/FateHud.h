@@ -5,10 +5,12 @@
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
 #include "ForgeLoreLibrary.h"
+#include "ForgeQuestTypes.h"
 #include "ForgeSettingsLibrary.h"
 #include "FateHud.generated.h"
 
 class UFont;
+class UForgeQuestNpcSubsystem;
 
 /**
  * Self-contained dark-fantasy medieval MMO HUD for Fate of the Future (World of Veldris).
@@ -82,6 +84,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Fate|HUD")
 	void ToggleKeybindsOverlay();
 
+	/** Toggle the 4-Path Level 1-60 Veldris Leveling Guide overlay (`[L]`). */
+	UFUNCTION(BlueprintCallable, Category = "Fate|HUD")
+	void ToggleLevelingPathsOverlay();
+
+	/** Open SWTOR dialogue with the nearest in-range Valenford quest NPC (`[F]`). */
+	UFUNCTION(BlueprintCallable, Category = "Fate|HUD")
+	bool InteractWithNearestQuestNpc();
+
+	/** Select an option on the active SWTOR 3-choice dialogue wheel (`1`/`2`/`3` or click). */
+	UFUNCTION(BlueprintCallable, Category = "Fate|HUD")
+	bool SelectSwtorDialogueChoice(int32 ChoiceIndex);
+
 	/** Trigger a WoW-style action bar cast with 1.2s GCD, gold flash, toast, and CompactBinary MMO cast. */
 	UFUNCTION(BlueprintCallable, Category = "Fate|HUD")
 	bool TriggerSkillSlotCast(int32 BarIndex, int32 SlotIndex);
@@ -97,6 +111,10 @@ public:
 	/** Returns true while the WoW Keybinds Reference overlay (`[K]`) is visible. */
 	UFUNCTION(BlueprintPure, Category = "Fate|HUD")
 	bool IsKeybindsOverlayVisible() const { return bKeybindsOverlayVisible; }
+
+	/** Returns true while the 4-Path Level 1-60 Guide overlay (`[L]`) is visible. */
+	UFUNCTION(BlueprintPure, Category = "Fate|HUD")
+	bool IsLevelingPathsOverlayVisible() const { return bLevelingPathsOverlayVisible; }
 
 	/** Returns true while the 1.2s Global Cooldown (GCD) is active. */
 	UFUNCTION(BlueprintPure, Category = "Fate|HUD")
@@ -147,6 +165,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fate|HUD")
 	bool bKeybindsOverlayVisible = false;
 
+	/** Whether the 4-Path Level 1-60 Veldris Guide overlay (`[L]`) is visible. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fate|HUD")
+	bool bLevelingPathsOverlayVisible = false;
+
 	/** Duration in seconds to show live feedback toasts when changing HUD settings. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fate|HUD", meta = (ClampMin = "0.5", ClampMax = "10.0"))
 	float StatusToastDurationSeconds = 2.5f;
@@ -181,21 +203,50 @@ private:
 		float SlotGap = 4.0f;
 	};
 
+	struct FProjectedNpcBadge
+	{
+		FString NpcId;
+		FString NpcName;
+		float DistanceMeters = 0.0f;
+		bool bIsInRange = false;
+		FSkillSlotRect HitRect;
+	};
+
+	struct FDialogueChoiceHitbox
+	{
+		int32 ChoiceIndex = 0;
+		FSkillSlotRect HitRect;
+	};
+
+	UForgeQuestNpcSubsystem* GetQuestNpcSubsystem() const;
+	FVector GetPlayerWorldLocation() const;
+
 	void InitializeCachedLabels();
 	void EnsureLoreBooksLoaded();
 	void ProcessHudHotkeys();
 	void RecordFrameTelemetrySample();
 	void RefreshCachedTelemetry(bool bForce = false);
+	void RefreshQuestAndProgressionCache(bool bCheckObjectives);
 	void UpdateSkillSlotLayout(float ViewW, float ViewH);
 	void UpdateSkillBarInteraction();
+	void UpdateQuestHudInteraction();
 	void ShowStatusToast(const FString& Message);
 
+	void DrawWorldNpcQuestMarkers(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH);
 	void DrawTopLeftPlate(UFont* MediumFont, UFont* SmallFont);
-	void DrawHelpOverlay(UFont* SmallFont, float ViewW);
+	void DrawHelpOverlay(UFont* SmallFont, float ViewW, float& OutBottomY);
+	void DrawActiveQuestTracker(UFont* SmallFont, float ViewW, float StartY);
+	void DrawExperienceBar(UFont* SmallFont, float ViewW, float ViewH, float& OutTopY);
+	void DrawSwtorDialogueWheel(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH, float BottomAnchorY);
+	void DrawLevelingPathsOverlay(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH);
 	void DrawKeybindsOverlay(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH);
 	void DrawSkillBars(UFont* SmallFont, float ViewH);
 	void DrawLoreBookOverlay(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH);
 	void DrawStatusToast(UFont* MediumFont, float ViewW);
+
+	static FLinearColor GetDialogueToneColor(EForgeDialogueTone Tone);
+	static FString GetDialogueToneTag(EForgeDialogueTone Tone, const FString& RoleHint);
+	static FLinearColor GetLevelingPathAccentColor(EForgeLevelingPath PathKind);
 
 	void DrawFramedBox(
 		float X,
@@ -299,6 +350,20 @@ private:
 	bool bAttemptedLoreLoad = false;
 	int32 CurrentBookIndex = 0;
 	int32 CurrentSpreadIndex = 0;
+
+	// Cached Quest / Lv. 1-60 Progression & Interactive SWTOR Wheel / NPC Marker State
+	FForgePlayerProgressionState CachedProgression;
+	TArray<FForgeLevelingPathInfo> CachedLevelingPaths;
+	TArray<FString> CachedActiveQuestSummaries;
+	FString CachedDominantRoleAffinity = TEXT("Balanced");
+	int32 CachedCompletedQuestCount = 0;
+	FString CachedXpBarText;
+
+	TArray<FProjectedNpcBadge> ProjectedNpcBadges;
+	FString HoveredNpcId;
+	TArray<FDialogueChoiceHitbox> DialogueChoiceHitboxes;
+	int32 HoveredDialogueChoiceIndex = INDEX_NONE;
+	bool bWasQuestCursorVisibleLastFrame = false;
 
 	FString StatusToastMessage;
 	double StatusToastExpireTime = 0.0;

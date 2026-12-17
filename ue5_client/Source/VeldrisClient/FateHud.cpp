@@ -3,6 +3,7 @@
 #include "FateHud.h"
 
 #include "Algo/Sort.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Containers/ArrayView.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
@@ -11,6 +12,7 @@
 #include "Engine/World.h"
 #include "ForgeMmoSubsystem.h"
 #include "ForgePlayerCharacter.h"
+#include "ForgeQuestNpcSubsystem.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformTime.h"
@@ -47,6 +49,22 @@ namespace FateHudPalette
 	static const FLinearColor BookSpineShadow(0.62f, 0.54f, 0.41f, 0.85f);
 	static const FLinearColor BookInk(0.14f, 0.10f, 0.06f, 1.0f);
 	static const FLinearColor BookInkMuted(0.36f, 0.26f, 0.16f, 1.0f);
+
+	// Floating WoW Quest Markers, SWTOR Dialogue Wheel & Lv. 1-60 XP Bar tones
+	static const FLinearColor QuestGoldBang(1.00f, 0.85f, 0.16f, 1.00f);
+	static const FLinearColor QuestPurpleBang(0.78f, 0.44f, 1.00f, 1.00f);
+	static const FLinearColor QuestSilverQuestion(0.84f, 0.88f, 0.94f, 1.00f);
+	static const FLinearColor QuestGoldQuestion(1.00f, 0.90f, 0.28f, 1.00f);
+	static const FLinearColor DropShadow(0.02f, 0.02f, 0.03f, 0.92f);
+
+	static const FLinearColor ToneVanguardGold(0.96f, 0.78f, 0.28f, 1.00f);
+	static const FLinearColor ToneTacticalCrimson(0.90f, 0.30f, 0.26f, 1.00f);
+	static const FLinearColor ToneCompassionateEmerald(0.28f, 0.86f, 0.54f, 1.00f);
+
+	static const FLinearColor XpTrackBg(0.06f, 0.04f, 0.10f, 0.92f);
+	static const FLinearColor XpPurpleFill(0.46f, 0.18f, 0.76f, 0.94f);
+	static const FLinearColor XpPurpleSheen(0.70f, 0.42f, 0.98f, 0.52f);
+	static const FLinearColor XpMasterGoldFill(0.86f, 0.66f, 0.20f, 0.95f);
 }
 
 AFateHud::AFateHud()
@@ -76,23 +94,24 @@ void AFateHud::InitializeCachedLabels()
 	bCachedLabelsInitialized = true;
 
 	CachedPlateTitle = TEXT("FATE OF THE FUTURE - World of Veldris");
-	CachedCollapsedControlsLabel = TEXT("[H] Controls | [K] Keys");
+	CachedCollapsedControlsLabel = TEXT("[H] Controls | [K] Keys | [L] Paths");
 
 	CachedHelpLines.Reset();
-	CachedHelpLines.Reserve(5);
-	CachedHelpLines.Add(TEXT("WOW CONTROLS  ([H] Hide | [K] Keybinds)"));
+	CachedHelpLines.Reserve(6);
+	CachedHelpLines.Add(TEXT("WOW CONTROLS  ([H] Hide | [K] Keybinds | [L] 4 Paths)"));
 	CachedHelpLines.Add(TEXT("W/S Move & Backpedal | A/D Turn (Strafe w/ RMB) | Q/E Strafe"));
 	CachedHelpLines.Add(TEXT("LMB Orbit Camera | RMB Steer | LMB+RMB Run | NumLock/MMB Auto-Run"));
 	CachedHelpLines.Add(TEXT("Space Jump | Scroll/V 1st-3rd | 1-6 or Click Cast | F1-F6 Bars"));
+	CachedHelpLines.Add(TEXT("F Interact NPC (or Click !/?) | 1-3 Dialogue | L 4 Lv.1-60 Paths"));
 	CachedHelpLines.Add(TEXT("F7-F11 Perf/Quality/FPS/VSync | B 46 Books ([ / ]  , / .)"));
 
 	CachedKeybindsTitle = TEXT("WORLD OF VELDRIS - WOW KEYBINDS REFERENCE  ([K] Close)");
-	CachedKeybindsLeftHeader = TEXT("MOVEMENT & CAMERA (WOW DEFAULT)");
+	CachedKeybindsLeftHeader = TEXT("MOVEMENT, CAMERA & NPC DIALOGUE");
 	CachedKeybindsRightHeader = TEXT("ACTION BARS, GRAPHICS & ARCHIVE");
-	CachedKeybindsFooter = TEXT("Tip: Hover & Left-Click any Action Bar slot with the MMO cursor or press 1-6 to cast (1.2s GCD).");
+	CachedKeybindsFooter = TEXT("Tip: Press [F] or click any floating Gold ! / Purple ! NPC marker for SWTOR 3-Choice Dialogue; press [L] for all 4 Lv.1-60 Paths.");
 
 	CachedKeybindsLeftLines.Reset();
-	CachedKeybindsLeftLines.Reserve(9);
+	CachedKeybindsLeftLines.Reserve(11);
 	CachedKeybindsLeftLines.Add(TEXT("W / S           : Move Forward / Backpedal"));
 	CachedKeybindsLeftLines.Add(TEXT("A / D           : Turn Left / Right (Strafe w/ RMB)"));
 	CachedKeybindsLeftLines.Add(TEXT("Q / E           : Strafe Left / Right"));
@@ -102,18 +121,22 @@ void AFateHud::InitializeCachedLabels()
 	CachedKeybindsLeftLines.Add(TEXT("NumLock / MMB   : Toggle Auto-Run"));
 	CachedKeybindsLeftLines.Add(TEXT("Space / Shift   : Jump / Sprint"));
 	CachedKeybindsLeftLines.Add(TEXT("Scroll / V      : Smooth Zoom / 1st-3rd Toggle"));
+	CachedKeybindsLeftLines.Add(TEXT("F / Click !/?   : Interact NPC (SWTOR Wheel)"));
+	CachedKeybindsLeftLines.Add(TEXT("1-3 / Esc       : Dialogue Choice / Close Modal"));
 
 	CachedKeybindsRightLines.Reset();
-	CachedKeybindsRightLines.Reserve(9);
+	CachedKeybindsRightLines.Reserve(11);
 	CachedKeybindsRightLines.Add(TEXT("1 - 6 / Click   : Cast Bar 1 Skill (1.2s GCD)"));
 	CachedKeybindsRightLines.Add(TEXT("F1 - F6         : Show 1 to 6 Action Bars"));
 	CachedKeybindsRightLines.Add(TEXT("F7 / F8         : Step Graphics Quality (- / +)"));
 	CachedKeybindsRightLines.Add(TEXT("F9              : Auto-Optimize GPU / TSR / Lumen"));
 	CachedKeybindsRightLines.Add(TEXT("F10             : Cycle FPS Cap (60/120/Uncapped)"));
 	CachedKeybindsRightLines.Add(TEXT("F11             : Toggle VSync ON / OFF"));
+	CachedKeybindsRightLines.Add(TEXT("L               : Toggle 4 Lv. 1-60 Leveling Paths"));
 	CachedKeybindsRightLines.Add(TEXT("B               : Open / Close 46 Lore Books"));
 	CachedKeybindsRightLines.Add(TEXT("[ / ]  &  , / . : Switch Lore Book / Turn Pages"));
 	CachedKeybindsRightLines.Add(TEXT("H / K           : Toggle Controls Strip / Keybinds"));
+	CachedKeybindsRightLines.Add(TEXT("Esc             : Close Dialogue or Active Overlay"));
 
 	for (int32 BarIdx = 0; BarIdx < MaxSkillBars; ++BarIdx)
 	{
@@ -241,6 +264,7 @@ void AFateHud::ToggleLoreBookReader()
 	{
 		EnsureLoreBooksLoaded();
 		bKeybindsOverlayVisible = false;
+		bLevelingPathsOverlayVisible = false;
 	}
 
 	bBookReaderOpen = !bBookReaderOpen;
@@ -319,7 +343,86 @@ void AFateHud::ToggleKeybindsOverlay()
 	if (bKeybindsOverlayVisible)
 	{
 		bBookReaderOpen = false;
+		bLevelingPathsOverlayVisible = false;
 	}
+}
+
+void AFateHud::ToggleLevelingPathsOverlay()
+{
+	bLevelingPathsOverlayVisible = !bLevelingPathsOverlayVisible;
+	if (bLevelingPathsOverlayVisible)
+	{
+		bBookReaderOpen = false;
+		bKeybindsOverlayVisible = false;
+		RefreshQuestAndProgressionCache(false);
+	}
+}
+
+UForgeQuestNpcSubsystem* AFateHud::GetQuestNpcSubsystem() const
+{
+	if (UGameInstance* GameInst = GetGameInstance())
+	{
+		return GameInst->GetSubsystem<UForgeQuestNpcSubsystem>();
+	}
+	return nullptr;
+}
+
+FVector AFateHud::GetPlayerWorldLocation() const
+{
+	if (const APlayerController* PC = GetOwningPlayerController())
+	{
+		if (const APawn* PlayerPawn = PC->GetPawn())
+		{
+			return PlayerPawn->GetActorLocation();
+		}
+	}
+	return FVector::ZeroVector;
+}
+
+bool AFateHud::InteractWithNearestQuestNpc()
+{
+	UForgeQuestNpcSubsystem* QuestSub = GetQuestNpcSubsystem();
+	if (!QuestSub)
+	{
+		return false;
+	}
+
+	FForgeSwtorDialogue OpenedDialogue;
+	if (QuestSub->TryInteractWithNearestNpc(GetPlayerWorldLocation(), OpenedDialogue))
+	{
+		bBookReaderOpen = false;
+		bKeybindsOverlayVisible = false;
+		bLevelingPathsOverlayVisible = false;
+		RefreshQuestAndProgressionCache(false);
+		return true;
+	}
+
+	ShowStatusToast(TEXT("No quest NPC within range -- approach a Gold ! or Purple ! marker."));
+	return false;
+}
+
+bool AFateHud::SelectSwtorDialogueChoice(int32 ChoiceIndex)
+{
+	UForgeQuestNpcSubsystem* QuestSub = GetQuestNpcSubsystem();
+	if (!QuestSub || !QuestSub->IsDialogueOpen())
+	{
+		return false;
+	}
+
+	FString ResultToast;
+	FForgeSwtorDialogue NextDialogue;
+	bool bKeepDialogueOpen = false;
+	const bool bHandled = QuestSub->SelectDialogueChoice(ChoiceIndex, ResultToast, NextDialogue, bKeepDialogueOpen);
+	if (bHandled)
+	{
+		if (!ResultToast.IsEmpty())
+		{
+			ShowStatusToast(ResultToast);
+		}
+		RefreshQuestAndProgressionCache(false);
+		RefreshCachedTelemetry(true);
+	}
+	return bHandled;
 }
 
 bool AFateHud::IsGlobalCooldownActive() const
@@ -482,9 +585,62 @@ void AFateHud::ProcessHudHotkeys()
 		ToggleKeybindsOverlay();
 	}
 
-	// Bar 1 WoW hotkeys 1-6 (disabled while full-screen Lore Book modal is open)
-	if (!bBookReaderOpen)
+	if (PC->WasInputKeyJustPressed(EKeys::L))
 	{
+		ToggleLevelingPathsOverlay();
+	}
+
+	UForgeQuestNpcSubsystem* QuestSub = GetQuestNpcSubsystem();
+	const bool bDialogueOpen = (QuestSub != nullptr && QuestSub->IsDialogueOpen());
+
+	if (PC->WasInputKeyJustPressed(EKeys::Escape))
+	{
+		if (bDialogueOpen && QuestSub)
+		{
+			QuestSub->CloseActiveDialogue();
+		}
+		else if (bLevelingPathsOverlayVisible)
+		{
+			bLevelingPathsOverlayVisible = false;
+		}
+		else if (bKeybindsOverlayVisible)
+		{
+			bKeybindsOverlayVisible = false;
+		}
+		else if (bBookReaderOpen)
+		{
+			bBookReaderOpen = false;
+		}
+	}
+
+	if (!bBookReaderOpen && PC->WasInputKeyJustPressed(EKeys::F))
+	{
+		if (!bDialogueOpen)
+		{
+			InteractWithNearestQuestNpc();
+		}
+	}
+
+	// SWTOR 3-Choice Dialogue Wheel hotkeys 1-3 take priority over Bar 1 skill casts while dialogue is open
+	if (bDialogueOpen && !bBookReaderOpen && QuestSub)
+	{
+		const FForgeSwtorDialogue ActiveDialogue = QuestSub->GetActiveDialogue();
+		if (PC->WasInputKeyJustPressed(EKeys::One) && ActiveDialogue.Choices.IsValidIndex(0))
+		{
+			SelectSwtorDialogueChoice(ActiveDialogue.Choices[0].ChoiceIndex);
+		}
+		else if (PC->WasInputKeyJustPressed(EKeys::Two) && ActiveDialogue.Choices.IsValidIndex(1))
+		{
+			SelectSwtorDialogueChoice(ActiveDialogue.Choices[1].ChoiceIndex);
+		}
+		else if (PC->WasInputKeyJustPressed(EKeys::Three) && ActiveDialogue.Choices.IsValidIndex(2))
+		{
+			SelectSwtorDialogueChoice(ActiveDialogue.Choices[2].ChoiceIndex);
+		}
+	}
+	else if (!bBookReaderOpen)
+	{
+		// Bar 1 WoW hotkeys 1-6 (disabled while Lore Book modal or SWTOR dialogue is open)
 		if (PC->WasInputKeyJustPressed(EKeys::One))
 		{
 			TriggerSkillSlotCast(0, 0);
@@ -658,9 +814,61 @@ void AFateHud::RefreshCachedTelemetry(bool bForce)
 		CameraModeLabel);
 
 	CachedHudStateLine = FString::Printf(
-		TEXT("Skill Bars: %d/6 (F1-F6)  |  Lore Tomes: %d ([B])  |  [K] Keybinds"),
+		TEXT("Bars: %d/6 (F1-F6) | Tomes: %d ([B]) | [F] Talk | [L] 4 Paths | [K] Keys"),
 		VisibleSkillBarCount,
 		LoadedBooks.Num());
+
+	// Throttled 0.25s quest progression & Valenford objective proximity check
+	RefreshQuestAndProgressionCache(!bForce);
+}
+
+void AFateHud::RefreshQuestAndProgressionCache(bool bCheckObjectives)
+{
+	UForgeQuestNpcSubsystem* QuestSub = GetQuestNpcSubsystem();
+	if (!QuestSub)
+	{
+		return;
+	}
+
+	if (bCheckObjectives)
+	{
+		FString ObjectiveToast;
+		if (QuestSub->CompleteActiveObjectiveNearPlayer(GetPlayerWorldLocation(), ObjectiveToast) && !ObjectiveToast.IsEmpty())
+		{
+			ShowStatusToast(ObjectiveToast);
+		}
+	}
+
+	CachedProgression = QuestSub->GetPlayerProgression();
+	CachedLevelingPaths = QuestSub->GetAllLevelingPaths();
+	CachedActiveQuestSummaries = QuestSub->GetActiveQuestSummaries();
+	CachedDominantRoleAffinity = QuestSub->GetDominantRoleAffinity();
+	CachedCompletedQuestCount = QuestSub->GetCompletedQuestCount();
+
+	const int32 SafeNextXp = FMath::Max(1, CachedProgression.NextLevelXp);
+	const int32 XpPercent = (CachedProgression.Level >= 60)
+		? 100
+		: FMath::Clamp(FMath::RoundToInt((static_cast<float>(CachedProgression.CurrentLevelXp) / static_cast<float>(SafeNextXp)) * 100.0f), 0, 100);
+
+	if (CachedProgression.Level >= 60)
+	{
+		CachedXpBarText = FString::Printf(
+			TEXT("Lv. 60 / 60 (MAX)  |  Total XP: %d  |  Valenford Prosperity: %d%%  |  Ethos: %s"),
+			CachedProgression.TotalXp,
+			CachedProgression.ValenfordProsperity,
+			*CachedDominantRoleAffinity);
+	}
+	else
+	{
+		CachedXpBarText = FString::Printf(
+			TEXT("Lv. %d / 60  |  XP: %d / %d (%d%%)  |  Valenford Prosperity: %d%%  |  Ethos: %s"),
+			CachedProgression.Level,
+			CachedProgression.CurrentLevelXp,
+			SafeNextXp,
+			XpPercent,
+			CachedProgression.ValenfordProsperity,
+			*CachedDominantRoleAffinity);
+	}
 }
 
 void AFateHud::UpdateSkillSlotLayout(float ViewW, float ViewH)
@@ -733,7 +941,9 @@ void AFateHud::UpdateSkillSlotLayout(float ViewW, float ViewH)
 void AFateHud::UpdateSkillBarInteraction()
 {
 	APlayerController* PC = GetOwningPlayerController();
-	if (!PC || bBookReaderOpen)
+	const UForgeQuestNpcSubsystem* QuestSub = GetQuestNpcSubsystem();
+	const bool bDialogueOpen = (QuestSub != nullptr && QuestSub->IsDialogueOpen());
+	if (!PC || bBookReaderOpen || bDialogueOpen)
 	{
 		HoveredBarIndex = INDEX_NONE;
 		HoveredSlotIndex = INDEX_NONE;
@@ -789,6 +999,114 @@ void AFateHud::UpdateSkillBarInteraction()
 	bWasCursorVisibleLastFrame = bCursorVisibleNow;
 }
 
+void AFateHud::UpdateQuestHudInteraction()
+{
+	APlayerController* PC = GetOwningPlayerController();
+	UForgeQuestNpcSubsystem* QuestSub = GetQuestNpcSubsystem();
+	if (!PC || !QuestSub || bBookReaderOpen)
+	{
+		HoveredNpcId.Reset();
+		HoveredDialogueChoiceIndex = INDEX_NONE;
+		bWasQuestCursorVisibleLastFrame = PC ? static_cast<bool>(PC->bShowMouseCursor) : false;
+		return;
+	}
+
+	const bool bCursorVisibleNow = static_cast<bool>(PC->bShowMouseCursor);
+	const bool bLeftClickJustPressed = PC->WasInputKeyJustPressed(EKeys::LeftMouseButton);
+	const bool bDialogueOpen = QuestSub->IsDialogueOpen();
+
+	bool bIsCameraDragging = false;
+	if (const AForgePlayerCharacter* ForgeChar = Cast<AForgePlayerCharacter>(PC->GetPawn()))
+	{
+		bIsCameraDragging = ForgeChar->IsMouseCameraDragging();
+	}
+
+	const FString PrevHoveredNpcId = HoveredNpcId;
+	const int32 PrevHoveredDialogueChoice = HoveredDialogueChoiceIndex;
+
+	HoveredNpcId.Reset();
+	HoveredDialogueChoiceIndex = INDEX_NONE;
+
+	float MouseX = 0.0f;
+	float MouseY = 0.0f;
+	const bool bHasMousePos = bCursorVisibleNow && PC->GetMousePosition(MouseX, MouseY);
+
+	if (bDialogueOpen)
+	{
+		if (bHasMousePos)
+		{
+			for (const FDialogueChoiceHitbox& Hitbox : DialogueChoiceHitboxes)
+			{
+				if (Hitbox.HitRect.Contains(MouseX, MouseY))
+				{
+					HoveredDialogueChoiceIndex = Hitbox.ChoiceIndex;
+					break;
+				}
+			}
+		}
+
+		if (bLeftClickJustPressed && !bIsCameraDragging)
+		{
+			if (HoveredDialogueChoiceIndex != INDEX_NONE)
+			{
+				SelectSwtorDialogueChoice(HoveredDialogueChoiceIndex);
+			}
+			else if (bWasQuestCursorVisibleLastFrame && PrevHoveredDialogueChoice != INDEX_NONE)
+			{
+				SelectSwtorDialogueChoice(PrevHoveredDialogueChoice);
+			}
+		}
+	}
+	else if (!bKeybindsOverlayVisible && !bLevelingPathsOverlayVisible && HoveredBarIndex == INDEX_NONE)
+	{
+		const FProjectedNpcBadge* ClickedBadge = nullptr;
+		if (bHasMousePos)
+		{
+			for (const FProjectedNpcBadge& Badge : ProjectedNpcBadges)
+			{
+				if (Badge.HitRect.Contains(MouseX, MouseY))
+				{
+					HoveredNpcId = Badge.NpcId;
+					ClickedBadge = &Badge;
+					break;
+				}
+			}
+		}
+		else if (bWasQuestCursorVisibleLastFrame && bLeftClickJustPressed && !PrevHoveredNpcId.IsEmpty())
+		{
+			for (const FProjectedNpcBadge& Badge : ProjectedNpcBadges)
+			{
+				if (Badge.NpcId == PrevHoveredNpcId)
+				{
+					ClickedBadge = &Badge;
+					break;
+				}
+			}
+		}
+
+		if (bLeftClickJustPressed && !bIsCameraDragging && ClickedBadge != nullptr)
+		{
+			if (ClickedBadge->bIsInRange)
+			{
+				FForgeSwtorDialogue OpenedDialogue;
+				if (QuestSub->TryInteractWithNpcById(ClickedBadge->NpcId, OpenedDialogue))
+				{
+					RefreshQuestAndProgressionCache(false);
+				}
+			}
+			else
+			{
+				ShowStatusToast(FString::Printf(
+					TEXT("Move closer to %s (%.1fm away) to talk ([F] or Click)."),
+					*ClickedBadge->NpcName,
+					ClickedBadge->DistanceMeters));
+			}
+		}
+	}
+
+	bWasQuestCursorVisibleLastFrame = bCursorVisibleNow;
+}
+
 void AFateHud::DrawHUD()
 {
 	Super::DrawHUD();
@@ -832,9 +1150,47 @@ void AFateHud::DrawHUD()
 	UpdateSkillSlotLayout(ViewW, ViewH);
 	UpdateSkillBarInteraction();
 
+	// 1. 3D-Projected Floating WoW ! / ? Quest Markers Above NPCs (behind 2D chrome)
+	if (!bBookReaderOpen)
+	{
+		DrawWorldNpcQuestMarkers(MediumFont, SmallFont, ViewW, ViewH);
+	}
+	else
+	{
+		ProjectedNpcBadges.Reset();
+	}
+
+	// 2. Core MMO HUD Plates, Quest Tracker, Lv. 1-60 XP Bar & Skill Bars
 	DrawTopLeftPlate(MediumFont, SmallFont);
-	DrawHelpOverlay(SmallFont, ViewW);
+
+	float HelpBottomY = 46.0f;
+	DrawHelpOverlay(SmallFont, ViewW, HelpBottomY);
+	DrawActiveQuestTracker(SmallFont, ViewW, HelpBottomY + 10.0f);
+
 	DrawSkillBars(SmallFont, ViewH);
+
+	float XpBarTopY = ViewH - 120.0f;
+	DrawExperienceBar(SmallFont, ViewW, ViewH, XpBarTopY);
+
+	// 3. SWTOR 3-Choice Dialogue Wheel (above XP & Skill Bars when talking to an NPC)
+	DialogueChoiceHitboxes.Reset();
+	if (!bBookReaderOpen)
+	{
+		const UForgeQuestNpcSubsystem* QuestSub = GetQuestNpcSubsystem();
+		if (QuestSub && QuestSub->IsDialogueOpen())
+		{
+			DrawSwtorDialogueWheel(MediumFont, SmallFont, ViewW, ViewH, XpBarTopY - 12.0f);
+		}
+	}
+
+	// Process mouse hover & LMB clicks on NPC quest markers and SWTOR dialogue wheel choices
+	UpdateQuestHudInteraction();
+
+	// 4. Modal Overlays ([L] 4 Lv.1-60 Paths, [K] Keybinds, [B] 46 Lore Books)
+	if (bLevelingPathsOverlayVisible && !bBookReaderOpen)
+	{
+		DrawLevelingPathsOverlay(MediumFont, SmallFont, ViewW, ViewH);
+	}
 
 	if (bKeybindsOverlayVisible && !bBookReaderOpen)
 	{
@@ -847,6 +1203,583 @@ void AFateHud::DrawHUD()
 	}
 
 	DrawStatusToast(MediumFont, ViewW);
+}
+
+void AFateHud::DrawWorldNpcQuestMarkers(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH)
+{
+	ProjectedNpcBadges.Reset();
+
+	const UForgeQuestNpcSubsystem* QuestSub = GetQuestNpcSubsystem();
+	if (!QuestSub || !Canvas)
+	{
+		return;
+	}
+
+	const bool bDialogueOpen = QuestSub->IsDialogueOpen();
+	const FVector PlayerLoc = GetPlayerWorldLocation();
+	const TArray<FForgeQuestNpcInfo> TrackedNpcs = QuestSub->GetTrackedNpcs(PlayerLoc);
+	if (TrackedNpcs.Num() <= 0)
+	{
+		return;
+	}
+
+	bool bHasCameraView = false;
+	FVector CameraLoc = FVector::ZeroVector;
+	FVector CameraForward = FVector::ForwardVector;
+	if (const APlayerController* PC = GetOwningPlayerController())
+	{
+		if (const APlayerCameraManager* CamMgr = PC->PlayerCameraManager)
+		{
+			bHasCameraView = true;
+			CameraLoc = CamMgr->GetCameraLocation();
+			CameraForward = CamMgr->GetCameraRotation().Vector();
+		}
+	}
+
+	const UWorld* World = GetWorld();
+	const double NowSec = World ? World->GetTimeSeconds() : FPlatformTime::Seconds();
+
+	ProjectedNpcBadges.Reserve(TrackedNpcs.Num());
+
+	for (int32 Idx = 0; Idx < TrackedNpcs.Num(); ++Idx)
+	{
+		const FForgeQuestNpcInfo& Npc = TrackedNpcs[Idx];
+		const FVector HeadWorldPos = Npc.WorldLocation + FVector(0.0, 0.0, 225.0);
+
+		if (bHasCameraView)
+		{
+			const FVector ToNpc = HeadWorldPos - CameraLoc;
+			if (FVector::DotProduct(CameraForward, ToNpc) <= 0.0)
+			{
+				continue;
+			}
+		}
+
+		const FVector Projected = Canvas->Project(HeadWorldPos);
+		if (Projected.Z <= 0.0)
+		{
+			continue;
+		}
+
+		const float ScreenX = static_cast<float>(Projected.X);
+		const float ScreenY = static_cast<float>(Projected.Y);
+		if (ScreenX < -160.0f || ScreenX > (ViewW + 160.0f) || ScreenY < -140.0f || ScreenY > (ViewH + 140.0f))
+		{
+			continue;
+		}
+
+		const bool bIsHovered = (!bDialogueOpen && !HoveredNpcId.IsEmpty() && HoveredNpcId == Npc.NpcId);
+		const float BobOffsetY = (Npc.Marker != EForgeQuestMarker::None)
+			? (FMath::Sin(static_cast<float>(NowSec * 3.1) + (static_cast<float>(Idx) * 1.4f)) * 4.0f)
+			: 0.0f;
+
+		// Compute Name & Title Plate dimensions
+		const FString TitleBracketed = FString::Printf(TEXT("<%s>"), *Npc.NpcTitle);
+		float NameW = 0.0f;
+		float NameH = 0.0f;
+		GetTextSize(Npc.NpcName, NameW, NameH, SmallFont, 0.96f);
+
+		float TitleW = 0.0f;
+		float TitleH = 0.0f;
+		GetTextSize(TitleBracketed, TitleW, TitleH, SmallFont, 0.80f);
+
+		const float PlateW = FMath::Max(148.0f, FMath::Max(NameW, TitleW) + 22.0f);
+		const float PlateH = 34.0f;
+		const float PlateX = FMath::FloorToFloat(ScreenX - (PlateW * 0.5f));
+		const float PlateY = FMath::FloorToFloat(ScreenY - PlateH);
+
+		float TopMostY = PlateY;
+		float BottomMostY = PlateY + PlateH;
+
+		// Glowing WoW ! / ? Crest Badge directly above the NPC nameplate
+		if (Npc.Marker != EForgeQuestMarker::None)
+		{
+			FString SymbolText = TEXT("!");
+			FLinearColor SymbolColor = FateHudPalette::QuestGoldBang;
+			FLinearColor HaloColor(0.95f, 0.74f, 0.14f, 0.28f);
+			FLinearColor CrestFill(0.14f, 0.10f, 0.03f, 0.92f);
+
+			switch (Npc.Marker)
+			{
+			case EForgeQuestMarker::AvailableGoldBang:
+				SymbolText = TEXT("!");
+				SymbolColor = FateHudPalette::QuestGoldBang;
+				HaloColor = FLinearColor(0.96f, 0.76f, 0.14f, 0.30f);
+				CrestFill = FLinearColor(0.15f, 0.10f, 0.02f, 0.92f);
+				break;
+			case EForgeQuestMarker::ClassBranchPurpleBang:
+				SymbolText = TEXT("!");
+				SymbolColor = FateHudPalette::QuestPurpleBang;
+				HaloColor = FLinearColor(0.64f, 0.26f, 0.95f, 0.32f);
+				CrestFill = FLinearColor(0.12f, 0.05f, 0.18f, 0.92f);
+				break;
+			case EForgeQuestMarker::InProgressSilverQuestion:
+				SymbolText = TEXT("?");
+				SymbolColor = FateHudPalette::QuestSilverQuestion;
+				HaloColor = FLinearColor(0.64f, 0.70f, 0.80f, 0.24f);
+				CrestFill = FLinearColor(0.08f, 0.10f, 0.14f, 0.90f);
+				break;
+			case EForgeQuestMarker::ReadyToTurnInGoldQuestion:
+				SymbolText = TEXT("?");
+				SymbolColor = FateHudPalette::QuestGoldQuestion;
+				HaloColor = FLinearColor(1.00f, 0.82f, 0.20f, 0.36f);
+				CrestFill = FLinearColor(0.18f, 0.12f, 0.03f, 0.94f);
+				break;
+			default:
+				break;
+			}
+
+			const float CrestW = 36.0f;
+			const float CrestH = 38.0f;
+			const float CrestX = FMath::FloorToFloat(ScreenX - (CrestW * 0.5f));
+			const float CrestY = FMath::FloorToFloat(PlateY - CrestH - 6.0f + BobOffsetY);
+			TopMostY = FMath::Min(TopMostY, CrestY - 4.0f);
+
+			// Soft medieval outer glow halo
+			DrawRect(HaloColor, CrestX - 4.0f, CrestY - 4.0f, CrestW + 8.0f, CrestH + 8.0f);
+
+			const FLinearColor CrestBorder = bIsHovered ? FateHudPalette::HoverGoldBorder : SymbolColor;
+			DrawFramedBox(CrestX, CrestY, CrestW, CrestH, CrestFill, CrestBorder, bIsHovered ? 2.5f : 2.0f);
+
+			const float SymbolScale = 1.75f;
+			float SymW = 0.0f;
+			float SymH = 0.0f;
+			GetTextSize(SymbolText, SymW, SymH, MediumFont, SymbolScale);
+			const float SymX = CrestX + ((CrestW - SymW) * 0.5f);
+			const float SymY = CrestY + ((CrestH - SymH) * 0.5f) - 1.0f;
+
+			// Crisp shadow + luminous ! / ? glyph
+			DrawText(SymbolText, FateHudPalette::DropShadow, SymX + 1.5f, SymY + 1.5f, MediumFont, SymbolScale, false);
+			DrawText(SymbolText, SymbolColor, SymX, SymY, MediumFont, SymbolScale, false);
+		}
+
+		// NPC Medieval Name & Title Plate
+		const FLinearColor PlateBorder = bIsHovered
+			? FateHudPalette::HoverGoldBorder
+			: (Npc.bIsInRange ? FateHudPalette::GoldBorder : FateHudPalette::SubtleBorder);
+		DrawFramedBox(PlateX, PlateY, PlateW, PlateH, FateHudPalette::PanelBg, PlateBorder, bIsHovered ? 2.0f : 1.5f);
+
+		const float NameX = PlateX + ((PlateW - NameW) * 0.5f);
+		DrawText(Npc.NpcName, FateHudPalette::DropShadow, NameX + 1.0f, PlateY + 4.0f, SmallFont, 0.96f, false);
+		DrawText(Npc.NpcName, FateHudPalette::TitleGold, NameX, PlateY + 3.0f, SmallFont, 0.96f, false);
+
+		const float TitleX = PlateX + ((PlateW - TitleW) * 0.5f);
+		DrawText(TitleBracketed, FateHudPalette::ParchmentText, TitleX, PlateY + 19.0f, SmallFont, 0.80f, false);
+
+		// Crisp "[F] or Click to Talk" Prompt Pill when player is within interaction range
+		if (Npc.bIsInRange && !bDialogueOpen)
+		{
+			const FString TalkPrompt = TEXT("[F] or Click to Talk");
+			float PromptW = 0.0f;
+			float PromptH = 0.0f;
+			GetTextSize(TalkPrompt, PromptW, PromptH, SmallFont, 0.88f);
+
+			const float PillW = FMath::Max(PlateW, PromptW + 20.0f);
+			const float PillH = 22.0f;
+			const float PillX = FMath::FloorToFloat(ScreenX - (PillW * 0.5f));
+			const float PillY = PlateY + PlateH + 3.0f;
+			BottomMostY = PillY + PillH;
+
+			const FLinearColor PillFill = bIsHovered
+				? FLinearColor(0.24f, 0.18f, 0.06f, 0.95f)
+				: FLinearColor(0.11f, 0.09f, 0.04f, 0.92f);
+			DrawFramedBox(PillX, PillY, PillW, PillH, PillFill, FateHudPalette::HoverGoldBorder, 1.5f);
+
+			const float PromptX = PillX + ((PillW - PromptW) * 0.5f);
+			DrawText(TalkPrompt, FateHudPalette::TitleGold, PromptX, PillY + 4.0f, SmallFont, 0.88f, false);
+		}
+
+		// Record combined clickable bounding box for LMB NPC interaction
+		FProjectedNpcBadge BadgeRecord;
+		BadgeRecord.NpcId = Npc.NpcId;
+		BadgeRecord.NpcName = Npc.NpcName;
+		BadgeRecord.DistanceMeters = Npc.DistanceToPlayerCm * 0.01f;
+		BadgeRecord.bIsInRange = Npc.bIsInRange;
+		BadgeRecord.HitRect.X = PlateX - 6.0f;
+		BadgeRecord.HitRect.Y = TopMostY;
+		BadgeRecord.HitRect.W = PlateW + 12.0f;
+		BadgeRecord.HitRect.H = FMath::Max(36.0f, BottomMostY - TopMostY);
+		ProjectedNpcBadges.Add(MoveTemp(BadgeRecord));
+	}
+}
+
+void AFateHud::DrawActiveQuestTracker(UFont* SmallFont, float ViewW, float StartY)
+{
+	const float BoxW = 356.0f;
+	const float BoxX = FMath::Max(16.0f, ViewW - BoxW - 16.0f);
+	const float BoxY = StartY;
+
+	const int32 SummaryCount = CachedActiveQuestSummaries.Num();
+	const int32 DisplayRows = FMath::Clamp(SummaryCount, 1, 4);
+	const float RowH = 34.0f;
+	const float HeaderH = 24.0f;
+	const float BoxH = HeaderH + 12.0f + (DisplayRows * RowH);
+
+	DrawFramedBox(BoxX, BoxY, BoxW, BoxH, FateHudPalette::PanelBg, FateHudPalette::SubtleBorder, 1.5f);
+	DrawRect(FLinearColor(0.76f, 0.60f, 0.25f, 0.22f), BoxX + 2.0f, BoxY + 2.0f, BoxW - 4.0f, HeaderH);
+
+	const FString HeaderLabel = FString::Printf(
+		TEXT("ACTIVE QUESTS (%d/4 Done)  |  [L] 4 Paths"),
+		CachedCompletedQuestCount);
+	DrawText(HeaderLabel, FateHudPalette::TitleGold, BoxX + 10.0f, BoxY + 6.0f, SmallFont, 0.88f, false);
+
+	float CursorY = BoxY + HeaderH + 6.0f;
+	if (SummaryCount <= 0)
+	{
+		DrawWrappedText(
+			TEXT("Speak with Valenford NPCs marked with Gold ! or Purple ! ([F] or Click) to begin your Lv. 1-60 journey."),
+			SmallFont,
+			0.84f,
+			FateHudPalette::MutedText,
+			BoxX + 10.0f,
+			CursorY,
+			BoxW - 20.0f,
+			RowH,
+			2.0f);
+		return;
+	}
+
+	for (int32 Idx = 0; Idx < DisplayRows; ++Idx)
+	{
+		const FString& SummaryLine = CachedActiveQuestSummaries[Idx];
+		const bool bReadyToTurnIn = SummaryLine.Contains(TEXT("Gold ?")) || SummaryLine.Contains(TEXT("Turn In")) || SummaryLine.Contains(TEXT("return to"));
+		const FLinearColor AccentCol = bReadyToTurnIn ? FateHudPalette::QuestGoldQuestion : FateHudPalette::QuestSilverQuestion;
+		const FLinearColor TextCol = bReadyToTurnIn ? FateHudPalette::TitleGold : FateHudPalette::ParchmentText;
+
+		DrawRect(AccentCol, BoxX + 8.0f, CursorY + 2.0f, 3.0f, RowH - 8.0f);
+		DrawWrappedText(
+			SummaryLine,
+			SmallFont,
+			0.84f,
+			TextCol,
+			BoxX + 16.0f,
+			CursorY,
+			BoxW - 24.0f,
+			RowH - 2.0f,
+			2.0f);
+		CursorY += RowH;
+	}
+}
+
+void AFateHud::DrawExperienceBar(UFont* SmallFont, float ViewW, float ViewH, float& OutTopY)
+{
+	const FSkillBarGeometry& Geo = CachedSkillBarGeometry;
+	const int32 NumBars = FMath::Clamp(Geo.NumBars, 1, MaxSkillBars);
+	const float TopOfSkillBarsY = ViewH - Geo.BottomMargin - (NumBars * Geo.BarH) - ((NumBars - 1) * Geo.BarGap);
+
+	const float XpBarW = FMath::Max(520.0f, Geo.BarW);
+	const float XpBarH = 22.0f;
+	const float XpBarX = FMath::FloorToFloat((ViewW - XpBarW) * 0.5f);
+	const float XpBarY = TopOfSkillBarsY - 8.0f - XpBarH;
+	OutTopY = XpBarY;
+
+	DrawFramedBox(XpBarX, XpBarY, XpBarW, XpBarH, FateHudPalette::XpTrackBg, FateHudPalette::GoldBorder, 1.5f);
+
+	const float InnerX = XpBarX + 2.0f;
+	const float InnerY = XpBarY + 2.0f;
+	const float InnerW = XpBarW - 4.0f;
+	const float InnerH = XpBarH - 4.0f;
+
+	const float SafeNextXp = static_cast<float>(FMath::Max(1, CachedProgression.NextLevelXp));
+	const float FillRatio = (CachedProgression.Level >= 60)
+		? 1.0f
+		: FMath::Clamp(static_cast<float>(CachedProgression.CurrentLevelXp) / SafeNextXp, 0.0f, 1.0f);
+
+	if (FillRatio > 0.001f)
+	{
+		const float FillW = InnerW * FillRatio;
+		const FLinearColor MainFill = (CachedProgression.Level >= 60)
+			? FateHudPalette::XpMasterGoldFill
+			: FateHudPalette::XpPurpleFill;
+		DrawRect(MainFill, InnerX, InnerY, FillW, InnerH);
+		DrawRect(FateHudPalette::XpPurpleSheen, InnerX, InnerY, FillW, InnerH * 0.38f);
+	}
+
+	// Classic WoW 20-segment XP bar notch dividers
+	constexpr int32 SegmentCount = 20;
+	const FLinearColor TickColor(0.05f, 0.04f, 0.07f, 0.52f);
+	for (int32 Seg = 1; Seg < SegmentCount; ++Seg)
+	{
+		const float TickX = InnerX + (InnerW * (static_cast<float>(Seg) / static_cast<float>(SegmentCount)));
+		DrawRect(TickColor, TickX, InnerY, 1.0f, InnerH);
+	}
+
+	// Centered XP & Valenford Prosperity readout
+	static const FString FallbackXpText(TEXT("Lv. 1 / 60  |  XP: 0 / 500 (0%)  |  Valenford Prosperity: 40%"));
+	const FString& XpText = CachedXpBarText.IsEmpty() ? FallbackXpText : CachedXpBarText;
+
+	float TextW = 0.0f;
+	float TextH = 0.0f;
+	GetTextSize(XpText, TextW, TextH, SmallFont, 0.88f);
+	const float TextX = XpBarX + FMath::Max(8.0f, (XpBarW - TextW) * 0.5f);
+	const float TextY = XpBarY + FMath::Max(2.0f, (XpBarH - TextH) * 0.5f);
+
+	DrawText(XpText, FateHudPalette::DropShadow, TextX + 1.0f, TextY + 1.0f, SmallFont, 0.88f, false);
+	DrawText(XpText, FateHudPalette::ParchmentText, TextX, TextY, SmallFont, 0.88f, false);
+}
+
+void AFateHud::DrawSwtorDialogueWheel(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH, float BottomAnchorY)
+{
+	const UForgeQuestNpcSubsystem* QuestSub = GetQuestNpcSubsystem();
+	if (!QuestSub || !QuestSub->IsDialogueOpen())
+	{
+		return;
+	}
+
+	const FForgeSwtorDialogue ActiveDialogue = QuestSub->GetActiveDialogue();
+
+	const float PanelW = FMath::Clamp(ViewW * 0.64f, 660.0f, 900.0f);
+	const float PanelH = 280.0f;
+	const float PanelX = FMath::FloorToFloat((ViewW - PanelW) * 0.5f);
+	const float PanelY = FMath::Clamp(BottomAnchorY - PanelH, 138.0f, FMath::Max(138.0f, ViewH - PanelH - 100.0f));
+
+	// Dark-obsidian & antique-gold cinematic SWTOR panel
+	DrawFramedBox(PanelX, PanelY, PanelW, PanelH, FLinearColor(0.04f, 0.04f, 0.07f, 0.94f), FateHudPalette::GoldBorder, 2.0f);
+	DrawRect(FLinearColor(0.76f, 0.60f, 0.25f, 0.28f), PanelX + 2.0f, PanelY + 2.0f, PanelW - 4.0f, 32.0f);
+
+	// Header: NPC Name & Title on left, [Esc] Close hint on right
+	const FString SpeakerHeader = FString::Printf(TEXT("%s  --  %s"), *ActiveDialogue.NpcName, *ActiveDialogue.NpcTitle);
+	DrawText(SpeakerHeader, FateHudPalette::TitleGold, PanelX + 16.0f, PanelY + 8.0f, MediumFont, 0.95f, false);
+
+	static const FString CloseHint(TEXT("[Esc] Close"));
+	float RightW = 0.0f;
+	float RightH = 0.0f;
+	GetTextSize(CloseHint, RightW, RightH, SmallFont, 0.88f);
+	DrawText(
+		CloseHint,
+		FateHudPalette::MutedText,
+		PanelX + PanelW - RightW - 14.0f,
+		PanelY + 11.0f,
+		SmallFont,
+		0.88f,
+		false);
+
+	// Active Quest Subtitle & NPC Spoken Dialogue Strip
+	const float SpeechX = PanelX + 14.0f;
+	const float SpeechY = PanelY + 42.0f;
+	const float SpeechW = PanelW - 28.0f;
+	const float SpeechH = 78.0f;
+	DrawFramedBox(SpeechX, SpeechY, SpeechW, SpeechH, FLinearColor(0.07f, 0.06f, 0.09f, 0.90f), FateHudPalette::SubtleBorder, 1.0f);
+	DrawText(
+		FString::Printf(TEXT("Quest: %s"), *ActiveDialogue.QuestTitle),
+		FateHudPalette::TitleGold,
+		SpeechX + 12.0f,
+		SpeechY + 6.0f,
+		SmallFont,
+		0.88f,
+		false);
+	DrawWrappedText(
+		ActiveDialogue.NpcSpokenLine,
+		SmallFont,
+		0.94f,
+		FateHudPalette::ParchmentText,
+		SpeechX + 12.0f,
+		SpeechY + 24.0f,
+		SpeechW - 24.0f,
+		SpeechH - 28.0f,
+		3.0f);
+
+	// SWTOR Wheel Hub Emblem (left side) + 3 Clickable Choice Wedges (right side)
+	const float WheelAreaY = SpeechY + SpeechH + 10.0f;
+	const float HubW = 144.0f;
+	const float HubH = 114.0f;
+	const float HubX = PanelX + 14.0f;
+
+	DrawFramedBox(HubX, WheelAreaY, HubW, HubH, FLinearColor(0.06f, 0.05f, 0.08f, 0.94f), FateHudPalette::GoldBorder, 1.5f);
+	DrawRect(FLinearColor(0.76f, 0.60f, 0.25f, 0.18f), HubX + 2.0f, WheelAreaY + 2.0f, HubW - 4.0f, 22.0f);
+	DrawText(TEXT("DIALOGUE WHEEL"), FateHudPalette::TitleGold, HubX + 14.0f, WheelAreaY + 6.0f, SmallFont, 0.82f, false);
+
+	DrawText(FString::Printf(TEXT("Vanguard/Tank: %d"), CachedProgression.TankAffinity), FateHudPalette::ToneVanguardGold, HubX + 10.0f, WheelAreaY + 32.0f, SmallFont, 0.82f, false);
+	DrawText(FString::Printf(TEXT("Tactical/DPS : %d"), CachedProgression.DpsAffinity), FateHudPalette::ToneTacticalCrimson, HubX + 10.0f, WheelAreaY + 52.0f, SmallFont, 0.82f, false);
+	DrawText(FString::Printf(TEXT("Arcane/Heals : %d"), CachedProgression.HealsAffinity), FateHudPalette::ToneCompassionateEmerald, HubX + 10.0f, WheelAreaY + 72.0f, SmallFont, 0.82f, false);
+	DrawText(TEXT("Keys [1][2][3] / Click"), FateHudPalette::MutedText, HubX + 10.0f, WheelAreaY + 94.0f, SmallFont, 0.78f, false);
+
+	const float ChoiceStartX = HubX + HubW + 14.0f;
+	const float ChoiceW = (PanelX + PanelW - 14.0f) - ChoiceStartX;
+	const float ChoiceH = 34.0f;
+	const float ChoiceGap = 6.0f;
+
+	FString HoveredReplyPreview;
+	const int32 ChoiceCount = FMath::Min(ActiveDialogue.Choices.Num(), 3);
+	DialogueChoiceHitboxes.Reserve(ChoiceCount);
+
+	for (int32 Idx = 0; Idx < ChoiceCount; ++Idx)
+	{
+		const FForgeDialogueChoice& Choice = ActiveDialogue.Choices[Idx];
+		const float ChoiceY = WheelAreaY + (Idx * (ChoiceH + ChoiceGap));
+		const bool bIsHovered = (HoveredDialogueChoiceIndex == Choice.ChoiceIndex);
+		const FLinearColor ToneCol = GetDialogueToneColor(Choice.Tone);
+		const FString ToneTag = GetDialogueToneTag(Choice.Tone, Choice.RoleHint);
+
+		// Connecting spoke line from Wheel Hub to Choice Wedge
+		DrawRect(bIsHovered ? FateHudPalette::HoverGoldBorder : ToneCol, HubX + HubW, ChoiceY + (ChoiceH * 0.5f) - 1.0f, 14.0f, 2.0f);
+
+		const FLinearColor FillCol = bIsHovered
+			? FLinearColor(ToneCol.R * 0.24f, ToneCol.G * 0.24f, ToneCol.B * 0.24f, 0.96f)
+			: FLinearColor(0.08f, 0.08f, 0.12f, 0.94f);
+		const FLinearColor BorderCol = bIsHovered ? FateHudPalette::HoverGoldBorder : ToneCol;
+		DrawFramedBox(ChoiceStartX, ChoiceY, ChoiceW, ChoiceH, FillCol, BorderCol, bIsHovered ? 2.2f : 1.5f);
+
+		// Left colored tone crest stripe + [1]/[2]/[3] key badge
+		DrawRect(ToneCol, ChoiceStartX + 2.0f, ChoiceY + 2.0f, 6.0f, ChoiceH - 4.0f);
+		const FString KeyTag = FString::Printf(TEXT("[%d]"), Idx + 1);
+		DrawText(KeyTag, ToneCol, ChoiceStartX + 14.0f, ChoiceY + 9.0f, SmallFont, 0.94f, false);
+
+		// Wheel label
+		DrawText(Choice.WheelLabel, bIsHovered ? FateHudPalette::TitleGold : FateHudPalette::ParchmentText, ChoiceStartX + 46.0f, ChoiceY + 9.0f, SmallFont, 0.92f, false);
+
+		// Right-aligned SWTOR Tone & Role tag ([Vanguard / Tank], [Tactical / DPS], [Compassionate / Heals])
+		float TagW = 0.0f;
+		float TagH = 0.0f;
+		GetTextSize(ToneTag, TagW, TagH, SmallFont, 0.84f);
+		DrawText(ToneTag, ToneCol, ChoiceStartX + ChoiceW - TagW - 10.0f, ChoiceY + 10.0f, SmallFont, 0.84f, false);
+
+		if (bIsHovered && !Choice.SpokenReply.IsEmpty())
+		{
+			HoveredReplyPreview = FString::Printf(TEXT("You say: \"%s\""), *Choice.SpokenReply);
+		}
+
+		FDialogueChoiceHitbox Hitbox;
+		Hitbox.ChoiceIndex = Choice.ChoiceIndex;
+		Hitbox.HitRect.X = ChoiceStartX;
+		Hitbox.HitRect.Y = ChoiceY;
+		Hitbox.HitRect.W = ChoiceW;
+		Hitbox.HitRect.H = ChoiceH;
+		DialogueChoiceHitboxes.Add(Hitbox);
+	}
+
+	// Bottom spoken-reply preview / instruction strip
+	const float FooterY = PanelY + PanelH - 26.0f;
+	DrawRect(FateHudPalette::TelemetryStripBg, PanelX + 4.0f, FooterY - 2.0f, PanelW - 8.0f, 24.0f);
+	static const FString DefaultFooterText(TEXT("Hover a wedge to preview your spoken line, or press [1] / [2] / [3] or Left-Click to answer."));
+	const FString& FooterText = HoveredReplyPreview.IsEmpty() ? DefaultFooterText : HoveredReplyPreview;
+	DrawText(FooterText, FateHudPalette::MutedText, PanelX + 16.0f, FooterY + 4.0f, SmallFont, 0.84f, false);
+}
+
+void AFateHud::DrawLevelingPathsOverlay(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH)
+{
+	const float PanelW = FMath::Clamp(ViewW * 0.72f, 680.0f, 920.0f);
+	const float PanelH = 422.0f;
+	const float PanelX = FMath::FloorToFloat((ViewW - PanelW) * 0.5f);
+	const float PanelY = FMath::Clamp(FMath::FloorToFloat((ViewH - PanelH) * 0.40f), 120.0f, FMath::Max(120.0f, ViewH - PanelH - 110.0f));
+
+	DrawFramedBox(PanelX, PanelY, PanelW, PanelH, FLinearColor(0.04f, 0.04f, 0.07f, 0.95f), FateHudPalette::GoldBorder, 2.0f);
+	DrawRect(FLinearColor(0.76f, 0.60f, 0.25f, 0.28f), PanelX + 2.0f, PanelY + 2.0f, PanelW - 4.0f, 32.0f);
+
+	DrawText(
+		TEXT("WORLD OF VELDRIS - 4 COMPLETE LEVEL 1-60 LEVELING PATHS  ([L] or [Esc] Close)"),
+		FateHudPalette::TitleGold,
+		PanelX + 16.0f,
+		PanelY + 8.0f,
+		MediumFont,
+		0.95f,
+		false);
+
+	DrawText(
+		TEXT("Every path can carry your hero all the way from Level 1 to Level 60 -- solo, grouped, or mixed freely with zero pay-to-win."),
+		FateHudPalette::ParchmentText,
+		PanelX + 16.0f,
+		PanelY + 40.0f,
+		SmallFont,
+		0.88f,
+		false);
+
+	// Use cached paths from UForgeQuestNpcSubsystem (with clean fallback if subsystem is unavailable)
+	TArray<FForgeLevelingPathInfo> DisplayPaths = CachedLevelingPaths;
+	if (DisplayPaths.Num() == 0)
+	{
+		DisplayPaths.Reserve(4);
+		FForgeLevelingPathInfo P1;
+		P1.PathKind = EForgeLevelingPath::LivingTownCampaign;
+		P1.PathName = TEXT("Living Towns & SWTOR Campaigns");
+		P1.LevelRangeSummary = TEXT("Lv. 1-60 | Story & Settlement Restoration");
+		P1.AreasAndActivities = TEXT("Valenford Safe-Zone Plaza, Old River Bridge, Highspire Petitions, SWTOR Choice Chains & Town Prosperity");
+		DisplayPaths.Add(P1);
+
+		FForgeLevelingPathInfo P2;
+		P2.PathKind = EForgeLevelingPath::WildernessGrindAndDungeons;
+		P2.PathName = TEXT("Wilderness Hunts & Dungeons");
+		P2.LevelRangeSummary = TEXT("Lv. 1-60 | Open-World Combat, Delving & 46 Lore Books");
+		P2.AreasAndActivities = TEXT("Highspire Frontier, Ancient Ruins, 5-Player Dungeons, World Bosses & 46 Collectible 10+ Page Lore Tomes");
+		DisplayPaths.Add(P2);
+
+		FForgeLevelingPathInfo P3;
+		P3.PathKind = EForgeLevelingPath::ArtisanTradeFrontier;
+		P3.PathName = TEXT("Artisan, Miner, Lumberjack & Merchant Frontier");
+		P3.LevelRangeSummary = TEXT("Lv. 1-60 | Mining, Blacksmithing, Lumberjacking & Trade");
+		P3.AreasAndActivities = TEXT("Ironhollow Ore Outcrop, Scots Pine Lumberjack Forest, Master Forge Contracts & Guild Supply Caravans");
+		DisplayPaths.Add(P3);
+
+		FForgeLevelingPathInfo P4;
+		P4.PathKind = EForgeLevelingPath::ContestedPvpAndTavern;
+		P4.PathName = TEXT("Border PvP, Sieges & Ranked Tavern Mini-Games");
+		P4.LevelRangeSummary = TEXT("Lv. 1-60 | 5000-Start ELO Mini-Games, Sieges & Olympiad");
+		P4.AreasAndActivities = TEXT("Gilded Stag Tavern 5000-Start ELO Matches, Highspire Border Skirmishes, Rating-Unlocked Skins & Olympiad Arena");
+		DisplayPaths.Add(P4);
+	}
+
+	const int32 TotalPathXp = FMath::Max(1, CachedProgression.TotalXp);
+	const float CardGap = 10.0f;
+	const float CardStartY = PanelY + 64.0f;
+	const float CardW = PanelW - 32.0f;
+	const float CardH = 74.0f;
+
+	for (int32 Idx = 0; Idx < FMath::Min(DisplayPaths.Num(), 4); ++Idx)
+	{
+		const FForgeLevelingPathInfo& Path = DisplayPaths[Idx];
+		const float CardX = PanelX + 16.0f;
+		const float CardY = CardStartY + (Idx * (CardH + CardGap));
+		const FLinearColor Accent = GetLevelingPathAccentColor(Path.PathKind);
+
+		DrawFramedBox(CardX, CardY, CardW, CardH, FLinearColor(0.07f, 0.07f, 0.11f, 0.94f), Accent, 1.5f);
+		DrawRect(Accent, CardX + 2.0f, CardY + 2.0f, 6.0f, CardH - 4.0f);
+
+		const FString TitleLine = FString::Printf(TEXT("%d. %s   --   %s"), Idx + 1, *Path.PathName, *Path.LevelRangeSummary);
+		DrawText(TitleLine, FateHudPalette::TitleGold, CardX + 16.0f, CardY + 7.0f, SmallFont, 0.94f, false);
+
+		const FString XpEarnedStr = FString::Printf(TEXT("XP Earned: %d"), Path.XpEarnedOnPath);
+		float XpW = 0.0f;
+		float XpH = 0.0f;
+		GetTextSize(XpEarnedStr, XpW, XpH, SmallFont, 0.90f);
+		DrawText(XpEarnedStr, Accent, CardX + CardW - XpW - 14.0f, CardY + 8.0f, SmallFont, 0.90f, false);
+
+		// Mini progress fill bar showing share of earned XP along this path
+		const float MiniBarX = CardX + 16.0f;
+		const float MiniBarY = CardY + 27.0f;
+		const float MiniBarW = CardW - 30.0f;
+		const float MiniBarH = 6.0f;
+		DrawRect(FateHudPalette::XpTrackBg, MiniBarX, MiniBarY, MiniBarW, MiniBarH);
+		if (Path.XpEarnedOnPath > 0)
+		{
+			const float ShareRatio = FMath::Clamp(static_cast<float>(Path.XpEarnedOnPath) / static_cast<float>(TotalPathXp), 0.04f, 1.0f);
+			DrawRect(Accent, MiniBarX, MiniBarY, MiniBarW * ShareRatio, MiniBarH);
+		}
+
+		DrawWrappedText(
+			Path.AreasAndActivities,
+			SmallFont,
+			0.86f,
+			FateHudPalette::ParchmentText,
+			CardX + 16.0f,
+			CardY + 38.0f,
+			CardW - 30.0f,
+			32.0f,
+			2.0f);
+	}
+
+	// Footer summary strip
+	const float FooterY = PanelY + PanelH - 30.0f;
+	DrawRect(FateHudPalette::TelemetryStripBg, PanelX + 4.0f, FooterY - 2.0f, PanelW - 8.0f, 28.0f);
+	const FString FooterSummary = FString::Printf(
+		TEXT("Hero Level: %d/60  |  Total XP: %d  |  Valenford Prosperity: %d%%  |  SWTOR Ethos: %s (Tank %d / DPS %d / Heals %d)"),
+		CachedProgression.Level,
+		CachedProgression.TotalXp,
+		CachedProgression.ValenfordProsperity,
+		*CachedDominantRoleAffinity,
+		CachedProgression.TankAffinity,
+		CachedProgression.DpsAffinity,
+		CachedProgression.HealsAffinity);
+	DrawText(FooterSummary, FateHudPalette::TitleGold, PanelX + 16.0f, FooterY + 5.0f, SmallFont, 0.88f, false);
 }
 
 void AFateHud::DrawTopLeftPlate(UFont* MediumFont, UFont* SmallFont)
@@ -905,21 +1838,22 @@ void AFateHud::DrawTopLeftPlate(UFont* MediumFont, UFont* SmallFont)
 	DrawText(CachedHudStateLine, FateHudPalette::MutedText, PlateX + 12.0f, PlateY + 93.0f, SmallFont, 0.92f, false);
 }
 
-void AFateHud::DrawHelpOverlay(UFont* SmallFont, float ViewW)
+void AFateHud::DrawHelpOverlay(UFont* SmallFont, float ViewW, float& OutBottomY)
 {
 	if (!bHelpOverlayVisible)
 	{
-		const float PillW = 162.0f;
+		const float PillW = 242.0f;
 		const float PillH = 26.0f;
 		const float PillX = FMath::Max(16.0f, ViewW - PillW - 16.0f);
 		const float PillY = 16.0f;
 		DrawFramedBox(PillX, PillY, PillW, PillH, FateHudPalette::PanelBg, FateHudPalette::SubtleBorder, 1.5f);
-		DrawText(CachedCollapsedControlsLabel, FateHudPalette::MutedText, PillX + 10.0f, PillY + 6.0f, SmallFont, 0.92f, false);
+		DrawText(CachedCollapsedControlsLabel, FateHudPalette::MutedText, PillX + 10.0f, PillY + 6.0f, SmallFont, 0.90f, false);
+		OutBottomY = PillY + PillH;
 		return;
 	}
 
 	const int32 LineCount = CachedHelpLines.Num();
-	const float BoxW = 456.0f;
+	const float BoxW = 472.0f;
 	const float LineH = 17.0f;
 	const float BoxH = 18.0f + (LineCount * LineH);
 	const float BoxX = FMath::Max(16.0f, ViewW - BoxW - 16.0f);
@@ -934,12 +1868,14 @@ void AFateHud::DrawHelpOverlay(UFont* SmallFont, float ViewW)
 		const float LineScale = (Idx == 0) ? 0.92f : 0.88f;
 		DrawText(CachedHelpLines[Idx], LineColor, BoxX + 10.0f, BoxY + 6.0f + (Idx * LineH), SmallFont, LineScale, false);
 	}
+
+	OutBottomY = BoxY + BoxH;
 }
 
 void AFateHud::DrawKeybindsOverlay(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH)
 {
-	const float PanelW = FMath::Clamp(ViewW * 0.66f, 620.0f, 780.0f);
-	const float PanelH = 286.0f;
+	const float PanelW = FMath::Clamp(ViewW * 0.68f, 640.0f, 820.0f);
+	const float PanelH = 326.0f;
 	const float PanelX = FMath::FloorToFloat((ViewW - PanelW) * 0.5f);
 	const float PanelY = FMath::Clamp(FMath::FloorToFloat((ViewH - PanelH) * 0.36f), 140.0f, FMath::Max(140.0f, ViewH - PanelH - 120.0f));
 
@@ -1291,7 +2227,7 @@ void AFateHud::DrawStatusToast(UFont* MediumFont, float ViewW)
 	const float ToastW = TextW + 32.0f;
 	const float ToastH = TextH + 16.0f;
 	const float ToastX = FMath::FloorToFloat((ViewW - ToastW) * 0.5f);
-	const bool bOverlapsTopPlates = (ToastX < 528.0f) || (bHelpOverlayVisible && ((ToastX + ToastW) > (ViewW - 480.0f)));
+	const bool bOverlapsTopPlates = (ToastX < 528.0f) || (bHelpOverlayVisible && ((ToastX + ToastW) > (ViewW - 496.0f)));
 	const float ToastY = bOverlapsTopPlates ? 142.0f : 20.0f;
 
 	FLinearColor Fill = FateHudPalette::PanelBg;
@@ -1557,5 +2493,55 @@ FLinearColor AFateHud::GetSkillBarAccentColor(int32 BarIndex)
 	case 5:
 	default:
 		return FLinearColor(0.62f, 0.36f, 0.78f, 0.90f); // Utility Amethyst
+	}
+}
+
+FLinearColor AFateHud::GetDialogueToneColor(EForgeDialogueTone Tone)
+{
+	switch (Tone)
+	{
+	case EForgeDialogueTone::VanguardNoble:
+		return FateHudPalette::ToneVanguardGold;
+	case EForgeDialogueTone::BoldTactical:
+		return FateHudPalette::ToneTacticalCrimson;
+	case EForgeDialogueTone::CompassionateArcane:
+	default:
+		return FateHudPalette::ToneCompassionateEmerald;
+	}
+}
+
+FString AFateHud::GetDialogueToneTag(EForgeDialogueTone Tone, const FString& RoleHint)
+{
+	switch (Tone)
+	{
+	case EForgeDialogueTone::VanguardNoble:
+		return (RoleHint.IsEmpty() || RoleHint.Equals(TEXT("[Tank]"), ESearchCase::IgnoreCase))
+			? TEXT("[Vanguard / Tank]")
+			: FString::Printf(TEXT("[Vanguard] %s"), *RoleHint);
+	case EForgeDialogueTone::BoldTactical:
+		return (RoleHint.IsEmpty() || RoleHint.Equals(TEXT("[DPS]"), ESearchCase::IgnoreCase))
+			? TEXT("[Tactical / DPS]")
+			: FString::Printf(TEXT("[Tactical] %s"), *RoleHint);
+	case EForgeDialogueTone::CompassionateArcane:
+	default:
+		return (RoleHint.IsEmpty() || RoleHint.Equals(TEXT("[Heals]"), ESearchCase::IgnoreCase))
+			? TEXT("[Compassionate / Heals]")
+			: FString::Printf(TEXT("[Compassionate] %s"), *RoleHint);
+	}
+}
+
+FLinearColor AFateHud::GetLevelingPathAccentColor(EForgeLevelingPath PathKind)
+{
+	switch (PathKind)
+	{
+	case EForgeLevelingPath::LivingTownCampaign:
+		return FLinearColor(0.95f, 0.78f, 0.30f, 0.96f); // Royal Gold
+	case EForgeLevelingPath::WildernessGrindAndDungeons:
+		return FLinearColor(0.32f, 0.60f, 0.96f, 0.96f); // Arcane Sapphire
+	case EForgeLevelingPath::ArtisanTradeFrontier:
+		return FLinearColor(0.90f, 0.56f, 0.20f, 0.96f); // Forge Amber
+	case EForgeLevelingPath::ContestedPvpAndTavern:
+	default:
+		return FLinearColor(0.86f, 0.28f, 0.30f, 0.96f); // Skirmish Crimson
 	}
 }
