@@ -4,6 +4,7 @@
 #include "ForgeBridgeModule.h"
 #include "ForgeMmoSubsystem.h"
 
+#include "Animation/AnimInstance.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InputComponent.h"
@@ -140,14 +141,17 @@ void AForgePlayerCharacter::ConfigureLocalPlayerInputMode()
 
 void AForgePlayerCharacter::TryAssignFallbackSkeletalMesh()
 {
-	USkeletalMeshComponent* CharacterMesh = GetMesh();
-	if (!CharacterMesh || CharacterMesh->GetSkeletalMeshAsset() != nullptr)
+	USkeletalMeshComponent* MeshComp = GetMesh();
+	if (!MeshComp || MeshComp->GetSkeletalMeshAsset() != nullptr)
 	{
 		return;
 	}
 
-	// Safe optional lookup: only attempts to load an asset if its package actually exists on disk.
+	// Safe optional lookup: prioritizes verified AAA rigged Paragon Kallari character first,
+	// then falls back to MetaHuman / UE5 Manny / Quinn assets if present on disk.
 	static const TCHAR* CandidateMeshPaths[] = {
+		TEXT("/Game/ParagonKallari/Characters/Heroes/Kallari/Meshes/Kallari.Kallari"),
+		TEXT("/Game/ParagonKallari/Characters/Heroes/Kallari/Skins/DeathLotus/Meshes/Kallari_DeathLotus.Kallari_DeathLotus"),
 		TEXT("/Game/MetaHumans/Player/Body/SKM_PlayerBody.SKM_PlayerBody"),
 		TEXT("/Game/MetaHumans/Hero/Body/SKM_HeroBody.SKM_HeroBody"),
 		TEXT("/Game/MetaHumans/Common/Female/Medium/NormalWeight/Body/f_med_nrw_body.f_med_nrw_body"),
@@ -170,7 +174,27 @@ void AForgePlayerCharacter::TryAssignFallbackSkeletalMesh()
 
 		if (USkeletalMesh* LoadedMesh = LoadObject<USkeletalMesh>(nullptr, *CandidatePath.ToString()))
 		{
-			CharacterMesh->SetSkeletalMeshAsset(LoadedMesh);
+			MeshComp->SetSkeletalMeshAsset(LoadedMesh);
+			MeshComp->SetRelativeLocation(FVector(0.0f, 0.0f, -88.0f));
+			MeshComp->SetRelativeRotation(FRotator(0.0f, -90.0f, 0.0f));
+
+			if (LongPackageName.StartsWith(TEXT("/Game/ParagonKallari/")))
+			{
+				const FString KallariAnimPackage(TEXT("/Game/ParagonKallari/Characters/Heroes/Kallari/Kallari_AnimBlueprint"));
+				if (FPackageName::DoesPackageExist(KallariAnimPackage))
+				{
+					if (UClass* AnimBPClass = LoadClass<UAnimInstance>(
+						nullptr,
+						TEXT("/Game/ParagonKallari/Characters/Heroes/Kallari/Kallari_AnimBlueprint.Kallari_AnimBlueprint_C")))
+					{
+						MeshComp->SetAnimationMode(EAnimationMode::AnimationBlueprint);
+						MeshComp->SetAnimInstanceClass(AnimBPClass);
+						UE_LOG(LogForgeBridge, Log, TEXT("Assigned Kallari AnimBlueprint: %s"), *AnimBPClass->GetPathName());
+					}
+				}
+			}
+
+			ApplyFirstPersonVisibility(bIsFirstPerson);
 			UE_LOG(LogForgeBridge, Log, TEXT("Assigned fallback player skeletal mesh: %s"), *CandidatePath.ToString());
 			return;
 		}
@@ -475,24 +499,24 @@ void AForgePlayerCharacter::StopSprinting()
 
 void AForgePlayerCharacter::ApplyFirstPersonVisibility(bool bHideHead)
 {
-	const bool bShouldHide = bHideHead && bHideHeadInFirstPerson;
+	const bool bHideInFirstPerson = bHideHead && bHideHeadInFirstPerson;
 
 	if (MetaHumanFaceMesh)
 	{
-		MetaHumanFaceMesh->SetOwnerNoSee(bShouldHide);
+		MetaHumanFaceMesh->SetOwnerNoSee(bHideInFirstPerson);
 	}
 	if (MetaHumanHairMesh)
 	{
-		MetaHumanHairMesh->SetOwnerNoSee(bShouldHide);
+		MetaHumanHairMesh->SetOwnerNoSee(bHideInFirstPerson);
 	}
 
 	// If no dedicated MetaHuman face/hair components are bound, hide the single-piece base mesh
-	// in First-Person so the camera does not clip inside the character head.
+	// in First-Person so 3rd-person shows the full AAA hero and 1st-person is completely unobstructed.
 	if (!MetaHumanFaceMesh && !MetaHumanHairMesh)
 	{
-		if (USkeletalMeshComponent* CharacterMesh = GetMesh())
+		if (USkeletalMeshComponent* MeshComp = GetMesh())
 		{
-			CharacterMesh->SetOwnerNoSee(bShouldHide);
+			MeshComp->SetOwnerNoSee(bHideInFirstPerson);
 		}
 	}
 }

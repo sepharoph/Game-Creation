@@ -23,6 +23,17 @@
 /ue5_client/*.sln
 /ue5_client/.vs/
 
+# Large third-party Epic Fab asset packs (keep Content/Maps/ and Scripts/ tracked)
+/ue5_client/Content/KiteDemo/
+/ue5_client/Content/ParagonKallari/
+/ue5_client/Content/ParagonProps/
+/ue5_client/Content/Materials_TreeBark/
+/ue5_client/Content/SampleMap/
+/ue5_client/Content/Lighting/
+/ue5_client/Content/__ExternalActors__/
+/ue5_client/Content/__ExternalObjects__/
+/ue5_client/Content/Maps/Valenford.umap
+
 # OS & Editor clutter
 .DS_Store
 Thumbs.db
