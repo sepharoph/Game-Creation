@@ -38,9 +38,19 @@ except ImportError:
 # =============================================================================
 
 GAME_TITLE = "Fate of the Future (World of Veldris)"
-TEMPLATE_MAP_PATH = "/Engine/Maps/Templates/OpenWorld"
+TEMPLATE_MAP_PATH = "/Engine/Maps/Templates/TimeOfDay_Default"
 TARGET_MAP_DIR = "/Game/Maps"
 TARGET_MAP_PATH = "/Game/Maps/Valenford"
+
+SOLID_CUBE_MESH = "/Engine/BasicShapes/Cube.Cube"
+TERRAIN_GROUND_MATERIALS = (
+    "/Game/ParagonProps/Agora/Rocks/Materials/M_GroundRevealRock01_Photo.M_GroundRevealRock01_Photo",
+    "/Game/KiteDemo/Environments/Rocks/GroundRevealRock001/MI_GroundRevealRock001a.MI_GroundRevealRock001a",
+)
+ROYAL_ROAD_MATERIALS = (
+    "/Game/ParagonProps/Monolith/Ruins/Materials/MI_Ruins_DecoFloor.MI_Ruins_DecoFloor",
+    "/Game/ParagonProps/Monolith/Dusk/Materials/MI_Generic_BigFloor.MI_Generic_BigFloor",
+)
 
 DETERMINISTIC_SEED = 4120  # Era of Lord Vaelor's First Oath
 LEVEL_TAG = "VeldrisValenford"
@@ -1576,6 +1586,129 @@ def _spawn_actor_from_spec(
     return True
 
 
+def _load_first_material(unreal_mod: Any, paths: Sequence[str]) -> Any:
+    for mat_path in paths:
+        try:
+            mat = unreal_mod.EditorAssetLibrary.load_asset(mat_path)
+            if mat is not None:
+                return mat
+        except Exception:
+            continue
+    return None
+
+
+def _spawn_solid_valley_terrain_and_road(
+    unreal_mod: Any,
+    actor_sub: Any,
+    ground_z: float = 0.0,
+) -> int:
+    """Spawn a rock-solid 270m x 270m tiled BlockAll terrain floor + Royal Stone Road.
+
+    Uses 200 cm thick Cube slabs whose top walking surface sits cleanly at `ground_z` (0.0)
+    so ACharacter capsules can never tunnel or fall through thin air.
+    """
+    # Remove any small default template floor mesh to prevent Z-fighting
+    for actor in list(actor_sub.get_all_level_actors()):
+        try:
+            label = actor.get_actor_label()
+            if label in ("Floor", "SM_Template_Map_Floor", "StaticMeshActor_Floor"):
+                actor_sub.destroy_actor(actor)
+        except Exception:
+            pass
+
+    cube_mesh = unreal_mod.EditorAssetLibrary.load_asset(SOLID_CUBE_MESH)
+    if cube_mesh is None:
+        raise RuntimeError(f"Could not load solid ground mesh: {SOLID_CUBE_MESH}")
+
+    ground_mat = _load_first_material(unreal_mod, TERRAIN_GROUND_MATERIALS)
+    road_mat = _load_first_material(unreal_mod, ROYAL_ROAD_MATERIALS)
+    spawned_tiles = 0
+
+    def _place_slab(
+        label: str,
+        x: float,
+        y: float,
+        top_z: float,
+        sx: float,
+        sy: float,
+        sz: float,
+        mat: Any,
+        folder: str,
+    ) -> None:
+        nonlocal spawned_tiles
+        # Engine BasicShapes/Cube is 100cm tall centered at origin -> center Z = top_z - (sz * 50)
+        center_z = top_z - (sz * 50.0)
+        actor = actor_sub.spawn_actor_from_class(
+            unreal_mod.StaticMeshActor,
+            unreal_mod.Vector(x, y, center_z),
+            unreal_mod.Rotator(roll=0.0, pitch=0.0, yaw=0.0),
+        )
+        if actor is None:
+            return
+        smc = actor.get_editor_property("static_mesh_component")
+        if smc is not None:
+            smc.set_static_mesh(cube_mesh)
+            if mat is not None:
+                smc.set_material(0, mat)
+            if hasattr(smc, "set_collision_profile_name"):
+                smc.set_collision_profile_name("BlockAll")
+        actor.set_actor_scale3d(unreal_mod.Vector(sx, sy, sz))
+        actor.set_actor_label(label)
+        actor.set_folder_path(folder)
+        spawned_tiles += 1
+
+    # 9x9 tiled 30m x 30m valley terrain slabs covering X=[-13500..+13500], Y=[-13500..+13500]
+    tile_step = 3000.0
+    for ix in range(-4, 5):
+        for iy in range(-4, 5):
+            _place_slab(
+                f"Valenford_TerrainTile_{ix + 4}_{iy + 4}",
+                ix * tile_step,
+                iy * tile_step,
+                ground_z,
+                30.0,
+                30.0,
+                2.0,
+                ground_mat,
+                "Veldris/Valenford/Terrain",
+            )
+
+    # Sunlit Royal Stone Road from PlayerStart (-2800) through Valenford Plaza to Highspire Gate (+7400)
+    for idx, rx in enumerate(range(-2700, 7800, 1000)):
+        _place_slab(
+            f"Valenford_RoyalRoad_{idx:02d}",
+            float(rx),
+            0.0,
+            ground_z + 3.0,
+            10.2,
+            14.0,
+            1.0,
+            road_mat,
+            "Veldris/Valenford/RoyalRoad",
+        )
+
+    # Valenford Safe-Zone Market Courtyard paving around X=[-1200..+2400], Y=[-1800..+1800]
+    for ix, px in enumerate((-800.0, 600.0, 2000.0)):
+        for iy, py in enumerate((-1200.0, 1200.0)):
+            _place_slab(
+                f"Valenford_PlazaPaving_{ix}_{iy}",
+                px,
+                py,
+                ground_z + 2.5,
+                14.5,
+                14.5,
+                1.0,
+                road_mat,
+                "Veldris/Valenford/RoyalRoad",
+            )
+
+    _log_info(
+        f"[BuildValenford] Spawned {spawned_tiles} solid BlockAll valley terrain & Royal Road slabs (top Z={ground_z:.1f}).",
+        unreal_mod=unreal_mod,
+    )
+    return spawned_tiles
+
+
 def build_valenford_level(
     *,
     seed: int = DETERMINISTIC_SEED,
@@ -1590,31 +1723,23 @@ def build_valenford_level(
         )
 
     _log_info(
-        f"[BuildValenford] === {GAME_TITLE} | Building Photorealistic {TARGET_MAP_PATH} ===",
+        f"[BuildValenford] === {GAME_TITLE} | Building Photorealistic {TARGET_MAP_PATH} (Non-WP Solid Ground) ===",
         unreal_mod=u,
     )
 
     level_sub, actor_sub, editor_sub = _get_editor_subsystems(u)
     _create_and_load_valenford_map(u, level_sub)
 
-    world = _get_editor_world(u, editor_sub)
-    base_ground_z, trace_active = _detect_template_ground_anchor(u, actor_sub, world)
+    # Non-World-Partition TimeOfDay_Default level: anchor cleanly at Z = 0.0 on solid BlockAll slabs
+    base_ground_z = 0.0
+    trace_active = False
+    terrain_tiles = _spawn_solid_valley_terrain_and_road(u, actor_sub, base_ground_z)
 
-    # Pre-sample ground Z at PlayerStart and every placement coordinate against the clean template
-    # terrain BEFORE spawning structures so walls/trees never interfere with terrain traces!
     specs = build_all_valenford_specs(seed=seed)
+    player_start_ground_z = base_ground_z + 3.0
+    sampled_zs = [base_ground_z for _ in specs]
 
-    def _sample_z(px: float, py: float) -> float:
-        if trace_active:
-            hit_z = _line_trace_ground_z(u, world, px, py, base_ground_z)
-            if hit_z is not None:
-                return hit_z
-        return base_ground_z
-
-    player_start_ground_z = _sample_z(PLAYER_START_XY[0], PLAYER_START_XY[1])
-    sampled_zs = [_sample_z(spec.x, spec.y) for spec in specs]
-
-    # Reposition PlayerStart facing straight down the Valenford road toward Highspire Citadel
+    # Reposition PlayerStart solidly on top of the sunlit Royal Stone Road facing Highspire Citadel
     _configure_player_start(u, actor_sub, player_start_ground_z)
 
     # Spawn all photorealistic structures, monument, NPCs, ore veins, cliffs, and forest belt
@@ -1646,6 +1771,7 @@ def build_valenford_level(
         "map_path": TARGET_MAP_PATH,
         "template_path": TEMPLATE_MAP_PATH,
         "base_ground_z": base_ground_z,
+        "terrain_tiles": terrain_tiles,
         "terrain_trace_active": trace_active,
         "player_start": (
             PLAYER_START_XY[0],
