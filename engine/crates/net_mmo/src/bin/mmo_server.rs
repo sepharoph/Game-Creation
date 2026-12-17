@@ -1,7 +1,7 @@
 //! Fate of the Future (Veldris) — Local $0 Authoritative Multi-Zone MMO Server + Live AI Agent Bus.
 //!
 //! Run: cargo run -p net_mmo --bin mmo_server
-//!   - MMO Gateway : tcp://127.0.0.1:8000 (supports 2+ local or LAN/Tailscale clients)
+//!   - MMO Gateway : tcp://127.0.0.1:8000 (Auto-Negotiated CompactBinary `net_proto` 0xA1 + NDJSON)
 //!   - AI Agent Bus: tcp://127.0.0.1:7777 (live inspection, telemetry & multi-agent pub/sub)
 
 use agent_bus::AgentBusHub;
@@ -38,6 +38,10 @@ async fn main() -> std::io::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     log::info!(
         "=== Fate of the Future (Veldris) — Authoritative Multi-Zone MMO Server (:8000) + AI Agent Bus (:7777) ==="
+    );
+    log::info!(
+        "MMO Gateway tcp://127.0.0.1:8000 supports Auto-Negotiated CompactBinary (net_proto 0x{:02X}) + NDJSON on one port",
+        net_proto::codec::PROTOCOL_MAGIC_VERSION
     );
 
     let mut world = SimWorld::new();

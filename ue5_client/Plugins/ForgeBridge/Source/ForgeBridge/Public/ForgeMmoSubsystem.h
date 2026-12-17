@@ -10,6 +10,15 @@
 class FSocket;
 class FJsonObject;
 class FJsonValue;
+struct FForgeDecodedBinaryServerPacket;
+
+/** Wire serialization codec negotiated with the Rust `:8000` MMO Gateway. */
+UENUM(BlueprintType)
+enum class EForgeWireCodec : uint8
+{
+	CompactBinary UMETA(DisplayName = "Compact Binary (0xA1)"),
+	JsonNdjson    UMETA(DisplayName = "JSON NDJSON")
+};
 
 /** Matches Rust `world_schema::BaseArchetype`. */
 UENUM(BlueprintType)
@@ -205,8 +214,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnForgeCombatEvent, const FForgeCom
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnForgeActionNotice, bool, bOk, const FString&, Message);
 
 /**
- * GameInstance subsystem managing a non-blocking TCP NDJSON bridge to the
- * Rust authoritative Multi-Zone MMO server (`tcp://127.0.0.1:8000`).
+ * GameInstance subsystem managing a non-blocking TCP bridge (CompactBinary `0xA1` by default,
+ * with full JSON NDJSON fallback) to the Rust authoritative Multi-Zone MMO server (`tcp://127.0.0.1:8000`).
  */
 UCLASS(BlueprintType)
 class FORGEBRIDGE_API UForgeMmoSubsystem : public UGameInstanceSubsystem, public FTickableGameObject
@@ -227,9 +236,16 @@ public:
 	virtual UWorld* GetTickableGameObjectWorld() const override;
 	//~ End FTickableGameObject Interface
 
-	/** Open a non-blocking TCP connection to the Rust mmo_server (default 127.0.0.1:8000). */
+	/** Open a non-blocking TCP connection to the Rust mmo_server (default 127.0.0.1:8000, CompactBinary). */
 	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|MMO")
 	bool ConnectToServer(FString Host = TEXT("127.0.0.1"), int32 Port = 8000);
+
+	/** Open a non-blocking TCP connection to the Rust mmo_server using an explicit wire codec. */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|MMO")
+	bool ConnectToServerWithCodec(
+		FString Host = TEXT("127.0.0.1"),
+		int32 Port = 8000,
+		EForgeWireCodec Codec = EForgeWireCodec::CompactBinary);
 
 	/** Close the active TCP connection and reset session state. */
 	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|MMO")
@@ -239,9 +255,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ForgeBridge|MMO")
 	bool IsConnected() const { return bIsConnected; }
 
-	/** True after receiving a Welcome message with a valid authoritative EntityId. */
+	/** True after receiving a JSON Welcome or initial binary server response (Pong/WorldDelta/ZoneHandoff). */
 	UFUNCTION(BlueprintPure, Category = "ForgeBridge|MMO")
-	bool HasJoined() const { return LocalEntityId.IsValid(); }
+	bool HasJoined() const { return LocalEntityId.IsValid() || bHasJoinedBinarySession; }
 
 	UFUNCTION(BlueprintPure, Category = "ForgeBridge|MMO")
 	FForgeEntityId GetLocalEntityId() const { return LocalEntityId; }
@@ -252,7 +268,25 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ForgeBridge|MMO")
 	FForgeWorldDelta GetLatestWorldDelta() const { return LatestWorldDelta; }
 
-	// ---- Outbound ClientMessage NDJSON Commands ----
+	// ---- Wire Codec & Bandwidth Telemetry ----
+
+	/** Returns the active wire serialization codec (`CompactBinary` or `JsonNdjson`). */
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|MMO|Telemetry")
+	EForgeWireCodec GetActiveWireCodec() const { return ActiveWireCodec; }
+
+	/** Returns `"CompactBinary"` or `"JsonNdjson"` for HUD/telemetry display. */
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|MMO|Telemetry")
+	FString GetActiveWireCodecLabel() const;
+
+	/** Total wire bytes received from the TCP socket during the current/last session. */
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|MMO|Telemetry")
+	int64 GetTotalBytesReceived() const { return TotalBytesReceived; }
+
+	/** Total wire bytes transmitted on the TCP socket during the current/last session. */
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|MMO|Telemetry")
+	int64 GetTotalBytesSent() const { return TotalBytesSent; }
+
+	// ---- Outbound ClientMessage Commands (CompactBinary & JSON NDJSON) ----
 
 	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|MMO|Messages")
 	bool SendJoin(const FString& PlayerName, EForgeArchetype Archetype);
@@ -261,9 +295,25 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|MMO|Messages")
 	bool SendMoveInput(const FVector& RustPositionMeters, float YawRadians);
 
+	/** Send raw Rust-space coordinates with explicit sprint flag (used by CompactBinary movement anti-cheat). */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|MMO|Messages")
+	bool SendMoveInputWithSprint(const FVector& RustPositionMeters, float YawRadians, bool bIsSprinting);
+
 	/** Convenience helper converting Unreal cm (Z-up) and degrees to Rust meters (Y-up) and radians. */
 	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|MMO|Messages")
 	bool SendMoveInputFromUnreal(const FVector& UnrealLocationCm, float UnrealYawDegrees);
+
+	/** Send a binary Jump packet (`0x02`) in Rust meters (falls back to MoveInput in JsonNdjson mode). */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|MMO|Messages")
+	bool SendJump(const FVector& RustPositionMeters, float YawRadians);
+
+	/** Convenience helper sending a Jump packet from Unreal cm (Z-up) and degrees. */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|MMO|Messages")
+	bool SendJumpFromUnreal(const FVector& UnrealLocationCm, float UnrealYawDegrees);
+
+	/** Send a binary Ping packet (`0x04`) to measure RTT and confirm CompactBinary negotiation. */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|MMO|Messages")
+	bool SendPing();
 
 	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|MMO|Messages")
 	bool SendEquipUniform(EForgeProfessionUniform Uniform);
@@ -317,11 +367,16 @@ public:
 private:
 	void CloseSocketInternal();
 	bool EnqueueJsonObject(const TSharedRef<FJsonObject>& JsonObj);
+	bool EnqueueBinaryFrame(const TArray<uint8>& FrameBytes);
 	void FlushOutboundBuffer();
 	void PollInboundSocket();
 	void ProcessNdjsonLine(const FString& Line);
+	void ProcessDecodedBinaryPacket(const FForgeDecodedBinaryServerPacket& Packet);
+	void SendInitialBinaryNegotiationFrames();
 	void HandleSocketError(const FString& Reason);
+	uint64 GetMonotonicTimestampMs();
 
+	static FForgeZoneDescriptor MakeZoneDescriptorFromId(uint16 ZoneId);
 	static FString ArchetypeToString(EForgeArchetype Archetype);
 	static FString StarterSkillToString(EForgeStarterSkill Skill);
 	static EForgeStarterSkill StringToStarterSkill(const FString& Value);
@@ -341,6 +396,19 @@ private:
 	bool bIsConnecting = false;
 	bool bIsConnected = false;
 
+	EForgeWireCodec ActiveWireCodec = EForgeWireCodec::CompactBinary;
+	bool bHasJoinedBinarySession = false;
+	bool bSentBinaryNegotiation = false;
+
+	uint32 MoveSequenceCounter = 0;
+	uint32 PingNonceCounter = 0;
+	uint64 LastTimestampMs = 0;
+	FVector LastSentRustPositionMeters = FVector(0.0, 0.9, 8.0);
+	float LastSentYawRadians = 0.0f;
+
+	int64 TotalBytesSent = 0;
+	int64 TotalBytesReceived = 0;
+
 	FString ConnectedHost;
 	int32 ConnectedPort = 8000;
 
@@ -350,4 +418,5 @@ private:
 
 	TArray<uint8> PendingOutboundBytes;
 	TArray<uint8> InboundByteBuffer;
+	TArray<uint8> BinaryInboundBuffer;
 };

@@ -11,15 +11,24 @@ pub mod unified;
 
 use core_ecs::{EntityId, SpatialPosition};
 use glam::Vec3;
+use net_proto::codec::{
+    BinaryClientPacket, BinaryServerPacket, CompactEntityDelta, PackedEntityState,
+    ProfessionUniform as ProtoProfessionUniform, PvpFlagState as ProtoPvpFlagState,
+    StarterSkill as ProtoStarterSkill, ENTITY_DELTA_RECORD_BYTES, FRAME_HEADER_LEN,
+    MAX_DELTA_METERS, MAX_FRAME_BYTES, MAX_PAYLOAD_BYTES, PROTOCOL_MAGIC_VERSION,
+    WORLD_DELTA_HEADER_BYTES,
+};
+use net_proto::{MoveSample, MovementRejection, MovementValidator, TokenBucketRateLimiter};
 use serde::{Deserialize, Serialize};
 use sim_kernel::{CharacterSheet, CombatOutcome, PhysicalSafe, SimWorld};
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::{Arc, Mutex};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::time::{interval, Duration};
+use tokio::time::{interval, Duration, MissedTickBehavior};
 use world_schema::{BaseArchetype, ProfessionUniform, PvpFlagState, StarterSkill, ZoneKind};
 
 /// Logical Zone Worker ID (in production each Zone runs on its own dedicated server process).
@@ -434,8 +443,11 @@ pub struct MultiZoneCluster {
     pub world: Arc<Mutex<SimWorld>>,
     pub interest_radius: f32,
     player_zones: FastMap<u64, ZoneId>,
+    jumping_entities: FastMap<u64, bool>,
     pub spatial_grid: SpatialGrid,
+    pub movement_validator: MovementValidator,
     pub total_zone_handoffs: u64,
+    next_handoff_token: u64,
 }
 
 impl MultiZoneCluster {
@@ -444,8 +456,11 @@ impl MultiZoneCluster {
             world,
             interest_radius,
             player_zones: FastMap::default(),
+            jumping_entities: FastMap::default(),
             spatial_grid: SpatialGrid::new(interest_radius.max(1.0)),
+            movement_validator: MovementValidator::default(),
             total_zone_handoffs: 0,
+            next_handoff_token: 1,
         };
         cluster.rebuild_spatial_grid();
         cluster
@@ -513,9 +528,44 @@ impl MultiZoneCluster {
 
     pub fn leave_player(&mut self, entity: EntityId) {
         self.player_zones.remove(&entity.id);
+        self.jumping_entities.remove(&entity.id);
+        self.movement_validator.remove_player(entity.id);
         self.spatial_grid.remove(entity);
         let mut world = self.world.lock().expect("world lock");
         world.despawn_entity(entity);
+    }
+
+    /// Update player position authoritatively after validating physics & anti-cheat envelopes
+    /// via `net_proto::MovementValidator` inside the zone authority.
+    ///
+    /// Returns `Ok(Some((from_zone, to_zone, handoff_token)))` if the player crossed a zone border.
+    pub fn update_player_movement_validated(
+        &mut self,
+        entity: EntityId,
+        position: Vec3,
+        yaw: f32,
+        timestamp_ms: u64,
+        is_sprinting: bool,
+        is_jumping: bool,
+    ) -> Result<Option<(ZoneDescriptor, ZoneDescriptor, u64)>, MovementRejection> {
+        self.movement_validator.validate_move(
+            entity.id,
+            MoveSample {
+                position: [position.x, position.y, position.z],
+                timestamp_ms,
+                is_sprinting,
+                is_jumping,
+            },
+        )?;
+        self.jumping_entities.insert(entity.id, is_jumping);
+        let handoff = self
+            .update_player_movement(entity, position, yaw)
+            .map(|(from_zone, to_zone)| {
+                let token = self.next_handoff_token;
+                self.next_handoff_token = self.next_handoff_token.wrapping_add(1).max(1);
+                (from_zone, to_zone, token)
+            });
+        Ok(handoff)
     }
 
     /// Update player position authoritatively and check for seamless Multi-Zone Handoff.
@@ -587,6 +637,120 @@ impl MultiZoneCluster {
             zone,
             safe_scale,
             nearby_players: players,
+        })
+    }
+
+    /// Spatial Interest Management for `CompactBinary` sessions: packs visible entities within
+    /// `self.interest_radius` into a quantized `BinaryServerPacket::WorldDeltaBatch` using
+    /// 2-byte `PackedEntityState` (`PvpFlagState`, `ProfessionUniform`, `is_jumping`, `hp_byte`).
+    pub fn build_binary_world_delta(&self, viewer: EntityId) -> Option<BinaryServerPacket> {
+        let world = self.world.lock().expect("world lock");
+        let viewer_pos = world.ecs.get::<SpatialPosition>(viewer)?.pos;
+        let zone_id = Self::zone_id_for_position(viewer_pos);
+        let max_records = (MAX_PAYLOAD_BYTES - WORLD_DELTA_HEADER_BYTES) / ENTITY_DELTA_RECORD_BYTES;
+        let max_axis_delta = MAX_DELTA_METERS - 1.0;
+
+        let mut entities = Vec::with_capacity(32);
+        self.spatial_grid
+            .for_each_in_radius(viewer_pos, self.interest_radius, |entry| {
+                if entities.len() >= max_records {
+                    return;
+                }
+                if (entry.position.x - viewer_pos.x).abs() > max_axis_delta
+                    || (entry.position.y - viewer_pos.y).abs() > max_axis_delta
+                    || (entry.position.z - viewer_pos.z).abs() > max_axis_delta
+                {
+                    return;
+                }
+                let Some(sheet) = world.ecs.get::<CharacterSheet>(entry.entity) else {
+                    return;
+                };
+                let max_hp = sheet.stats.derive(sheet.level).max_hp.max(1.0);
+                let hp_fraction = (sheet.hp / max_hp).clamp(0.0, 1.0);
+                let is_jumping = self
+                    .jumping_entities
+                    .get(&entry.entity.id)
+                    .copied()
+                    .unwrap_or(false);
+                entities.push(CompactEntityDelta {
+                    entity_id: entry.entity.id,
+                    position: [entry.position.x, entry.position.y, entry.position.z],
+                    yaw: entry.yaw,
+                    state: PackedEntityState {
+                        pvp_flag: proto_pvp_from_schema(sheet.pvp_state),
+                        uniform: proto_uniform_from_schema(sheet.uniform),
+                        is_jumping,
+                        hp_byte: PackedEntityState::hp_byte_from_fraction(hp_fraction),
+                    },
+                    zone_id: Self::zone_id_for_position(entry.position),
+                });
+            });
+
+        Some(BinaryServerPacket::WorldDeltaBatch {
+            tick: world.tick_count,
+            world_hour: world.world_hour,
+            zone_id,
+            anchor_pos: [viewer_pos.x, viewer_pos.y, viewer_pos.z],
+            entities,
+        })
+    }
+
+    /// Execute an authoritative combat cast triggered by a `CompactBinary` `CastSkill` frame,
+    /// returning a `BinaryServerPacket::CombatHit` on hit.
+    pub fn handle_binary_combat_cast(
+        &self,
+        attacker: EntityId,
+        explicit_target_id: Option<u64>,
+        skill: ProtoStarterSkill,
+        aim_yaw: f32,
+    ) -> Result<BinaryServerPacket, String> {
+        let explicit_target = if let Some(raw_id) = explicit_target_id {
+            let world = self.world.lock().expect("world lock");
+            let found = world
+                .ecs
+                .iter_component::<CharacterSheet>()
+                .into_iter()
+                .find(|(e, _)| e.id == raw_id)
+                .map(|(e, _)| e)
+                .ok_or_else(|| format!("target entity {} not found", raw_id))?;
+            Some(found)
+        } else {
+            None
+        };
+
+        if aim_yaw.is_finite() {
+            let mut world = self.world.lock().expect("world lock");
+            if let Some(sp) = world.ecs.get_mut::<SpatialPosition>(attacker) {
+                sp.yaw = aim_yaw;
+            }
+        }
+
+        let schema_skill = match skill {
+            ProtoStarterSkill::FighterStrike => StarterSkill::FighterStrike,
+            ProtoStarterSkill::MageBolt => StarterSkill::MageBolt,
+        };
+
+        let outcome = self.handle_combat_cast(attacker, explicit_target, schema_skill)?;
+        let target_hp_byte = {
+            let world = self.world.lock().expect("world lock");
+            let max_hp = world
+                .ecs
+                .get::<CharacterSheet>(outcome.target)
+                .map(|s| s.stats.derive(s.level).max_hp.max(1.0))
+                .unwrap_or(100.0);
+            PackedEntityState::hp_byte_from_fraction(
+                (outcome.target_hp_remaining / max_hp).clamp(0.0, 1.0),
+            )
+        };
+
+        Ok(BinaryServerPacket::CombatHit {
+            attacker_id: outcome.attacker.id,
+            target_id: outcome.target.id,
+            skill: proto_skill_from_schema(outcome.skill),
+            damage: outcome.damage,
+            target_hp_byte,
+            lethal_kill: outcome.lethal_kill,
+            attacker_pvp: proto_pvp_from_schema(outcome.attacker_pvp_state),
         })
     }
 
@@ -769,13 +933,65 @@ impl MultiZoneCluster {
     }
 }
 
+#[inline]
+fn proto_pvp_from_schema(state: PvpFlagState) -> ProtoPvpFlagState {
+    match state {
+        PvpFlagState::Neutral => ProtoPvpFlagState::Neutral,
+        PvpFlagState::Flagged { .. } => ProtoPvpFlagState::Flagged,
+        PvpFlagState::Chaotic { .. } => ProtoPvpFlagState::Chaotic,
+    }
+}
+
+#[inline]
+fn proto_uniform_from_schema(uniform: ProfessionUniform) -> ProtoProfessionUniform {
+    match uniform {
+        ProfessionUniform::CombatArmor => ProtoProfessionUniform::CombatArmor,
+        ProfessionUniform::MinersOutfit => ProtoProfessionUniform::MinersOutfit,
+        ProfessionUniform::LumberjackGear => ProtoProfessionUniform::LumberjackGear,
+        ProfessionUniform::SkinnersGear => ProtoProfessionUniform::SkinnersGear,
+        ProfessionUniform::BlacksmithApron => ProtoProfessionUniform::BlacksmithApron,
+        ProfessionUniform::WeaversRobes => ProtoProfessionUniform::WeaversRobes,
+    }
+}
+
+#[inline]
+fn proto_skill_from_schema(skill: StarterSkill) -> ProtoStarterSkill {
+    match skill {
+        StarterSkill::FighterStrike => ProtoStarterSkill::FighterStrike,
+        StarterSkill::MageBolt => ProtoStarterSkill::MageBolt,
+    }
+}
+
+#[inline]
+fn current_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
 /// Start the local authoritative Multi-Zone MMO Gateway server on `addr` (e.g. `127.0.0.1:8000`).
 pub async fn serve_mmo_gateway(
     cluster: Arc<Mutex<MultiZoneCluster>>,
     addr: &str,
 ) -> std::io::Result<()> {
     let listener = TcpListener::bind(addr).await?;
-    log::info!("Authoritative Multi-Zone MMO Gateway listening on tcp://{}", addr);
+    serve_mmo_gateway_on_listener(cluster, listener).await
+}
+
+/// Serve the authoritative Multi-Zone MMO Gateway on a pre-bound `TcpListener` (supports ephemeral
+/// `127.0.0.1:0` ports for integration tests). Auto-negotiates `CompactBinary` (`net_proto` `0xA1`)
+/// and `JsonNdjson` on the same TCP port.
+pub async fn serve_mmo_gateway_on_listener(
+    cluster: Arc<Mutex<MultiZoneCluster>>,
+    listener: TcpListener,
+) -> std::io::Result<()> {
+    let local_addr = listener.local_addr()?;
+    log::info!(
+        "Authoritative Multi-Zone MMO Gateway listening on tcp://{} (Auto-Negotiated CompactBinary net_proto 0x{:02X} + NDJSON)",
+        local_addr,
+        PROTOCOL_MAGIC_VERSION
+    );
 
     // Authoritative 20 Hz simulation tick loop
     let tick_cluster = cluster.clone();
@@ -805,6 +1021,322 @@ pub async fn serve_mmo_gateway(
 }
 
 async fn handle_player_session(
+    cluster: Arc<Mutex<MultiZoneCluster>>,
+    socket: TcpStream,
+) -> std::io::Result<()> {
+    let _ = socket.set_nodelay(true);
+
+    // Single-port auto-negotiation: peek the first byte without consuming it.
+    let mut first_byte = [0u8; 1];
+    let peeked = socket.peek(&mut first_byte).await?;
+    if peeked == 0 {
+        return Ok(());
+    }
+
+    if first_byte[0] == PROTOCOL_MAGIC_VERSION {
+        log::info!(
+            "Auto-negotiated CompactBinary (net_proto 0x{:02X}) TCP session",
+            PROTOCOL_MAGIC_VERSION
+        );
+        handle_compact_binary_session(cluster, socket).await
+    } else {
+        log::info!("Auto-negotiated JsonNdjson TCP session");
+        handle_json_ndjson_session(cluster, socket).await
+    }
+}
+
+async fn handle_compact_binary_session(
+    cluster: Arc<Mutex<MultiZoneCluster>>,
+    socket: TcpStream,
+) -> std::io::Result<()> {
+    let peer_port = socket.peer_addr().map(|a| a.port()).unwrap_or(0);
+    let (mut reader, mut writer) = socket.into_split();
+    let mut player_entity: Option<EntityId> = None;
+    let mut last_sprinting = false;
+    let mut rate_limiter = TokenBucketRateLimiter::new(60, 40.0);
+    let session_start = std::time::Instant::now();
+    let mut sync_tick = interval(Duration::from_millis(50)); // 20 Hz WorldDeltaBatch sync
+    sync_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+
+    let mut rx_buf: Vec<u8> = Vec::with_capacity(4096);
+    let mut read_chunk = [0u8; 4096];
+    let mut tx_buf: Vec<u8> = Vec::with_capacity(2048);
+    let mut disconnect = false;
+
+    loop {
+        if disconnect {
+            break;
+        }
+        tokio::select! {
+            read_res = reader.read(&mut read_chunk) => {
+                let n = read_res?;
+                if n == 0 {
+                    break;
+                }
+                rx_buf.extend_from_slice(&read_chunk[..n]);
+
+                let mut cursor = 0usize;
+                while rx_buf.len() - cursor >= FRAME_HEADER_LEN {
+                    let hdr = &rx_buf[cursor..cursor + FRAME_HEADER_LEN];
+                    let version = hdr[0];
+                    if version != PROTOCOL_MAGIC_VERSION {
+                        log::warn!(
+                            "Closing binary session (port {}): invalid protocol magic/version 0x{:02X}",
+                            peer_port,
+                            version
+                        );
+                        disconnect = true;
+                        break;
+                    }
+                    let payload_len = u16::from_le_bytes([hdr[2], hdr[3]]) as usize;
+                    if payload_len > MAX_PAYLOAD_BYTES {
+                        log::warn!(
+                            "Closing binary session (port {}): payload {} bytes exceeds MAX_PAYLOAD_BYTES ({})",
+                            peer_port,
+                            payload_len,
+                            MAX_PAYLOAD_BYTES
+                        );
+                        disconnect = true;
+                        break;
+                    }
+                    let total_len = FRAME_HEADER_LEN + payload_len;
+                    if total_len > MAX_FRAME_BYTES {
+                        disconnect = true;
+                        break;
+                    }
+                    if rx_buf.len() - cursor < total_len {
+                        break;
+                    }
+
+                    let frame = &rx_buf[cursor..cursor + total_len];
+                    cursor += total_len;
+
+                    // O(1) ingress rate limiting before decoding or touching cluster authority
+                    let now_ms = session_start.elapsed().as_millis() as u64;
+                    if !rate_limiter.allow(now_ms) {
+                        log::warn!(
+                            "Rate-limited CompactBinary packet on port {} (dropped={})",
+                            peer_port,
+                            rate_limiter.dropped_count()
+                        );
+                        continue;
+                    }
+
+                    let packet = match BinaryClientPacket::decode(frame) {
+                        Ok(pkt) => pkt,
+                        Err(err) => {
+                            log::warn!(
+                                "Closing binary session (port {}): decode error: {}",
+                                peer_port,
+                                err
+                            );
+                            disconnect = true;
+                            break;
+                        }
+                    };
+
+                    // Auto-register player cleanly into Zone 0 on first valid binary packet
+                    let entity = match player_entity {
+                        Some(e) => e,
+                        None => {
+                            let spawn_pos = Vec3::new(0.0, 0.9, 8.0);
+                            let (e, _zone) = {
+                                let mut c = cluster.lock().expect("cluster lock");
+                                c.join_player(
+                                    format!("VeldrisBinary_{}", peer_port),
+                                    BaseArchetype::Fighter,
+                                    spawn_pos,
+                                )
+                            };
+                            player_entity = Some(e);
+                            e
+                        }
+                    };
+
+                    tx_buf.clear();
+                    let mut sent_world_delta = false;
+
+                    match packet {
+                        BinaryClientPacket::Ping { client_time_ms, nonce } => {
+                            let pong = BinaryServerPacket::Pong {
+                                client_time_ms,
+                                server_time_ms: current_epoch_ms(),
+                                nonce,
+                            };
+                            let _ = pong.encode_into(&mut tx_buf);
+                        }
+                        BinaryClientPacket::MoveInput {
+                            seq: _,
+                            timestamp_ms,
+                            position,
+                            yaw,
+                            is_sprinting,
+                        } => {
+                            last_sprinting = is_sprinting;
+                            let pos = Vec3::from_array(position);
+                            let mut c = cluster.lock().expect("cluster lock");
+                            match c.update_player_movement_validated(
+                                entity,
+                                pos,
+                                yaw,
+                                timestamp_ms,
+                                is_sprinting,
+                                false,
+                            ) {
+                                Ok(handoff) => {
+                                    if let Some((from_zone, to_zone, handoff_token)) = handoff {
+                                        let pkt = BinaryServerPacket::ZoneHandoff {
+                                            entity_id: entity.id,
+                                            from_zone: from_zone.id,
+                                            to_zone: to_zone.id,
+                                            spawn_pos: position,
+                                            handoff_token,
+                                        };
+                                        let _ = pkt.encode_into(&mut tx_buf);
+                                    }
+                                    if let Some(delta) = c.build_binary_world_delta(entity) {
+                                        if delta.encode_into(&mut tx_buf).is_ok() {
+                                            sent_world_delta = true;
+                                        }
+                                    }
+                                }
+                                Err(rej) => {
+                                    log::warn!(
+                                        "Rejected binary MoveInput for entity {}: {}",
+                                        entity.id,
+                                        rej
+                                    );
+                                    if c.movement_validator.should_kick(entity.id) {
+                                        log::warn!(
+                                            "Kicking entity {} after repeated movement violations",
+                                            entity.id
+                                        );
+                                        disconnect = true;
+                                    }
+                                }
+                            }
+                        }
+                        BinaryClientPacket::Jump {
+                            seq: _,
+                            timestamp_ms,
+                            position,
+                            yaw,
+                        } => {
+                            let pos = Vec3::from_array(position);
+                            let mut c = cluster.lock().expect("cluster lock");
+                            match c.update_player_movement_validated(
+                                entity,
+                                pos,
+                                yaw,
+                                timestamp_ms,
+                                last_sprinting,
+                                true,
+                            ) {
+                                Ok(handoff) => {
+                                    if let Some((from_zone, to_zone, handoff_token)) = handoff {
+                                        let pkt = BinaryServerPacket::ZoneHandoff {
+                                            entity_id: entity.id,
+                                            from_zone: from_zone.id,
+                                            to_zone: to_zone.id,
+                                            spawn_pos: position,
+                                            handoff_token,
+                                        };
+                                        let _ = pkt.encode_into(&mut tx_buf);
+                                    }
+                                    if let Some(delta) = c.build_binary_world_delta(entity) {
+                                        if delta.encode_into(&mut tx_buf).is_ok() {
+                                            sent_world_delta = true;
+                                        }
+                                    }
+                                }
+                                Err(rej) => {
+                                    log::warn!(
+                                        "Rejected binary Jump for entity {}: {}",
+                                        entity.id,
+                                        rej
+                                    );
+                                    if c.movement_validator.should_kick(entity.id) {
+                                        log::warn!(
+                                            "Kicking entity {} after repeated movement violations",
+                                            entity.id
+                                        );
+                                        disconnect = true;
+                                    }
+                                }
+                            }
+                        }
+                        BinaryClientPacket::CastSkill {
+                            skill,
+                            target_entity,
+                            aim_yaw,
+                        } => {
+                            let c = cluster.lock().expect("cluster lock");
+                            match c.handle_binary_combat_cast(entity, target_entity, skill, aim_yaw)
+                            {
+                                Ok(hit) => {
+                                    let _ = hit.encode_into(&mut tx_buf);
+                                }
+                                Err(err) => {
+                                    log::debug!(
+                                        "Binary CastSkill rejected for entity {}: {}",
+                                        entity.id,
+                                        err
+                                    );
+                                }
+                            }
+                        }
+                    }
+
+                    if !tx_buf.is_empty() {
+                        writer.write_all(&tx_buf).await?;
+                        if sent_world_delta {
+                            sync_tick.reset();
+                        }
+                    }
+
+                    if disconnect {
+                        break;
+                    }
+                }
+
+                if cursor > 0 {
+                    rx_buf.drain(..cursor);
+                }
+                if rx_buf.len() > MAX_FRAME_BYTES {
+                    log::warn!(
+                        "Closing binary session (port {}): buffered bytes {} exceed MAX_FRAME_BYTES ({})",
+                        peer_port,
+                        rx_buf.len(),
+                        MAX_FRAME_BYTES
+                    );
+                    break;
+                }
+            }
+            _ = sync_tick.tick() => {
+                if let Some(e) = player_entity {
+                    let delta = {
+                        let c = cluster.lock().expect("cluster lock");
+                        c.build_binary_world_delta(e)
+                    };
+                    if let Some(pkt) = delta {
+                        tx_buf.clear();
+                        if pkt.encode_into(&mut tx_buf).is_ok() && !tx_buf.is_empty() {
+                            writer.write_all(&tx_buf).await?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(e) = player_entity {
+        let mut c = cluster.lock().expect("cluster lock");
+        c.leave_player(e);
+    }
+    Ok(())
+}
+
+async fn handle_json_ndjson_session(
     cluster: Arc<Mutex<MultiZoneCluster>>,
     socket: TcpStream,
 ) -> std::io::Result<()> {
@@ -1167,5 +1699,246 @@ mod tests {
             expected.sort_unstable();
             assert_eq!(got, expected);
         }
+    }
+
+    async fn read_next_binary_server_packet(
+        stream: &mut TcpStream,
+        rx_buf: &mut Vec<u8>,
+    ) -> BinaryServerPacket {
+        let mut tmp = [0u8; 2048];
+        loop {
+            if rx_buf.len() >= FRAME_HEADER_LEN {
+                let payload_len = u16::from_le_bytes([rx_buf[2], rx_buf[3]]) as usize;
+                let total_len = FRAME_HEADER_LEN + payload_len;
+                if rx_buf.len() >= total_len {
+                    let frame: Vec<u8> = rx_buf.drain(..total_len).collect();
+                    return BinaryServerPacket::decode(&frame)
+                        .expect("decode BinaryServerPacket from live TCP stream");
+                }
+            }
+            let n = tokio::time::timeout(Duration::from_secs(3), stream.read(&mut tmp))
+                .await
+                .expect("timed out waiting for binary server frame")
+                .expect("TCP read failed");
+            assert!(n > 0, "server closed TCP stream unexpectedly");
+            rx_buf.extend_from_slice(&tmp[..n]);
+        }
+    }
+
+    #[tokio::test]
+    async fn live_tcp_compact_binary_negotiation_roundtrips_with_mmo_server() {
+        let mut sim = SimWorld::new();
+        sim.zones.push(world_schema::ZoneVolume {
+            name: "Valenford Safe Town".into(),
+            kind: ZoneKind::SafeTown,
+            center: Vec3::ZERO,
+            radius: 25.0,
+            controlling_castle: Some("Highspire Citadel".into()),
+            tax_rate_percent: 8.0,
+        });
+        let world = Arc::new(Mutex::new(sim));
+        let cluster = Arc::new(Mutex::new(MultiZoneCluster::new(world, 75.0)));
+
+        // Pre-populate a wilderness sparring target in Zone 1 so CastSkill yields a real CombatHit.
+        let (target_entity, target_zone) = {
+            let mut c = cluster.lock().expect("cluster lock");
+            c.join_player(
+                "RedridgeScout".into(),
+                BaseArchetype::Mage,
+                Vec3::new(30.0, 0.9, 8.0),
+            )
+        };
+        assert_eq!(target_zone.id, ZONE_REDRIDGE_MINE);
+
+        // Bind a real live gateway on an ephemeral localhost port (127.0.0.1:0).
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral gateway port");
+        let addr = listener.local_addr().expect("local_addr");
+        let server_task = tokio::spawn(serve_mmo_gateway_on_listener(cluster.clone(), listener));
+
+        // 1. Connect a real CompactBinary TCP client (first byte = PROTOCOL_MAGIC_VERSION 0xA1).
+        let mut bin_stream = TcpStream::connect(addr)
+            .await
+            .expect("connect CompactBinary TcpStream");
+        let mut rx_buf = Vec::with_capacity(4096);
+
+        // 1a. Ping -> Pong
+        let ping_frame = BinaryClientPacket::Ping {
+            client_time_ms: 123_456,
+            nonce: 0xC0DE_BEEF,
+        }
+        .encode()
+        .expect("encode Ping");
+        assert_eq!(ping_frame[0], PROTOCOL_MAGIC_VERSION);
+        bin_stream.write_all(&ping_frame).await.expect("write Ping");
+
+        let pong = loop {
+            match read_next_binary_server_packet(&mut bin_stream, &mut rx_buf).await {
+                BinaryServerPacket::Pong {
+                    client_time_ms,
+                    server_time_ms,
+                    nonce,
+                } => break (client_time_ms, server_time_ms, nonce),
+                BinaryServerPacket::WorldDeltaBatch { .. } => continue,
+                other => panic!("unexpected packet while awaiting Pong: {:?}", other),
+            }
+        };
+        assert_eq!(pong.0, 123_456);
+        assert!(pong.1 > 0);
+        assert_eq!(pong.2, 0xC0DE_BEEF);
+
+        // 1b. MoveInput inside Zone 0 -> WorldDeltaBatch
+        let move_frame = BinaryClientPacket::MoveInput {
+            seq: 1,
+            timestamp_ms: 1_000,
+            position: [24.0, 0.9, 8.0],
+            yaw: 0.75,
+            is_sprinting: true,
+        }
+        .encode()
+        .expect("encode MoveInput");
+        bin_stream
+            .write_all(&move_frame)
+            .await
+            .expect("write MoveInput");
+
+        let move_delta = loop {
+            match read_next_binary_server_packet(&mut bin_stream, &mut rx_buf).await {
+                BinaryServerPacket::WorldDeltaBatch {
+                    zone_id,
+                    anchor_pos,
+                    entities,
+                    ..
+                } if (anchor_pos[0] - 24.0).abs() <= 0.05 => break (zone_id, anchor_pos, entities),
+                BinaryServerPacket::WorldDeltaBatch { .. } => continue,
+                other => panic!("unexpected packet after MoveInput: {:?}", other),
+            }
+        };
+        assert_eq!(move_delta.0, ZONE_VALENFORD_TOWN);
+        assert!(move_delta.2.len() >= 2, "expected self + RedridgeScout in interest radius");
+        let self_id = move_delta
+            .2
+            .iter()
+            .find(|e| e.entity_id != target_entity.id)
+            .expect("binary player present in WorldDeltaBatch")
+            .entity_id;
+
+        // 1c. Sprint-Jump across ZONE_BORDER_X (26.0) -> ZoneHandoff + WorldDeltaBatch (is_jumping=true)
+        let jump_frame = BinaryClientPacket::Jump {
+            seq: 2,
+            timestamp_ms: 1_300,
+            position: [26.5, 1.8, 8.0],
+            yaw: 0.75,
+        }
+        .encode()
+        .expect("encode Jump");
+        bin_stream.write_all(&jump_frame).await.expect("write Jump");
+
+        let mut saw_handoff = false;
+        let mut saw_jumping_delta = false;
+        for _ in 0..8 {
+            match read_next_binary_server_packet(&mut bin_stream, &mut rx_buf).await {
+                BinaryServerPacket::ZoneHandoff {
+                    entity_id,
+                    from_zone,
+                    to_zone,
+                    handoff_token,
+                    ..
+                } => {
+                    assert_eq!(entity_id, self_id);
+                    assert_eq!(from_zone, ZONE_VALENFORD_TOWN);
+                    assert_eq!(to_zone, ZONE_REDRIDGE_MINE);
+                    assert!(handoff_token >= 1);
+                    saw_handoff = true;
+                }
+                BinaryServerPacket::WorldDeltaBatch {
+                    zone_id, entities, ..
+                } if zone_id == ZONE_REDRIDGE_MINE => {
+                    if let Some(me) = entities.iter().find(|e| e.entity_id == self_id) {
+                        if me.state.is_jumping {
+                            assert_eq!(me.state.uniform, ProtoProfessionUniform::CombatArmor);
+                            assert_eq!(me.state.hp_byte, 255);
+                            saw_jumping_delta = true;
+                        }
+                    }
+                }
+                BinaryServerPacket::WorldDeltaBatch { .. } => {}
+                other => panic!("unexpected packet after Jump: {:?}", other),
+            }
+            if saw_handoff && saw_jumping_delta {
+                break;
+            }
+        }
+        assert!(saw_handoff, "expected BinaryServerPacket::ZoneHandoff on border crossing");
+        assert!(
+            saw_jumping_delta,
+            "expected BinaryServerPacket::WorldDeltaBatch with is_jumping == true"
+        );
+
+        // 1d. CastSkill in wilderness (Zone 1) -> CombatHit
+        let cast_frame = BinaryClientPacket::CastSkill {
+            skill: ProtoStarterSkill::MageBolt,
+            target_entity: Some(target_entity.id),
+            aim_yaw: 0.0,
+        }
+        .encode()
+        .expect("encode CastSkill");
+        bin_stream
+            .write_all(&cast_frame)
+            .await
+            .expect("write CastSkill");
+
+        let hit = loop {
+            match read_next_binary_server_packet(&mut bin_stream, &mut rx_buf).await {
+                BinaryServerPacket::CombatHit {
+                    attacker_id,
+                    target_id,
+                    skill,
+                    damage,
+                    target_hp_byte,
+                    attacker_pvp,
+                    ..
+                } => break (attacker_id, target_id, skill, damage, target_hp_byte, attacker_pvp),
+                BinaryServerPacket::WorldDeltaBatch { .. } => continue,
+                other => panic!("unexpected packet after CastSkill: {:?}", other),
+            }
+        };
+        assert_eq!(hit.0, self_id);
+        assert_eq!(hit.1, target_entity.id);
+        assert_eq!(hit.2, ProtoStarterSkill::MageBolt);
+        assert!(hit.3 > 0.0);
+        assert!(hit.4 < 255);
+        assert_eq!(hit.5, ProtoPvpFlagState::Flagged);
+
+        // 2. Prove backwards-compatible NDJSON client auto-negotiates cleanly on the SAME port!
+        let json_stream = TcpStream::connect(addr)
+            .await
+            .expect("connect NDJSON TcpStream");
+        let (j_reader, mut j_writer) = json_stream.into_split();
+        let mut j_lines = BufReader::new(j_reader).lines();
+        let join_json = serde_json::to_string(&ClientMessage::Join {
+            player_name: "JsonExplorer".into(),
+            archetype: BaseArchetype::Fighter,
+        })
+        .expect("serialize Join")
+            + "\n";
+        j_writer
+            .write_all(join_json.as_bytes())
+            .await
+            .expect("write Join JSON");
+
+        let welcome_line = tokio::time::timeout(Duration::from_secs(3), j_lines.next_line())
+            .await
+            .expect("timed out waiting for NDJSON Welcome")
+            .expect("NDJSON read failed")
+            .expect("NDJSON EOF before Welcome");
+        let welcome: ServerMessage =
+            serde_json::from_str(&welcome_line).expect("parse NDJSON ServerMessage::Welcome");
+        assert!(matches!(welcome, ServerMessage::Welcome { .. }));
+
+        drop(bin_stream);
+        drop(j_writer);
+        server_task.abort();
     }
 }

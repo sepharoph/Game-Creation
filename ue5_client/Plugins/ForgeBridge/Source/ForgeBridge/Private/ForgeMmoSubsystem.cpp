@@ -1,12 +1,14 @@
 // Copyright Veldris Open Forge. MIT License.
 
 #include "ForgeMmoSubsystem.h"
+#include "ForgeBinaryCodec.h"
 #include "ForgeBridgeModule.h"
 
 #include "Containers/StringConv.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Engine/World.h"
+#include "HAL/PlatformTime.h"
 #include "IPAddress.h"
 #include "Interfaces/IPv4/IPv4Address.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
@@ -17,6 +19,26 @@
 #include "SocketTypes.h"
 #include "Sockets.h"
 #include "Stats/Stats.h"
+
+static_assert(
+	static_cast<uint8>(EForgeStarterSkill::FighterStrike) == static_cast<uint8>(EForgeBinaryStarterSkill::FighterStrike) &&
+	static_cast<uint8>(EForgeStarterSkill::MageBolt) == static_cast<uint8>(EForgeBinaryStarterSkill::MageBolt),
+	"EForgeStarterSkill discriminants must match Rust net_proto::codec::StarterSkill");
+
+static_assert(
+	static_cast<uint8>(EForgeProfessionUniform::CombatArmor) == static_cast<uint8>(EForgeBinaryUniform::CombatArmor) &&
+	static_cast<uint8>(EForgeProfessionUniform::MinersOutfit) == static_cast<uint8>(EForgeBinaryUniform::MinersOutfit) &&
+	static_cast<uint8>(EForgeProfessionUniform::LumberjackGear) == static_cast<uint8>(EForgeBinaryUniform::LumberjackGear) &&
+	static_cast<uint8>(EForgeProfessionUniform::SkinnersGear) == static_cast<uint8>(EForgeBinaryUniform::SkinnersGear) &&
+	static_cast<uint8>(EForgeProfessionUniform::BlacksmithApron) == static_cast<uint8>(EForgeBinaryUniform::BlacksmithApron) &&
+	static_cast<uint8>(EForgeProfessionUniform::WeaversRobes) == static_cast<uint8>(EForgeBinaryUniform::WeaversRobes),
+	"EForgeProfessionUniform discriminants must match Rust net_proto::codec::ProfessionUniform");
+
+static_assert(
+	static_cast<uint8>(EForgePvpFlagKind::Neutral) == static_cast<uint8>(EForgeBinaryPvpFlag::Neutral) &&
+	static_cast<uint8>(EForgePvpFlagKind::Flagged) == static_cast<uint8>(EForgeBinaryPvpFlag::Flagged) &&
+	static_cast<uint8>(EForgePvpFlagKind::Chaotic) == static_cast<uint8>(EForgeBinaryPvpFlag::Chaotic),
+	"EForgePvpFlagKind discriminants must match Rust net_proto::codec::PvpFlagState");
 
 void UForgeMmoSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
@@ -51,9 +73,32 @@ UWorld* UForgeMmoSubsystem::GetTickableGameObjectWorld() const
 	return GetWorld();
 }
 
+FString UForgeMmoSubsystem::GetActiveWireCodecLabel() const
+{
+	return (ActiveWireCodec == EForgeWireCodec::CompactBinary)
+		? TEXT("CompactBinary")
+		: TEXT("JsonNdjson");
+}
+
 bool UForgeMmoSubsystem::ConnectToServer(FString Host, int32 Port)
 {
+	return ConnectToServerWithCodec(MoveTemp(Host), Port, EForgeWireCodec::CompactBinary);
+}
+
+bool UForgeMmoSubsystem::ConnectToServerWithCodec(FString Host, int32 Port, EForgeWireCodec Codec)
+{
 	Disconnect();
+
+	ActiveWireCodec = Codec;
+	TotalBytesSent = 0;
+	TotalBytesReceived = 0;
+	MoveSequenceCounter = 0;
+	PingNonceCounter = 0;
+	LastTimestampMs = 0;
+	LastSentRustPositionMeters = FVector(0.0, 0.9, 8.0);
+	LastSentYawRadians = 0.0f;
+	bHasJoinedBinarySession = false;
+	bSentBinaryNegotiation = false;
 
 	ISocketSubsystem* SocketSubsystem = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
 	if (!SocketSubsystem)
@@ -130,7 +175,7 @@ bool UForgeMmoSubsystem::ConnectToServer(FString Host, int32 Port)
 		return false;
 	}
 
-	UE_LOG(LogForgeBridge, Log, TEXT("Connecting to Rust MMO Gateway at tcp://%s:%d ..."), *Host, Port);
+	UE_LOG(LogForgeBridge, Log, TEXT("Connecting to Rust MMO Gateway at tcp://%s:%d (Codec=%s) ..."), *Host, Port, *GetActiveWireCodecLabel());
 	return true;
 }
 
@@ -148,9 +193,12 @@ void UForgeMmoSubsystem::CloseSocketInternal()
 
 	bIsConnecting = false;
 	bIsConnected = false;
+	bHasJoinedBinarySession = false;
+	bSentBinaryNegotiation = false;
 	LocalEntityId = FForgeEntityId();
 	PendingOutboundBytes.Reset();
 	InboundByteBuffer.Reset();
+	BinaryInboundBuffer.Reset();
 }
 
 void UForgeMmoSubsystem::Disconnect()
@@ -184,8 +232,22 @@ void UForgeMmoSubsystem::Tick(float DeltaTime)
 		{
 			bIsConnecting = false;
 			bIsConnected = true;
-			UE_LOG(LogForgeBridge, Log, TEXT("Connected to Rust MMO Gateway at tcp://%s:%d"), *ConnectedHost, ConnectedPort);
-			OnConnectionChanged.Broadcast(true, FString::Printf(TEXT("Connected to %s:%d"), *ConnectedHost, ConnectedPort));
+			UE_LOG(
+				LogForgeBridge,
+				Log,
+				TEXT("Connected to Rust MMO Gateway at tcp://%s:%d (Codec=%s)"),
+				*ConnectedHost,
+				ConnectedPort,
+				*GetActiveWireCodecLabel());
+
+			if (ActiveWireCodec == EForgeWireCodec::CompactBinary)
+			{
+				SendInitialBinaryNegotiationFrames();
+			}
+
+			OnConnectionChanged.Broadcast(
+				true,
+				FString::Printf(TEXT("Connected to %s:%d (%s)"), *ConnectedHost, ConnectedPort, *GetActiveWireCodecLabel()));
 		}
 	}
 
@@ -234,6 +296,75 @@ bool UForgeMmoSubsystem::EnqueueJsonObject(const TSharedRef<FJsonObject>& JsonOb
 	return true;
 }
 
+bool UForgeMmoSubsystem::EnqueueBinaryFrame(const TArray<uint8>& FrameBytes)
+{
+	if (!Socket)
+	{
+		UE_LOG(LogForgeBridge, Warning, TEXT("Cannot send binary MMO frame: not connected."));
+		return false;
+	}
+
+	if (FrameBytes.Num() == 0)
+	{
+		return false;
+	}
+
+	PendingOutboundBytes.Append(FrameBytes);
+
+	if (bIsConnected)
+	{
+		FlushOutboundBuffer();
+	}
+
+	return true;
+}
+
+uint64 UForgeMmoSubsystem::GetMonotonicTimestampMs()
+{
+	const double NowSeconds = FPlatformTime::Seconds();
+	const uint64 CandidateMs = (NowSeconds > 0.0)
+		? static_cast<uint64>(NowSeconds * 1000.0)
+		: 0ull;
+	if (CandidateMs < LastTimestampMs)
+	{
+		return LastTimestampMs;
+	}
+	LastTimestampMs = CandidateMs;
+	return CandidateMs;
+}
+
+void UForgeMmoSubsystem::SendInitialBinaryNegotiationFrames()
+{
+	if (bSentBinaryNegotiation || ActiveWireCodec != EForgeWireCodec::CompactBinary || !Socket)
+	{
+		return;
+	}
+
+	bSentBinaryNegotiation = true;
+
+	// Send immediate binary Ping + initial MoveInput so Rust `:8000` gateway auto-negotiates
+	// CompactBinary on byte 0 (`0xA1`) and registers the player in the active zone.
+	const bool bAlreadyHadQueuedBinaryFrame = (PendingOutboundBytes.Num() > 0);
+	const uint64 NowMs = GetMonotonicTimestampMs();
+
+	TArray<uint8> NegotiationBytes;
+	NegotiationBytes.Reserve(64);
+	FForgeBinaryCodec::EncodePing(NowMs, ++PingNonceCounter, NegotiationBytes);
+
+	if (!bAlreadyHadQueuedBinaryFrame)
+	{
+		FForgeBinaryCodec::EncodeMoveInput(
+			++MoveSequenceCounter,
+			NowMs,
+			LastSentRustPositionMeters,
+			LastSentYawRadians,
+			false,
+			NegotiationBytes);
+	}
+
+	EnqueueBinaryFrame(NegotiationBytes);
+}
+
 void UForgeMmoSubsystem::FlushOutboundBuffer()
 {
 	if (!Socket || !bIsConnected || PendingOutboundBytes.Num() == 0)
@@ -268,6 +399,7 @@ void UForgeMmoSubsystem::FlushOutboundBuffer()
 		}
 
 		TotalSent += BytesSent;
+		TotalBytesSent += static_cast<int64>(BytesSent);
 	}
 
 	if (TotalSent > 0)
@@ -283,63 +415,59 @@ void UForgeMmoSubsystem::PollInboundSocket()
 		return;
 	}
 
+	TArray<uint8>& ActiveInboundBuffer =
+		(ActiveWireCodec == EForgeWireCodec::CompactBinary) ? BinaryInboundBuffer : InboundByteBuffer;
+
 	uint32 PendingSize = 0;
 	while (Socket && Socket->HasPendingData(PendingSize) && PendingSize > 0)
 	{
 		const int32 ReadCap = static_cast<int32>(FMath::Min<uint32>(PendingSize, 65536u));
-		const int32 OldNum = InboundByteBuffer.Num();
-		InboundByteBuffer.AddUninitialized(ReadCap);
+		const int32 OldNum = ActiveInboundBuffer.Num();
+		ActiveInboundBuffer.AddUninitialized(ReadCap);
 
 		int32 BytesRead = 0;
-		const bool bOk = Socket->Recv(InboundByteBuffer.GetData() + OldNum, ReadCap, BytesRead, ESocketReceiveFlags::None);
+		const bool bOk = Socket->Recv(ActiveInboundBuffer.GetData() + OldNum, ReadCap, BytesRead, ESocketReceiveFlags::None);
 		if (!bOk)
 		{
-			InboundByteBuffer.SetNum(OldNum, EAllowShrinking::No);
+			ActiveInboundBuffer.SetNum(OldNum, EAllowShrinking::No);
 			HandleSocketError(TEXT("Socket recv failed"));
 			return;
 		}
 
 		if (BytesRead == 0)
 		{
-			InboundByteBuffer.SetNum(OldNum, EAllowShrinking::No);
+			ActiveInboundBuffer.SetNum(OldNum, EAllowShrinking::No);
 			HandleSocketError(TEXT("Server closed connection"));
 			return;
 		}
 
-		InboundByteBuffer.SetNum(OldNum + BytesRead, EAllowShrinking::No);
+		ActiveInboundBuffer.SetNum(OldNum + BytesRead, EAllowShrinking::No);
+		TotalBytesReceived += static_cast<int64>(BytesRead);
 	}
 
-	// Extract complete '\n'-delimited NDJSON frames.
-	int32 SearchStart = 0;
-	while (SearchStart < InboundByteBuffer.Num())
+	if (ActiveWireCodec == EForgeWireCodec::CompactBinary)
 	{
-		int32 NewlineIndex = INDEX_NONE;
-		for (int32 i = SearchStart; i < InboundByteBuffer.Num(); ++i)
+		FForgeDecodedBinaryServerPacket DecodedPacket;
+		FString DecodeError;
+
+		while (bIsConnected && Socket)
 		{
-			if (InboundByteBuffer[i] == static_cast<uint8>('\n'))
+			const EForgeBinaryDecodeStatus Status =
+				FForgeBinaryCodec::TryDecodeNextServerFrame(BinaryInboundBuffer, DecodedPacket, &DecodeError);
+
+			if (Status == EForgeBinaryDecodeStatus::Incomplete)
 			{
-				NewlineIndex = i;
 				break;
 			}
-		}
 
-		if (NewlineIndex == INDEX_NONE)
-		{
-			break;
-		}
+			if (Status == EForgeBinaryDecodeStatus::ProtocolError)
+			{
+				UE_LOG(LogForgeBridge, Warning, TEXT("CompactBinary decode failure: %s"), *DecodeError);
+				HandleSocketError(FString::Printf(TEXT("Binary protocol error: %s"), *DecodeError));
+				return;
+			}
 
-		int32 LineLen = NewlineIndex - SearchStart;
-		if (LineLen > 0 && InboundByteBuffer[NewlineIndex - 1] == static_cast<uint8>('\r'))
-		{
-			--LineLen;
-		}
-
-		if (LineLen > 0)
-		{
-			const ANSICHAR* RawPtr = reinterpret_cast<const ANSICHAR*>(InboundByteBuffer.GetData() + SearchStart);
-			FUTF8ToTCHAR Utf8Converter(RawPtr, LineLen);
-			FString Line(FStringView(Utf8Converter.Get(), Utf8Converter.Length()));
-			ProcessNdjsonLine(Line);
+			ProcessDecodedBinaryPacket(DecodedPacket);
 
 			// Guard against re-entrant Disconnect() triggered by a Blueprint event handler.
 			if (!bIsConnected || !Socket)
@@ -347,13 +475,55 @@ void UForgeMmoSubsystem::PollInboundSocket()
 				return;
 			}
 		}
-
-		SearchStart = NewlineIndex + 1;
 	}
-
-	if (SearchStart > 0 && SearchStart <= InboundByteBuffer.Num())
+	else
 	{
-		InboundByteBuffer.RemoveAt(0, SearchStart, EAllowShrinking::No);
+		// Extract complete '\n'-delimited NDJSON frames.
+		int32 SearchStart = 0;
+		while (SearchStart < InboundByteBuffer.Num())
+		{
+			int32 NewlineIndex = INDEX_NONE;
+			for (int32 Idx = SearchStart; Idx < InboundByteBuffer.Num(); ++Idx)
+			{
+				if (InboundByteBuffer[Idx] == static_cast<uint8>('\n'))
+				{
+					NewlineIndex = Idx;
+					break;
+				}
+			}
+
+			if (NewlineIndex == INDEX_NONE)
+			{
+				break;
+			}
+
+			int32 LineLen = NewlineIndex - SearchStart;
+			if (LineLen > 0 && InboundByteBuffer[NewlineIndex - 1] == static_cast<uint8>('\r'))
+			{
+				--LineLen;
+			}
+
+			if (LineLen > 0)
+			{
+				const ANSICHAR* RawPtr = reinterpret_cast<const ANSICHAR*>(InboundByteBuffer.GetData() + SearchStart);
+				FUTF8ToTCHAR Utf8Converter(RawPtr, LineLen);
+				FString Line(FStringView(Utf8Converter.Get(), Utf8Converter.Length()));
+				ProcessNdjsonLine(Line);
+
+				// Guard against re-entrant Disconnect() triggered by a Blueprint event handler.
+				if (!bIsConnected || !Socket)
+				{
+					return;
+				}
+			}
+
+			SearchStart = NewlineIndex + 1;
+		}
+
+		if (SearchStart > 0 && SearchStart <= InboundByteBuffer.Num())
+		{
+			InboundByteBuffer.RemoveAt(0, SearchStart, EAllowShrinking::No);
+		}
 	}
 
 	// Detect graceful peer FIN (readable socket with 0 bytes pending) or socket error.
@@ -519,10 +689,168 @@ void UForgeMmoSubsystem::ProcessNdjsonLine(const FString& Line)
 	}
 }
 
+FForgeZoneDescriptor UForgeMmoSubsystem::MakeZoneDescriptorFromId(uint16 ZoneId)
+{
+	FForgeZoneDescriptor Desc;
+	Desc.Id = static_cast<int32>(ZoneId);
+	if (ZoneId == 0u)
+	{
+		Desc.Name = TEXT("Valenford Safe Town (Zone 0)");
+		Desc.bIsSafeTown = true;
+	}
+	else if (ZoneId == 1u)
+	{
+		Desc.Name = TEXT("Redridge Contested Mine & Wilds (Zone 1)");
+		Desc.bIsSafeTown = false;
+	}
+	else
+	{
+		Desc.Name = FString::Printf(TEXT("Zone %u"), static_cast<uint32>(ZoneId));
+		Desc.bIsSafeTown = false;
+	}
+	return Desc;
+}
+
+void UForgeMmoSubsystem::ProcessDecodedBinaryPacket(const FForgeDecodedBinaryServerPacket& Packet)
+{
+	switch (Packet.Type)
+	{
+	case EForgeBinaryServerPacketType::WorldDeltaBatch:
+	{
+		bHasJoinedBinarySession = true;
+
+		const FForgeBinaryWorldDeltaBatch& Batch = Packet.WorldDelta;
+		FForgeWorldDelta Delta;
+		Delta.Tick = static_cast<int64>(Batch.Tick);
+		Delta.WorldHour = Batch.WorldHour;
+		Delta.Zone = MakeZoneDescriptorFromId(Batch.ZoneId);
+		Delta.bHasSafeScale = false;
+		Delta.SafeScale = FVector::OneVector;
+
+		Delta.NearbyPlayers.Reserve(Batch.Entities.Num());
+		for (const FForgeBinaryEntityDelta& Ent : Batch.Entities)
+		{
+			FForgeReplicatedPlayer Player;
+			Player.Entity.Id = static_cast<int64>(Ent.EntityId);
+			Player.Entity.Generation = 1;
+			Player.Name = FString::Printf(TEXT("Entity_%llu"), static_cast<unsigned long long>(Ent.EntityId));
+			Player.ZoneId = static_cast<int32>(Ent.ZoneId);
+			Player.PositionMeters = Ent.PositionMeters;
+			Player.UnrealLocation = Ent.UnrealLocation;
+			Player.Yaw = Ent.Yaw;
+			Player.Uniform = static_cast<EForgeProfessionUniform>(Ent.State.Uniform);
+			Player.PvpState = FForgePvpFlagState();
+			Player.PvpState.Kind = static_cast<EForgePvpFlagKind>(Ent.State.PvpFlag);
+			Player.HpFraction = FForgeBinaryCodec::HpFractionFromByte(Ent.State.HpByte);
+			Player.OreMined = 0;
+			Delta.NearbyPlayers.Add(MoveTemp(Player));
+		}
+
+		CurrentZone = Delta.Zone;
+		LatestWorldDelta = Delta;
+		OnWorldDelta.Broadcast(Delta);
+		break;
+	}
+
+	case EForgeBinaryServerPacketType::CombatHit:
+	{
+		const FForgeBinaryCombatHit& Hit = Packet.CombatHit;
+		FForgeCombatOutcome Outcome;
+		Outcome.Attacker.Id = static_cast<int64>(Hit.AttackerId);
+		Outcome.Attacker.Generation = 1;
+		Outcome.Target.Id = static_cast<int64>(Hit.TargetId);
+		Outcome.Target.Generation = 1;
+		Outcome.Skill = static_cast<EForgeStarterSkill>(Hit.Skill);
+		Outcome.Damage = Hit.Damage;
+		Outcome.TargetHpRemaining = FForgeBinaryCodec::HpFractionFromByte(Hit.TargetHpByte);
+		Outcome.bLethalKill = Hit.bLethalKill;
+		Outcome.AttackerPvpState = FForgePvpFlagState();
+		Outcome.AttackerPvpState.Kind = static_cast<EForgePvpFlagKind>(Hit.AttackerPvp);
+		Outcome.KillerDropChance = 0.0f;
+
+		OnCombatEvent.Broadcast(Outcome);
+		break;
+	}
+
+	case EForgeBinaryServerPacketType::ZoneHandoff:
+	{
+		bHasJoinedBinarySession = true;
+
+		const FForgeBinaryZoneHandoff& Handoff = Packet.ZoneHandoff;
+		const FForgeZoneDescriptor FromZone = MakeZoneDescriptorFromId(Handoff.FromZone);
+		const FForgeZoneDescriptor ToZone = MakeZoneDescriptorFromId(Handoff.ToZone);
+
+		if (!LocalEntityId.IsValid() && Handoff.EntityId > 0ull)
+		{
+			LocalEntityId.Id = static_cast<int64>(Handoff.EntityId);
+			LocalEntityId.Generation = 1;
+		}
+
+		CurrentZone = ToZone;
+		UE_LOG(
+			LogForgeBridge,
+			Log,
+			TEXT("Binary Seamless Zone Handoff: Entity=%llu %s -> %s (Token=%llu)"),
+			static_cast<unsigned long long>(Handoff.EntityId),
+			*FromZone.Name,
+			*ToZone.Name,
+			static_cast<unsigned long long>(Handoff.HandoffToken));
+		OnZoneHandoff.Broadcast(FromZone, ToZone);
+		break;
+	}
+
+	case EForgeBinaryServerPacketType::Pong:
+	{
+		bHasJoinedBinarySession = true;
+
+		const FForgeBinaryPong& Pong = Packet.Pong;
+		const uint64 NowMs = GetMonotonicTimestampMs();
+		const int64 RttMs = (NowMs >= Pong.ClientTimeMs)
+			? static_cast<int64>(NowMs - Pong.ClientTimeMs)
+			: 0;
+
+		const FString Notice = FString::Printf(
+			TEXT("CompactBinary Pong (RTT=%lld ms, Nonce=%u, ServerTime=%llu)"),
+			static_cast<long long>(RttMs),
+			Pong.Nonce,
+			static_cast<unsigned long long>(Pong.ServerTimeMs));
+		UE_LOG(LogForgeBridge, Verbose, TEXT("%s"), *Notice);
+		OnActionNotice.Broadcast(true, Notice);
+		break;
+	}
+
+	case EForgeBinaryServerPacketType::None:
+	default:
+		break;
+	}
+}
+
 // ---- Outbound ClientMessage Implementations ----
 
 bool UForgeMmoSubsystem::SendJoin(const FString& PlayerName, EForgeArchetype Archetype)
 {
+	if (ActiveWireCodec == EForgeWireCodec::CompactBinary)
+	{
+		if (!Socket)
+		{
+			UE_LOG(LogForgeBridge, Warning, TEXT("Cannot join binary MMO session: not connected."));
+			return false;
+		}
+
+		// CompactBinary auto-negotiates and joins on byte 0 (`0xA1`) via Ping + MoveInput;
+		// never inject raw JSON bytes onto an active binary stream.
+		UE_LOG(
+			LogForgeBridge,
+			Verbose,
+			TEXT("SendJoin(%s) acknowledged in CompactBinary mode (auto-negotiated via binary Ping/MoveInput)."),
+			*PlayerName);
+		if (bIsConnected && !bSentBinaryNegotiation)
+		{
+			SendInitialBinaryNegotiationFrames();
+		}
+		return true;
+	}
+
 	TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
 	Obj->SetStringField(TEXT("type"), TEXT("Join"));
 	Obj->SetStringField(TEXT("player_name"), PlayerName);
@@ -532,6 +860,31 @@ bool UForgeMmoSubsystem::SendJoin(const FString& PlayerName, EForgeArchetype Arc
 
 bool UForgeMmoSubsystem::SendMoveInput(const FVector& RustPositionMeters, float YawRadians)
 {
+	return SendMoveInputWithSprint(RustPositionMeters, YawRadians, false);
+}
+
+bool UForgeMmoSubsystem::SendMoveInputWithSprint(const FVector& RustPositionMeters, float YawRadians, bool bIsSprinting)
+{
+	LastSentRustPositionMeters = RustPositionMeters;
+	LastSentYawRadians = YawRadians;
+
+	if (ActiveWireCodec == EForgeWireCodec::CompactBinary)
+	{
+		TArray<uint8> Frame;
+		if (!FForgeBinaryCodec::EncodeMoveInput(
+				++MoveSequenceCounter,
+				GetMonotonicTimestampMs(),
+				RustPositionMeters,
+				YawRadians,
+				bIsSprinting,
+				Frame))
+		{
+			UE_LOG(LogForgeBridge, Warning, TEXT("Failed to encode CompactBinary MoveInput (non-finite or out-of-range coordinates)."));
+			return false;
+		}
+		return EnqueueBinaryFrame(Frame);
+	}
+
 	TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
 	Obj->SetStringField(TEXT("type"), TEXT("MoveInput"));
 
@@ -552,8 +905,59 @@ bool UForgeMmoSubsystem::SendMoveInputFromUnreal(const FVector& UnrealLocationCm
 	return SendMoveInput(UnrealCmToRustMeters(UnrealLocationCm), FMath::DegreesToRadians(UnrealYawDegrees));
 }
 
+bool UForgeMmoSubsystem::SendJump(const FVector& RustPositionMeters, float YawRadians)
+{
+	LastSentRustPositionMeters = RustPositionMeters;
+	LastSentYawRadians = YawRadians;
+
+	if (ActiveWireCodec == EForgeWireCodec::CompactBinary)
+	{
+		TArray<uint8> Frame;
+		if (!FForgeBinaryCodec::EncodeJump(
+				++MoveSequenceCounter,
+				GetMonotonicTimestampMs(),
+				RustPositionMeters,
+				YawRadians,
+				Frame))
+		{
+			UE_LOG(LogForgeBridge, Warning, TEXT("Failed to encode CompactBinary Jump (non-finite or out-of-range coordinates)."));
+			return false;
+		}
+		return EnqueueBinaryFrame(Frame);
+	}
+
+	return SendMoveInput(RustPositionMeters, YawRadians);
+}
+
+bool UForgeMmoSubsystem::SendJumpFromUnreal(const FVector& UnrealLocationCm, float UnrealYawDegrees)
+{
+	return SendJump(UnrealCmToRustMeters(UnrealLocationCm), FMath::DegreesToRadians(UnrealYawDegrees));
+}
+
+bool UForgeMmoSubsystem::SendPing()
+{
+	if (ActiveWireCodec != EForgeWireCodec::CompactBinary)
+	{
+		UE_LOG(LogForgeBridge, Verbose, TEXT("SendPing ignored in JsonNdjson mode (binary-only opcode 0x04)."));
+		return false;
+	}
+
+	TArray<uint8> Frame;
+	if (!FForgeBinaryCodec::EncodePing(GetMonotonicTimestampMs(), ++PingNonceCounter, Frame))
+	{
+		return false;
+	}
+	return EnqueueBinaryFrame(Frame);
+}
+
 bool UForgeMmoSubsystem::SendEquipUniform(EForgeProfessionUniform Uniform)
 {
+	if (ActiveWireCodec == EForgeWireCodec::CompactBinary)
+	{
+		UE_LOG(LogForgeBridge, Warning, TEXT("SendEquipUniform is only supported in JsonNdjson mode; refusing to emit JSON onto CompactBinary stream."));
+		return false;
+	}
+
 	TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
 	Obj->SetStringField(TEXT("type"), TEXT("EquipUniform"));
 	Obj->SetStringField(TEXT("uniform"), UniformToString(Uniform));
@@ -562,6 +966,12 @@ bool UForgeMmoSubsystem::SendEquipUniform(EForgeProfessionUniform Uniform)
 
 bool UForgeMmoSubsystem::SendAttemptMine()
 {
+	if (ActiveWireCodec == EForgeWireCodec::CompactBinary)
+	{
+		UE_LOG(LogForgeBridge, Warning, TEXT("SendAttemptMine is only supported in JsonNdjson mode; refusing to emit JSON onto CompactBinary stream."));
+		return false;
+	}
+
 	TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
 	Obj->SetStringField(TEXT("type"), TEXT("AttemptMine"));
 	return EnqueueJsonObject(Obj);
@@ -569,6 +979,25 @@ bool UForgeMmoSubsystem::SendAttemptMine()
 
 bool UForgeMmoSubsystem::SendCastStarterSkill(EForgeStarterSkill Skill, bool bHasExplicitTarget, FForgeEntityId TargetEntity)
 {
+	if (ActiveWireCodec == EForgeWireCodec::CompactBinary)
+	{
+		const bool bTargetValid = bHasExplicitTarget && TargetEntity.IsValid();
+		const uint64 WireTargetId = bTargetValid ? static_cast<uint64>(TargetEntity.Id) : 0ull;
+
+		TArray<uint8> Frame;
+		if (!FForgeBinaryCodec::EncodeCastSkill(
+				static_cast<EForgeBinaryStarterSkill>(Skill),
+				bTargetValid,
+				WireTargetId,
+				LastSentYawRadians,
+				Frame))
+		{
+			UE_LOG(LogForgeBridge, Warning, TEXT("Failed to encode CompactBinary CastSkill."));
+			return false;
+		}
+		return EnqueueBinaryFrame(Frame);
+	}
+
 	TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
 	Obj->SetStringField(TEXT("type"), TEXT("CastStarterSkill"));
 	if (bHasExplicitTarget && TargetEntity.IsValid())
@@ -590,6 +1019,12 @@ bool UForgeMmoSubsystem::SendCastStarterSkillAutoTarget(EForgeStarterSkill Skill
 
 bool UForgeMmoSubsystem::SendAdvanceClock(float Hours)
 {
+	if (ActiveWireCodec == EForgeWireCodec::CompactBinary)
+	{
+		UE_LOG(LogForgeBridge, Warning, TEXT("SendAdvanceClock is only supported in JsonNdjson mode; refusing to emit JSON onto CompactBinary stream."));
+		return false;
+	}
+
 	TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
 	Obj->SetStringField(TEXT("type"), TEXT("AdvanceClock"));
 	Obj->SetNumberField(TEXT("hours"), Hours);
@@ -598,6 +1033,12 @@ bool UForgeMmoSubsystem::SendAdvanceClock(float Hours)
 
 bool UForgeMmoSubsystem::SendDepositSafe(int64 Gold)
 {
+	if (ActiveWireCodec == EForgeWireCodec::CompactBinary)
+	{
+		UE_LOG(LogForgeBridge, Warning, TEXT("SendDepositSafe is only supported in JsonNdjson mode; refusing to emit JSON onto CompactBinary stream."));
+		return false;
+	}
+
 	TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
 	Obj->SetStringField(TEXT("type"), TEXT("DepositSafe"));
 	// Emit exact JSON integer token so Rust serde_json u64 never sees a float like 100.0.
@@ -609,12 +1050,12 @@ bool UForgeMmoSubsystem::SendDepositSafe(int64 Gold)
 
 FVector UForgeMmoSubsystem::RustMetersToUnrealCm(const FVector& RustPosMeters)
 {
-	return FVector(RustPosMeters.X * 100.0, RustPosMeters.Z * 100.0, RustPosMeters.Y * 100.0);
+	return FForgeBinaryCodec::RustMetersToUnrealCm(RustPosMeters);
 }
 
 FVector UForgeMmoSubsystem::UnrealCmToRustMeters(const FVector& UnrealCm)
 {
-	return FVector(UnrealCm.X * 0.01, UnrealCm.Z * 0.01, UnrealCm.Y * 0.01);
+	return FForgeBinaryCodec::UnrealCmToRustMeters(UnrealCm);
 }
 
 // ---- Wire Enum & Struct Converters ----
