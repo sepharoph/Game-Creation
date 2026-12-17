@@ -32,6 +32,14 @@ namespace FateHudPalette
 	static const FLinearColor OfflineAmber(0.95f, 0.56f, 0.22f, 1.0f);
 	static const FLinearColor FpsRed(0.95f, 0.28f, 0.26f, 1.0f);
 
+	// Interactive WoW action bar hover, GCD sweep & cast flash tones
+	static const FLinearColor HoverGoldBorder(1.00f, 0.88f, 0.36f, 1.00f);
+	static const FLinearColor HoverGoldFill(0.95f, 0.80f, 0.35f, 0.14f);
+	static const FLinearColor CastFlashGoldFill(1.00f, 0.86f, 0.32f, 0.44f);
+	static const FLinearColor CastFlashGoldBorder(1.00f, 0.94f, 0.56f, 1.00f);
+	static const FLinearColor GcdSweepOverlay(0.02f, 0.02f, 0.04f, 0.72f);
+	static const FLinearColor GcdSweepEdge(0.96f, 0.78f, 0.30f, 0.92f);
+
 	// Lore book parchment & leather tones
 	static const FLinearColor BookDimBackdrop(0.02f, 0.02f, 0.03f, 0.64f);
 	static const FLinearColor BookLeatherCover(0.18f, 0.10f, 0.06f, 0.97f);
@@ -45,16 +53,77 @@ AFateHud::AFateHud()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	FMemory::Memzero(FrameTimeHistoryMs, sizeof(FrameTimeHistoryMs));
+	InitializeCachedLabels();
 }
 
 void AFateHud::BeginPlay()
 {
 	Super::BeginPlay();
 
+	InitializeCachedLabels();
 	VisibleSkillBarCount = FMath::Clamp(UForgeSettingsLibrary::GetVisibleSkillBarCount(), 1, 6);
 	ActiveGraphicsQuality = UForgeSettingsLibrary::GetGraphicsQualityPreset();
 	EnsureLoreBooksLoaded();
 	RefreshCachedTelemetry(true);
+}
+
+void AFateHud::InitializeCachedLabels()
+{
+	if (bCachedLabelsInitialized)
+	{
+		return;
+	}
+	bCachedLabelsInitialized = true;
+
+	CachedPlateTitle = TEXT("FATE OF THE FUTURE - World of Veldris");
+	CachedCollapsedControlsLabel = TEXT("[H] Controls | [K] Keys");
+
+	CachedHelpLines.Reset();
+	CachedHelpLines.Reserve(5);
+	CachedHelpLines.Add(TEXT("WOW CONTROLS  ([H] Hide | [K] Keybinds)"));
+	CachedHelpLines.Add(TEXT("W/S Move & Backpedal | A/D Turn (Strafe w/ RMB) | Q/E Strafe"));
+	CachedHelpLines.Add(TEXT("LMB Orbit Camera | RMB Steer | LMB+RMB Run | NumLock/MMB Auto-Run"));
+	CachedHelpLines.Add(TEXT("Space Jump | Scroll/V 1st-3rd | 1-6 or Click Cast | F1-F6 Bars"));
+	CachedHelpLines.Add(TEXT("F7-F11 Perf/Quality/FPS/VSync | B 46 Books ([ / ]  , / .)"));
+
+	CachedKeybindsTitle = TEXT("WORLD OF VELDRIS - WOW KEYBINDS REFERENCE  ([K] Close)");
+	CachedKeybindsLeftHeader = TEXT("MOVEMENT & CAMERA (WOW DEFAULT)");
+	CachedKeybindsRightHeader = TEXT("ACTION BARS, GRAPHICS & ARCHIVE");
+	CachedKeybindsFooter = TEXT("Tip: Hover & Left-Click any Action Bar slot with the MMO cursor or press 1-6 to cast (1.2s GCD).");
+
+	CachedKeybindsLeftLines.Reset();
+	CachedKeybindsLeftLines.Reserve(9);
+	CachedKeybindsLeftLines.Add(TEXT("W / S           : Move Forward / Backpedal"));
+	CachedKeybindsLeftLines.Add(TEXT("A / D           : Turn Left / Right (Strafe w/ RMB)"));
+	CachedKeybindsLeftLines.Add(TEXT("Q / E           : Strafe Left / Right"));
+	CachedKeybindsLeftLines.Add(TEXT("LMB Drag        : Orbit Camera Freely"));
+	CachedKeybindsLeftLines.Add(TEXT("RMB Drag        : Steer Character & Camera"));
+	CachedKeybindsLeftLines.Add(TEXT("LMB + RMB       : Hold Both to Run Forward"));
+	CachedKeybindsLeftLines.Add(TEXT("NumLock / MMB   : Toggle Auto-Run"));
+	CachedKeybindsLeftLines.Add(TEXT("Space / Shift   : Jump / Sprint"));
+	CachedKeybindsLeftLines.Add(TEXT("Scroll / V      : Smooth Zoom / 1st-3rd Toggle"));
+
+	CachedKeybindsRightLines.Reset();
+	CachedKeybindsRightLines.Reserve(9);
+	CachedKeybindsRightLines.Add(TEXT("1 - 6 / Click   : Cast Bar 1 Skill (1.2s GCD)"));
+	CachedKeybindsRightLines.Add(TEXT("F1 - F6         : Show 1 to 6 Action Bars"));
+	CachedKeybindsRightLines.Add(TEXT("F7 / F8         : Step Graphics Quality (- / +)"));
+	CachedKeybindsRightLines.Add(TEXT("F9              : Auto-Optimize GPU / TSR / Lumen"));
+	CachedKeybindsRightLines.Add(TEXT("F10             : Cycle FPS Cap (60/120/Uncapped)"));
+	CachedKeybindsRightLines.Add(TEXT("F11             : Toggle VSync ON / OFF"));
+	CachedKeybindsRightLines.Add(TEXT("B               : Open / Close 46 Lore Books"));
+	CachedKeybindsRightLines.Add(TEXT("[ / ]  &  , / . : Switch Lore Book / Turn Pages"));
+	CachedKeybindsRightLines.Add(TEXT("H / K           : Toggle Controls Strip / Keybinds"));
+
+	for (int32 BarIdx = 0; BarIdx < MaxSkillBars; ++BarIdx)
+	{
+		CachedBarBadgeLabels[BarIdx] = FString::Printf(TEXT("B%d"), BarIdx + 1);
+		for (int32 SlotIdx = 0; SlotIdx < SlotsPerSkillBar; ++SlotIdx)
+		{
+			CachedKeybindLabels[BarIdx][SlotIdx] = GetSkillBarKeybindLabel(BarIdx, SlotIdx);
+			CachedSkillSlotLabels[BarIdx][SlotIdx] = GetSkillSlotLabel(BarIdx, SlotIdx);
+		}
+	}
 }
 
 void AFateHud::EnsureLoreBooksLoaded()
@@ -171,6 +240,7 @@ void AFateHud::ToggleLoreBookReader()
 	if (!bBookReaderOpen)
 	{
 		EnsureLoreBooksLoaded();
+		bKeybindsOverlayVisible = false;
 	}
 
 	bBookReaderOpen = !bBookReaderOpen;
@@ -241,6 +311,84 @@ void AFateHud::PrevLoreSpread()
 void AFateHud::ToggleHelpOverlay()
 {
 	bHelpOverlayVisible = !bHelpOverlayVisible;
+}
+
+void AFateHud::ToggleKeybindsOverlay()
+{
+	bKeybindsOverlayVisible = !bKeybindsOverlayVisible;
+	if (bKeybindsOverlayVisible)
+	{
+		bBookReaderOpen = false;
+	}
+}
+
+bool AFateHud::IsGlobalCooldownActive() const
+{
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetTimeSeconds() : FPlatformTime::Seconds();
+	return Now < GcdEndTimeSeconds;
+}
+
+float AFateHud::GetGlobalCooldownRemainingFraction() const
+{
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetTimeSeconds() : FPlatformTime::Seconds();
+	if (Now >= GcdEndTimeSeconds)
+	{
+		return 0.0f;
+	}
+
+	const double TotalDuration = FMath::Max(static_cast<double>(KINDA_SMALL_NUMBER), GcdEndTimeSeconds - GcdStartTimeSeconds);
+	const double Remaining = GcdEndTimeSeconds - Now;
+	return FMath::Clamp(static_cast<float>(Remaining / TotalDuration), 0.0f, 1.0f);
+}
+
+bool AFateHud::TriggerSkillSlotCast(int32 BarIndex, int32 SlotIndex)
+{
+	if (BarIndex < 0 || BarIndex >= MaxSkillBars || SlotIndex < 0 || SlotIndex >= SlotsPerSkillBar)
+	{
+		return false;
+	}
+
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetTimeSeconds() : FPlatformTime::Seconds();
+	if (Now < GcdEndTimeSeconds)
+	{
+		const float RemainingSec = FMath::Max(0.1f, static_cast<float>(GcdEndTimeSeconds - Now));
+		ShowStatusToast(FString::Printf(TEXT("Global Cooldown (%.1fs)"), RemainingSec));
+		return false;
+	}
+
+	GcdStartTimeSeconds = Now;
+	GcdEndTimeSeconds = Now + static_cast<double>(GlobalCooldownSeconds);
+	LastCastBarIndex = BarIndex;
+	LastCastSlotIndex = SlotIndex;
+	LastCastFlashEndTimeSeconds = Now + static_cast<double>(CastFlashDurationSeconds);
+
+	const FString CastDisplayName = GetSkillCastDisplayName(BarIndex, SlotIndex);
+	if (BarIndex == 0)
+	{
+		ShowStatusToast(FString::Printf(TEXT("Casting: %s [Slot %d]"), *CastDisplayName, SlotIndex + 1));
+	}
+	else
+	{
+		ShowStatusToast(FString::Printf(TEXT("Casting: %s [B%d Slot %d]"), *CastDisplayName, BarIndex + 1, SlotIndex + 1));
+	}
+
+	if (UGameInstance* GameInst = GetGameInstance())
+	{
+		if (UForgeMmoSubsystem* Mmo = GameInst->GetSubsystem<UForgeMmoSubsystem>())
+		{
+			if (Mmo->IsConnected())
+			{
+				const EForgeStarterSkill WireSkill =
+					(SlotIndex == 1) ? EForgeStarterSkill::MageBolt : EForgeStarterSkill::FighterStrike;
+				Mmo->SendCastStarterSkill(WireSkill, false, FForgeEntityId());
+			}
+		}
+	}
+
+	return true;
 }
 
 void AFateHud::ProcessHudHotkeys()
@@ -328,6 +476,40 @@ void AFateHud::ProcessHudHotkeys()
 	{
 		ToggleHelpOverlay();
 	}
+
+	if (PC->WasInputKeyJustPressed(EKeys::K))
+	{
+		ToggleKeybindsOverlay();
+	}
+
+	// Bar 1 WoW hotkeys 1-6 (disabled while full-screen Lore Book modal is open)
+	if (!bBookReaderOpen)
+	{
+		if (PC->WasInputKeyJustPressed(EKeys::One))
+		{
+			TriggerSkillSlotCast(0, 0);
+		}
+		else if (PC->WasInputKeyJustPressed(EKeys::Two))
+		{
+			TriggerSkillSlotCast(0, 1);
+		}
+		else if (PC->WasInputKeyJustPressed(EKeys::Three))
+		{
+			TriggerSkillSlotCast(0, 2);
+		}
+		else if (PC->WasInputKeyJustPressed(EKeys::Four))
+		{
+			TriggerSkillSlotCast(0, 3);
+		}
+		else if (PC->WasInputKeyJustPressed(EKeys::Five))
+		{
+			TriggerSkillSlotCast(0, 4);
+		}
+		else if (PC->WasInputKeyJustPressed(EKeys::Six))
+		{
+			TriggerSkillSlotCast(0, 5);
+		}
+	}
 }
 
 void AFateHud::RecordFrameTelemetrySample()
@@ -408,28 +590,34 @@ void AFateHud::RefreshCachedTelemetry(bool bForce)
 	const FString RawLumenLabel = UForgeSettingsLibrary::GetLumenModeLabel();
 	CachedLumenModeLabel = RawLumenLabel.IsEmpty() ? TEXT("OFF") : RawLumenLabel.ToUpper();
 
-	// Throttled live Rust MMO status & camera mode reads
+	// Throttled live Rust MMO status, wire codec label & camera mode reads
 	bCachedMmoConnected = false;
+	CachedWireCodecLabel = TEXT("CompactBinary");
 	FString ZoneSuffix;
 	if (UGameInstance* GameInst = GetGameInstance())
 	{
 		if (const UForgeMmoSubsystem* MmoSubsystem = GameInst->GetSubsystem<UForgeMmoSubsystem>())
 		{
 			bCachedMmoConnected = MmoSubsystem->IsConnected();
+			const FString ActiveCodec = MmoSubsystem->GetActiveWireCodecLabel();
+			if (!ActiveCodec.IsEmpty())
+			{
+				CachedWireCodecLabel = ActiveCodec;
+			}
 			if (bCachedMmoConnected && MmoSubsystem->HasJoined())
 			{
 				const FForgeZoneDescriptor ZoneDesc = MmoSubsystem->GetCurrentZone();
 				if (!ZoneDesc.Name.IsEmpty())
 				{
-					ZoneSuffix = FString::Printf(TEXT("  [%s]"), *ZoneDesc.Name);
+					ZoneSuffix = FString::Printf(TEXT(" - %s"), *ZoneDesc.Name);
 				}
 			}
 		}
 	}
 
 	CachedMmoStatusText = bCachedMmoConnected
-		? FString::Printf(TEXT("CONNECTED 127.0.0.1:8000%s"), *ZoneSuffix)
-		: TEXT("OFFLINE - Local Sandbox");
+		? FString::Printf(TEXT("CONNECTED [%s] 127.0.0.1:8000%s"), *CachedWireCodecLabel, *ZoneSuffix)
+		: FString::Printf(TEXT("OFFLINE [%s] - Local Sandbox"), *CachedWireCodecLabel);
 
 	const TCHAR* CameraModeLabel = TEXT("3rd Person");
 	if (const APlayerController* PC = GetOwningPlayerController())
@@ -470,14 +658,145 @@ void AFateHud::RefreshCachedTelemetry(bool bForce)
 		CameraModeLabel);
 
 	CachedHudStateLine = FString::Printf(
-		TEXT("Skill Bars: %d/6 (F1-F6)   |   Lore Tomes: %d ([B] Read)"),
+		TEXT("Skill Bars: %d/6 (F1-F6)  |  Lore Tomes: %d ([B])  |  [K] Keybinds"),
 		VisibleSkillBarCount,
 		LoadedBooks.Num());
+}
+
+void AFateHud::UpdateSkillSlotLayout(float ViewW, float ViewH)
+{
+	const int32 NumBars = FMath::Clamp(VisibleSkillBarCount, 1, MaxSkillBars);
+
+	constexpr float BadgeW = 24.0f;
+	constexpr float SlotGap = 4.0f;
+	constexpr float BarPadX = 6.0f;
+	constexpr float BarPadY = 4.0f;
+	constexpr float BarGap = 5.0f;
+	constexpr float BottomMargin = 14.0f;
+
+	const float MaxBarBudgetW = FMath::Max(520.0f, ViewW - 48.0f);
+	const float SlotW = FMath::Clamp(
+		(MaxBarBudgetW - BadgeW - (BarPadX * 2.0f) - ((SlotsPerSkillBar - 1) * SlotGap)) / static_cast<float>(SlotsPerSkillBar),
+		42.0f,
+		60.0f);
+
+	const float MaxStackBudgetH = FMath::Max(220.0f, ViewH * 0.44f);
+	const float SlotH = FMath::Clamp(
+		((MaxStackBudgetH - ((NumBars - 1) * BarGap)) / static_cast<float>(NumBars)) - (BarPadY * 2.0f),
+		30.0f,
+		42.0f);
+
+	const float BarW = BadgeW + (SlotsPerSkillBar * SlotW) + ((SlotsPerSkillBar - 1) * SlotGap) + (BarPadX * 2.0f);
+	const float BarH = SlotH + (BarPadY * 2.0f);
+	const float StartX = FMath::FloorToFloat((ViewW - BarW) * 0.5f);
+
+	CachedSkillBarGeometry.NumBars = NumBars;
+	CachedSkillBarGeometry.StartX = StartX;
+	CachedSkillBarGeometry.BarW = BarW;
+	CachedSkillBarGeometry.BarH = BarH;
+	CachedSkillBarGeometry.BadgeW = BadgeW;
+	CachedSkillBarGeometry.BarPadX = BarPadX;
+	CachedSkillBarGeometry.BarPadY = BarPadY;
+	CachedSkillBarGeometry.BarGap = BarGap;
+	CachedSkillBarGeometry.BottomMargin = BottomMargin;
+	CachedSkillBarGeometry.SlotW = SlotW;
+	CachedSkillBarGeometry.SlotH = SlotH;
+	CachedSkillBarGeometry.SlotGap = SlotGap;
+
+	const float SlotsOriginX = StartX + BarPadX + BadgeW;
+
+	for (int32 BarIdx = 0; BarIdx < NumBars; ++BarIdx)
+	{
+		// Bar 0 sits at the bottom; Bars 1..5 stack upward
+		const float BarY = ViewH - BottomMargin - BarH - (BarIdx * (BarH + BarGap));
+		const float SlotY = BarY + BarPadY;
+
+		for (int32 SlotIdx = 0; SlotIdx < SlotsPerSkillBar; ++SlotIdx)
+		{
+			FSkillSlotRect& Rect = CachedSkillSlotRects[BarIdx][SlotIdx];
+			Rect.X = SlotsOriginX + (SlotIdx * (SlotW + SlotGap));
+			Rect.Y = SlotY;
+			Rect.W = SlotW;
+			Rect.H = SlotH;
+		}
+	}
+
+	for (int32 BarIdx = NumBars; BarIdx < MaxSkillBars; ++BarIdx)
+	{
+		for (int32 SlotIdx = 0; SlotIdx < SlotsPerSkillBar; ++SlotIdx)
+		{
+			CachedSkillSlotRects[BarIdx][SlotIdx] = FSkillSlotRect{};
+		}
+	}
+}
+
+void AFateHud::UpdateSkillBarInteraction()
+{
+	APlayerController* PC = GetOwningPlayerController();
+	if (!PC || bBookReaderOpen)
+	{
+		HoveredBarIndex = INDEX_NONE;
+		HoveredSlotIndex = INDEX_NONE;
+		bWasCursorVisibleLastFrame = PC ? static_cast<bool>(PC->bShowMouseCursor) : false;
+		return;
+	}
+
+	const bool bCursorVisibleNow = static_cast<bool>(PC->bShowMouseCursor);
+	const int32 PrevHoveredBar = HoveredBarIndex;
+	const int32 PrevHoveredSlot = HoveredSlotIndex;
+
+	HoveredBarIndex = INDEX_NONE;
+	HoveredSlotIndex = INDEX_NONE;
+
+	const bool bLeftClickJustPressed = PC->WasInputKeyJustPressed(EKeys::LeftMouseButton);
+
+	if (bCursorVisibleNow)
+	{
+		float MouseX = 0.0f;
+		float MouseY = 0.0f;
+		if (PC->GetMousePosition(MouseX, MouseY))
+		{
+			const int32 NumBars = FMath::Clamp(CachedSkillBarGeometry.NumBars, 0, MaxSkillBars);
+			for (int32 BarIdx = 0; BarIdx < NumBars; ++BarIdx)
+			{
+				for (int32 SlotIdx = 0; SlotIdx < SlotsPerSkillBar; ++SlotIdx)
+				{
+					if (CachedSkillSlotRects[BarIdx][SlotIdx].Contains(MouseX, MouseY))
+					{
+						HoveredBarIndex = BarIdx;
+						HoveredSlotIndex = SlotIdx;
+						break;
+					}
+				}
+				if (HoveredBarIndex != INDEX_NONE)
+				{
+					break;
+				}
+			}
+		}
+
+		if (bLeftClickJustPressed && HoveredBarIndex != INDEX_NONE && HoveredSlotIndex != INDEX_NONE)
+		{
+			TriggerSkillSlotCast(HoveredBarIndex, HoveredSlotIndex);
+		}
+	}
+	else if (bWasCursorVisibleLastFrame && bLeftClickJustPressed && PrevHoveredBar != INDEX_NONE && PrevHoveredSlot != INDEX_NONE)
+	{
+		// Cursor was visible and hovered over this slot right as LMB was pressed (even if character Tick hid cursor on LMB-down)
+		TriggerSkillSlotCast(PrevHoveredBar, PrevHoveredSlot);
+	}
+
+	bWasCursorVisibleLastFrame = bCursorVisibleNow;
 }
 
 void AFateHud::DrawHUD()
 {
 	Super::DrawHUD();
+
+	if (!bCachedLabelsInitialized)
+	{
+		InitializeCachedLabels();
+	}
 
 	RecordFrameTelemetrySample();
 	ProcessHudHotkeys();
@@ -510,9 +829,17 @@ void AFateHud::DrawHUD()
 		return;
 	}
 
+	UpdateSkillSlotLayout(ViewW, ViewH);
+	UpdateSkillBarInteraction();
+
 	DrawTopLeftPlate(MediumFont, SmallFont);
 	DrawHelpOverlay(SmallFont, ViewW);
-	DrawSkillBars(SmallFont, ViewW, ViewH);
+	DrawSkillBars(SmallFont, ViewH);
+
+	if (bKeybindsOverlayVisible && !bBookReaderOpen)
+	{
+		DrawKeybindsOverlay(MediumFont, SmallFont, ViewW, ViewH);
+	}
 
 	if (bBookReaderOpen)
 	{
@@ -526,7 +853,7 @@ void AFateHud::DrawTopLeftPlate(UFont* MediumFont, UFont* SmallFont)
 {
 	const float PlateX = 16.0f;
 	const float PlateY = 16.0f;
-	const float PlateW = 472.0f;
+	const float PlateW = 504.0f;
 	const float PlateH = 116.0f;
 
 	DrawFramedBox(PlateX, PlateY, PlateW, PlateH, FateHudPalette::PanelBg, FateHudPalette::GoldBorder, 2.0f);
@@ -534,9 +861,8 @@ void AFateHud::DrawTopLeftPlate(UFont* MediumFont, UFont* SmallFont)
 	// Decorative gold accent stripe along top inner edge
 	DrawRect(FLinearColor(0.76f, 0.60f, 0.25f, 0.28f), PlateX + 2.0f, PlateY + 2.0f, PlateW - 4.0f, 24.0f);
 
-	static const FString PlateTitle(TEXT("FATE OF THE FUTURE - World of Veldris"));
 	DrawText(
-		PlateTitle,
+		CachedPlateTitle,
 		FateHudPalette::TitleGold,
 		PlateX + 12.0f,
 		PlateY + 6.0f,
@@ -544,10 +870,10 @@ void AFateHud::DrawTopLeftPlate(UFont* MediumFont, UFont* SmallFont)
 		0.92f,
 		false);
 
-	// Cached Rust MMO connection status
+	// Cached Rust MMO connection & active wire codec status
 	const FLinearColor StatusColor = bCachedMmoConnected ? FateHudPalette::OnlineGreen : FateHudPalette::OfflineAmber;
 	DrawRect(StatusColor, PlateX + 12.0f, PlateY + 35.0f, 8.0f, 8.0f);
-	DrawText(CachedMmoStatusText, StatusColor, PlateX + 26.0f, PlateY + 31.0f, SmallFont, 0.96f, false);
+	DrawText(CachedMmoStatusText, StatusColor, PlateX + 26.0f, PlateY + 31.0f, SmallFont, 0.92f, false);
 
 	// Recessed live performance telemetry strip (zero per-frame heap/stat churn)
 	DrawRect(FateHudPalette::TelemetryStripBg, PlateX + 6.0f, PlateY + 48.0f, PlateW - 12.0f, 38.0f);
@@ -576,40 +902,27 @@ void AFateHud::DrawTopLeftPlate(UFont* MediumFont, UFont* SmallFont)
 		0.90f,
 		false);
 
-	DrawText(CachedHudStateLine, FateHudPalette::MutedText, PlateX + 12.0f, PlateY + 93.0f, SmallFont, 0.94f, false);
+	DrawText(CachedHudStateLine, FateHudPalette::MutedText, PlateX + 12.0f, PlateY + 93.0f, SmallFont, 0.92f, false);
 }
 
 void AFateHud::DrawHelpOverlay(UFont* SmallFont, float ViewW)
 {
 	if (!bHelpOverlayVisible)
 	{
-		const float PillW = 104.0f;
+		const float PillW = 162.0f;
 		const float PillH = 26.0f;
-		const float PillX = ViewW - PillW - 16.0f;
+		const float PillX = FMath::Max(16.0f, ViewW - PillW - 16.0f);
 		const float PillY = 16.0f;
 		DrawFramedBox(PillX, PillY, PillW, PillH, FateHudPalette::PanelBg, FateHudPalette::SubtleBorder, 1.5f);
-		static const FString CollapsedControlsLabel(TEXT("[H] Controls"));
-		DrawText(CollapsedControlsLabel, FateHudPalette::MutedText, PillX + 10.0f, PillY + 6.0f, SmallFont, 0.95f, false);
+		DrawText(CachedCollapsedControlsLabel, FateHudPalette::MutedText, PillX + 10.0f, PillY + 6.0f, SmallFont, 0.92f, false);
 		return;
 	}
 
-	static const TCHAR* HelpLines[] = {
-		TEXT("CONTROLS  ([H] Hide)"),
-		TEXT("F1 - F6 : Show 1 to 6 Skill Bars"),
-		TEXT("F7 / F8 : Graphics Quality - / +"),
-		TEXT("F9 Auto-GPU | F10 FPS Cap | F11 VSync"),
-		TEXT("B       : Open / Close Lore Books"),
-		TEXT("[ / ]   : Prev / Next Lore Book"),
-		TEXT(", / .   : Prev / Next Book Pages"),
-		TEXT("V / Whl : 3rd / 1st Person Camera"),
-		TEXT("WASD/Sp : Move / Jump")
-	};
-
-	constexpr int32 LineCount = UE_ARRAY_COUNT(HelpLines);
-	const float BoxW = 272.0f;
+	const int32 LineCount = CachedHelpLines.Num();
+	const float BoxW = 456.0f;
 	const float LineH = 17.0f;
 	const float BoxH = 18.0f + (LineCount * LineH);
-	const float BoxX = ViewW - BoxW - 16.0f;
+	const float BoxX = FMath::Max(16.0f, ViewW - BoxW - 16.0f);
 	const float BoxY = 16.0f;
 
 	DrawFramedBox(BoxX, BoxY, BoxW, BoxH, FateHudPalette::PanelBg, FateHudPalette::GoldBorder, 1.5f);
@@ -618,84 +931,160 @@ void AFateHud::DrawHelpOverlay(UFont* SmallFont, float ViewW)
 	for (int32 Idx = 0; Idx < LineCount; ++Idx)
 	{
 		const FLinearColor LineColor = (Idx == 0) ? FateHudPalette::TitleGold : FateHudPalette::ParchmentText;
-		DrawText(HelpLines[Idx], LineColor, BoxX + 10.0f, BoxY + 6.0f + (Idx * LineH), SmallFont, 0.95f, false);
+		const float LineScale = (Idx == 0) ? 0.92f : 0.88f;
+		DrawText(CachedHelpLines[Idx], LineColor, BoxX + 10.0f, BoxY + 6.0f + (Idx * LineH), SmallFont, LineScale, false);
 	}
 }
 
-void AFateHud::DrawSkillBars(UFont* SmallFont, float ViewW, float ViewH)
+void AFateHud::DrawKeybindsOverlay(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH)
 {
-	const int32 NumBars = FMath::Clamp(VisibleSkillBarCount, 1, 6);
-	constexpr int32 SlotsPerBar = 12;
+	const float PanelW = FMath::Clamp(ViewW * 0.66f, 620.0f, 780.0f);
+	const float PanelH = 286.0f;
+	const float PanelX = FMath::FloorToFloat((ViewW - PanelW) * 0.5f);
+	const float PanelY = FMath::Clamp(FMath::FloorToFloat((ViewH - PanelH) * 0.36f), 140.0f, FMath::Max(140.0f, ViewH - PanelH - 120.0f));
 
-	const float BadgeW = 24.0f;
-	const float SlotGap = 4.0f;
-	const float BarPadX = 6.0f;
-	const float BarPadY = 4.0f;
-	const float BarGap = 5.0f;
-	const float BottomMargin = 14.0f;
+	DrawFramedBox(PanelX, PanelY, PanelW, PanelH, FateHudPalette::PanelBg, FateHudPalette::GoldBorder, 2.0f);
 
-	const float MaxBarBudgetW = FMath::Max(520.0f, ViewW - 48.0f);
-	const float SlotW = FMath::Clamp(
-		(MaxBarBudgetW - BadgeW - (BarPadX * 2.0f) - ((SlotsPerBar - 1) * SlotGap)) / static_cast<float>(SlotsPerBar),
-		42.0f,
-		60.0f);
+	// Header stripe
+	DrawRect(FLinearColor(0.76f, 0.60f, 0.25f, 0.28f), PanelX + 2.0f, PanelY + 2.0f, PanelW - 4.0f, 30.0f);
+	DrawText(CachedKeybindsTitle, FateHudPalette::TitleGold, PanelX + 16.0f, PanelY + 8.0f, MediumFont, 0.95f, false);
 
-	const float MaxStackBudgetH = FMath::Max(220.0f, ViewH * 0.44f);
-	const float SlotH = FMath::Clamp(
-		((MaxStackBudgetH - ((NumBars - 1) * BarGap)) / static_cast<float>(NumBars)) - (BarPadY * 2.0f),
-		30.0f,
-		42.0f);
+	const float ColGap = 20.0f;
+	const float ColW = (PanelW - 32.0f - ColGap) * 0.5f;
+	const float LeftColX = PanelX + 16.0f;
+	const float RightColX = LeftColX + ColW + ColGap;
+	const float ColHeaderY = PanelY + 42.0f;
+	const float RowsStartY = PanelY + 64.0f;
+	const float RowH = 20.0f;
 
-	const float BarW = BadgeW + (SlotsPerBar * SlotW) + ((SlotsPerBar - 1) * SlotGap) + (BarPadX * 2.0f);
-	const float BarH = SlotH + (BarPadY * 2.0f);
-	const float StartX = FMath::FloorToFloat((ViewW - BarW) * 0.5f);
+	// Vertical center divider between columns
+	DrawRect(FateHudPalette::SubtleBorder, LeftColX + ColW + (ColGap * 0.5f) - 0.5f, ColHeaderY, 1.0f, PanelH - 86.0f);
+
+	DrawText(CachedKeybindsLeftHeader, FateHudPalette::TitleGold, LeftColX, ColHeaderY, SmallFont, 0.92f, false);
+	DrawText(CachedKeybindsRightHeader, FateHudPalette::TitleGold, RightColX, ColHeaderY, SmallFont, 0.92f, false);
+
+	const int32 LeftCount = CachedKeybindsLeftLines.Num();
+	for (int32 Idx = 0; Idx < LeftCount; ++Idx)
+	{
+		DrawText(CachedKeybindsLeftLines[Idx], FateHudPalette::ParchmentText, LeftColX, RowsStartY + (Idx * RowH), SmallFont, 0.90f, false);
+	}
+
+	const int32 RightCount = CachedKeybindsRightLines.Num();
+	for (int32 Idx = 0; Idx < RightCount; ++Idx)
+	{
+		DrawText(CachedKeybindsRightLines[Idx], FateHudPalette::ParchmentText, RightColX, RowsStartY + (Idx * RowH), SmallFont, 0.90f, false);
+	}
+
+	// Footer bar
+	const float FooterY = PanelY + PanelH - 28.0f;
+	DrawRect(FateHudPalette::TelemetryStripBg, PanelX + 4.0f, FooterY - 2.0f, PanelW - 8.0f, 26.0f);
+	DrawText(CachedKeybindsFooter, FateHudPalette::MutedText, PanelX + 16.0f, FooterY + 4.0f, SmallFont, 0.88f, false);
+}
+
+void AFateHud::DrawSkillBars(UFont* SmallFont, float ViewH)
+{
+	const FSkillBarGeometry& Geo = CachedSkillBarGeometry;
+	const int32 NumBars = FMath::Clamp(Geo.NumBars, 1, MaxSkillBars);
+
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetTimeSeconds() : FPlatformTime::Seconds();
+	const float GcdRemainingFraction = GetGlobalCooldownRemainingFraction();
+
+	float CastFlashAlpha = 0.0f;
+	if (Now < LastCastFlashEndTimeSeconds && CastFlashDurationSeconds > KINDA_SMALL_NUMBER)
+	{
+		CastFlashAlpha = FMath::Clamp(
+			static_cast<float>((LastCastFlashEndTimeSeconds - Now) / static_cast<double>(CastFlashDurationSeconds)),
+			0.0f,
+			1.0f);
+	}
 
 	for (int32 BarIdx = 0; BarIdx < NumBars; ++BarIdx)
 	{
 		// Bar 0 sits at the bottom; Bars 1..5 stack upward
-		const float BarY = ViewH - BottomMargin - BarH - (BarIdx * (BarH + BarGap));
+		const float BarY = ViewH - Geo.BottomMargin - Geo.BarH - (BarIdx * (Geo.BarH + Geo.BarGap));
 		const FLinearColor AccentColor = GetSkillBarAccentColor(BarIdx);
 
-		DrawFramedBox(StartX, BarY, BarW, BarH, FateHudPalette::PanelBg, FateHudPalette::GoldBorder, 1.5f);
+		DrawFramedBox(Geo.StartX, BarY, Geo.BarW, Geo.BarH, FateHudPalette::PanelBg, FateHudPalette::GoldBorder, 1.5f);
 
-		// Left bar-number badge (B1..B6)
-		const float BadgeX = StartX + BarPadX;
-		const float BadgeY = BarY + BarPadY;
-		DrawRect(FLinearColor(AccentColor.R, AccentColor.G, AccentColor.B, 0.25f), BadgeX, BadgeY, BadgeW - 4.0f, SlotH);
+		// Left bar-number badge (B1..B6) using prebuilt FString cache (zero allocs)
+		const float BadgeX = Geo.StartX + Geo.BarPadX;
+		const float BadgeY = BarY + Geo.BarPadY;
+		DrawRect(FLinearColor(AccentColor.R, AccentColor.G, AccentColor.B, 0.25f), BadgeX, BadgeY, Geo.BadgeW - 4.0f, Geo.SlotH);
 		DrawText(
-			FString::Printf(TEXT("B%d"), BarIdx + 1),
+			CachedBarBadgeLabels[BarIdx],
 			FateHudPalette::TitleGold,
 			BadgeX + 3.0f,
-			BadgeY + FMath::Max(4.0f, (SlotH - 14.0f) * 0.5f),
+			BadgeY + FMath::Max(4.0f, (Geo.SlotH - 14.0f) * 0.5f),
 			SmallFont,
 			0.85f,
 			false);
 
-		const float SlotsOriginX = BadgeX + BadgeW;
-
-		for (int32 SlotIdx = 0; SlotIdx < SlotsPerBar; ++SlotIdx)
+		for (int32 SlotIdx = 0; SlotIdx < SlotsPerSkillBar; ++SlotIdx)
 		{
-			const float SlotX = SlotsOriginX + (SlotIdx * (SlotW + SlotGap));
-			const float SlotY = BarY + BarPadY;
+			const FSkillSlotRect& Rect = CachedSkillSlotRects[BarIdx][SlotIdx];
+			const bool bIsHovered = (BarIdx == HoveredBarIndex && SlotIdx == HoveredSlotIndex);
+			const bool bIsCastFlashing = (CastFlashAlpha > 0.0f && BarIdx == LastCastBarIndex && SlotIdx == LastCastSlotIndex);
+			const bool bShowGcdSweep = (GcdRemainingFraction > 0.0f) && (BarIdx == 0 || (BarIdx == LastCastBarIndex && SlotIdx == LastCastSlotIndex));
 
-			DrawFramedBox(SlotX, SlotY, SlotW, SlotH, FateHudPalette::SlotBg, FateHudPalette::SubtleBorder, 1.0f);
+			DrawFramedBox(Rect.X, Rect.Y, Rect.W, Rect.H, FateHudPalette::SlotBg, FateHudPalette::SubtleBorder, 1.0f);
 
 			// Subtle category color accent line at top of slot
-			DrawRect(AccentColor, SlotX + 1.0f, SlotY + 1.0f, SlotW - 2.0f, 2.5f);
+			DrawRect(AccentColor, Rect.X + 1.0f, Rect.Y + 1.0f, Rect.W - 2.0f, 2.5f);
 
-			// Keybind hint (top-left of slot)
-			const FString KeyLabel = GetSkillBarKeybindLabel(BarIdx, SlotIdx);
-			DrawText(KeyLabel, FateHudPalette::TitleGold, SlotX + 3.0f, SlotY + 4.0f, SmallFont, 0.78f, false);
+			// Subtle gold hover inner tint
+			if (bIsHovered)
+			{
+				DrawRect(FateHudPalette::HoverGoldFill, Rect.X + 1.0f, Rect.Y + 1.0f, Rect.W - 2.0f, Rect.H - 2.0f);
+			}
 
-			// Skill label (centered in lower half of slot)
-			const FString SkillName = GetSkillSlotLabel(BarIdx, SlotIdx);
+			// Keybind hint (top-left of slot, zero heap allocs)
+			const FString& KeyLabel = CachedKeybindLabels[BarIdx][SlotIdx];
+			DrawText(KeyLabel, FateHudPalette::TitleGold, Rect.X + 3.0f, Rect.Y + 4.0f, SmallFont, 0.78f, false);
+
+			// Skill label (centered in lower half of slot, zero heap allocs)
+			const FString& SkillName = CachedSkillSlotLabels[BarIdx][SlotIdx];
 			float LabelW = 0.0f;
 			float LabelH = 0.0f;
 			GetTextSize(SkillName, LabelW, LabelH, SmallFont, 0.86f);
 
-			const float TextX = SlotX + FMath::Max(2.0f, (SlotW - LabelW) * 0.5f);
-			const float TextY = SlotY + FMath::Max(16.0f, SlotH - LabelH - 4.0f);
+			const float TextX = Rect.X + FMath::Max(2.0f, (Rect.W - LabelW) * 0.5f);
+			const float TextY = Rect.Y + FMath::Max(16.0f, Rect.H - LabelH - 4.0f);
 			DrawText(SkillName, FateHudPalette::ParchmentText, TextX, TextY, SmallFont, 0.86f, false);
+
+			// WoW Global Cooldown (1.2s) dark vertical sweep curtain + glowing frontier bar
+			if (bShowGcdSweep)
+			{
+				const float InnerH = FMath::Max(0.0f, Rect.H - 2.0f);
+				const float SweepH = InnerH * GcdRemainingFraction;
+				const float SweepY = Rect.Y + 1.0f + (InnerH - SweepH);
+				DrawRect(FateHudPalette::GcdSweepOverlay, Rect.X + 1.0f, SweepY, Rect.W - 2.0f, SweepH);
+
+				if (GcdRemainingFraction > 0.02f && GcdRemainingFraction < 0.98f)
+				{
+					DrawRect(FateHudPalette::GcdSweepEdge, Rect.X + 1.0f, SweepY, Rect.W - 2.0f, 1.8f);
+				}
+			}
+
+			// Cast activation bright-gold flash fill
+			if (bIsCastFlashing)
+			{
+				FLinearColor FlashFill = FateHudPalette::CastFlashGoldFill;
+				FlashFill.A *= CastFlashAlpha;
+				DrawRect(FlashFill, Rect.X + 1.0f, Rect.Y + 1.0f, Rect.W - 2.0f, Rect.H - 2.0f);
+			}
+
+			// Crisp bright-gold border on top for active cast flash or cursor hover
+			if (bIsCastFlashing)
+			{
+				FLinearColor FlashBorder = FateHudPalette::CastFlashGoldBorder;
+				FlashBorder.A = bIsHovered ? 1.0f : FMath::Max(0.55f, CastFlashAlpha);
+				DrawBorderRect(Rect.X, Rect.Y, Rect.W, Rect.H, FlashBorder, 2.5f);
+			}
+			else if (bIsHovered)
+			{
+				DrawBorderRect(Rect.X, Rect.Y, Rect.W, Rect.H, FateHudPalette::HoverGoldBorder, 2.0f);
+			}
 		}
 	}
 }
@@ -902,7 +1291,8 @@ void AFateHud::DrawStatusToast(UFont* MediumFont, float ViewW)
 	const float ToastW = TextW + 32.0f;
 	const float ToastH = TextH + 16.0f;
 	const float ToastX = FMath::FloorToFloat((ViewW - ToastW) * 0.5f);
-	const float ToastY = (ToastX < 496.0f) ? 142.0f : 20.0f;
+	const bool bOverlapsTopPlates = (ToastX < 528.0f) || (bHelpOverlayVisible && ((ToastX + ToastW) > (ViewW - 480.0f)));
+	const float ToastY = bOverlapsTopPlates ? 142.0f : 20.0f;
 
 	FLinearColor Fill = FateHudPalette::PanelBg;
 	Fill.A *= Alpha;
@@ -925,7 +1315,17 @@ void AFateHud::DrawFramedBox(
 	float BorderThickness)
 {
 	DrawRect(FillColor, X, Y, W, H);
+	DrawBorderRect(X, Y, W, H, BorderColor, BorderThickness);
+}
 
+void AFateHud::DrawBorderRect(
+	float X,
+	float Y,
+	float W,
+	float H,
+	const FLinearColor& BorderColor,
+	float BorderThickness)
+{
 	if (BorderThickness > 0.0f)
 	{
 		DrawRect(BorderColor, X, Y, W, BorderThickness);
@@ -1116,6 +1516,28 @@ FString AFateHud::GetSkillSlotLabel(int32 BarIndex, int32 SlotIndex)
 	const int32 ClampedBar = FMath::Clamp(BarIndex, 0, 5);
 	const int32 ClampedSlot = FMath::Clamp(SlotIndex, 0, 11);
 	return FString(BarSkills[ClampedBar][ClampedSlot]);
+}
+
+FString AFateHud::GetSkillCastDisplayName(int32 BarIndex, int32 SlotIndex)
+{
+	if (BarIndex == 0)
+	{
+		static const TCHAR* PrimaryBarCastNames[6] = {
+			TEXT("Heroic Strike"),
+			TEXT("Ember Bolt"),
+			TEXT("Radiant Mend"),
+			TEXT("Vein Strike"),
+			TEXT("Timber Cleave"),
+			TEXT("Shadow Veil")
+		};
+
+		if (SlotIndex >= 0 && SlotIndex < 6)
+		{
+			return FString(PrimaryBarCastNames[SlotIndex]);
+		}
+	}
+
+	return GetSkillSlotLabel(BarIndex, SlotIndex);
 }
 
 FLinearColor AFateHud::GetSkillBarAccentColor(int32 BarIndex)

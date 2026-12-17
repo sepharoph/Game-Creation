@@ -7,6 +7,7 @@
 #include "InputActionValue.h"
 #include "ForgePlayerCharacter.generated.h"
 
+class APlayerController;
 class UCameraComponent;
 class UForgeMmoSubsystem;
 class UInputAction;
@@ -17,12 +18,16 @@ class USpringArmComponent;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnForgeCameraPerspectiveChanged, bool, bIsFirstPerson);
 
 /**
- * Native UE 5.9 player character for Fate of the Future (Veldris).
- * Features:
- *  - Native Spacebar Jump (`Jump()` / `StopJumping()`) and LeftShift Sprint
- *  - Smooth scroll-wheel Third-Person <-> First-Person camera zoom + instant `V` toggle
- *  - WASD / Arrow movement & mouse-look via Enhanced Input with zero-config legacy fallback
- *  - Optional runtime MetaHuman / Character mesh lookup and `UForgeMmoSubsystem` sync
+ * Native UE 5.9 player character for Fate of the Future (World of Veldris).
+ * Implements authentic World of Warcraft default MMO controls out of the box:
+ *  - Visible MMO mouse cursor with dual-button capture (LMB 360 free-orbit,
+ *    RMB camera + character steering, LMB+RMB two-button run forward)
+ *  - Classic WoW keyboard movement: W/Up forward, S/Down backpedal (55%),
+ *    A/D keyboard turn (switches to strafe when RMB held), Q/E dedicated strafe
+ *  - NumLock / MiddleMouseButton auto-run toggle (cancelled by W/S), LeftShift sprint,
+ *    and Spacebar jump synced over CompactBinary (`SendJumpFromUnreal`)
+ *  - Smooth scroll-wheel 3rd-person <-> 1st-person zoom + instant `V` perspective toggle
+ *  - Optional runtime Paragon Kallari / MetaHuman mesh lookup and `UForgeMmoSubsystem` sync
  */
 UCLASS(Blueprintable)
 class FORGEBRIDGE_API AForgePlayerCharacter : public ACharacter
@@ -50,6 +55,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Camera")
 	void ToggleFirstThirdPerson();
 
+	/** Instantly switch between First-Person and Third-Person perspective (Blueprint/HUD alias). */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Camera")
+	void ToggleCameraPerspective();
+
 	/** Explicitly set First-Person or Third-Person camera perspective. */
 	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Camera")
 	void SetFirstPersonMode(bool bEnableFirstPerson);
@@ -62,6 +71,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Camera")
 	bool IsInFirstPerson() const { return bIsFirstPerson; }
 
+	/** True while the player is dragging or steering the WoW camera with LMB/RMB (prevents accidental HUD clicks). */
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Camera")
+	bool IsMouseCameraDragging() const { return bIsMouseCameraDragging || bWasDraggingWhenReleasedThisFrame; }
+
 	/** Begin sprinting by raising `MaxWalkSpeed` to `SprintSpeed`. */
 	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Movement")
 	void StartSprinting();
@@ -73,6 +86,18 @@ public:
 	/** True while the character is actively sprinting. */
 	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Movement")
 	bool IsSprinting() const { return bIsSprinting; }
+
+	/** Toggle classic WoW auto-run on or off (bound to NumLock and Middle Mouse Button). */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Movement")
+	void ToggleAutoRun();
+
+	/** Explicitly enable or disable WoW auto-run. */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Movement")
+	void SetAutoRun(bool bEnableAutoRun);
+
+	/** True while classic WoW auto-run is active. */
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Movement")
+	bool IsAutoRunning() const { return bAutoRunEnabled; }
 
 	/**
 	 * Register optional MetaHuman skeletal mesh components from Blueprint so the
@@ -110,6 +135,14 @@ protected:
 	void HandleMove(const FInputActionValue& Value);
 	void HandleLook(const FInputActionValue& Value);
 	void HandleZoom(const FInputActionValue& Value);
+	void HandleStrafe(const FInputActionValue& Value);
+
+	void HandleJumpPressed();
+	void HandleJumpReleased();
+	void HandleStrafeLeftPressed();
+	void HandleStrafeLeftReleased();
+	void HandleStrafeRightPressed();
+	void HandleStrafeRightReleased();
 
 	void LegacyMoveForward(float Value);
 	void LegacyMoveRight(float Value);
@@ -118,7 +151,9 @@ protected:
 	void AddDefaultInputMappingContext();
 	void ConfigureLocalPlayerInputMode();
 	void TryAssignFallbackSkeletalMesh();
-	void ApplyMovementInput(float ForwardAxis, float RightAxis);
+	void UpdateWowControls(float DeltaTime);
+	void ApplyWowMouseLook(float DeltaX, float DeltaY);
+	void SyncCameraAndControllerRotation();
 	void ApplyFirstPersonVisibility(bool bHideHead);
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "ForgeBridge|Camera", meta = (AllowPrivateAccess = "true"))
@@ -150,24 +185,61 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "ForgeBridge|Input")
 	TObjectPtr<UInputAction> SprintAction;
 
-	// ---- Movement Tuning ----
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "ForgeBridge|Input")
+	TObjectPtr<UInputAction> StrafeAction;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "ForgeBridge|Input")
+	TObjectPtr<UInputAction> AutoRunAction;
+
+	// ---- WoW Movement Tuning ----
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Movement", meta = (ClampMin = "50.0"))
-	float WalkSpeed = 520.0f;
+	float WalkSpeed = 560.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Movement", meta = (ClampMin = "100.0"))
-	float SprintSpeed = 820.0f;
+	float SprintSpeed = 840.0f;
 
-	// ---- Camera Tuning ----
+	/** Classic WoW backpedal movement scale when pressing S/Down (keeps character facing forward). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Movement", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+	float BackpedalScale = 0.55f;
+
+	/** Classic WoW strafe speed multiplier for Q/E and RMB + A/D strafing. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Movement", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+	float StrafeScale = 0.90f;
+
+	/** Degrees per second for classic WoW A/D keyboard turning when RMB is not held. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Movement", meta = (ClampMin = "30.0", ClampMax = "360.0"))
+	float KeyboardTurnRateDegPerSec = 165.0f;
+
+	// ---- WoW Camera Tuning ----
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Camera", meta = (ClampMin = "0.1", ClampMax = "10.0"))
+	float MouseSensitivity = 2.2f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Camera")
+	bool bInvertMouseY = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Camera", meta = (ClampMin = "-89.0", ClampMax = "0.0"))
+	float MinCameraPitch = -80.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Camera", meta = (ClampMin = "0.0", ClampMax = "89.0"))
+	float MaxCameraPitch = 75.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Camera")
+	float DefaultCameraPitch = -16.0f;
+
+	/** Interp speed for classic WoW smart follow-behind when moving after an LMB free-orbit. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Camera", meta = (ClampMin = "0.0"))
+	float CameraFollowBehindSpeed = 5.5f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Camera")
 	float DefaultThirdPersonArmLength = 420.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Camera")
-	float MinThirdPersonArmLength = 140.0f;
+	float MinThirdPersonArmLength = 120.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Camera")
-	float MaxThirdPersonArmLength = 900.0f;
+	float MaxThirdPersonArmLength = 650.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Camera")
 	float FirstPersonSnapThreshold = 90.0f;
@@ -207,11 +279,40 @@ protected:
 	float MmoSyncIntervalSeconds = 0.05f;
 
 private:
+	// Camera state
 	bool bIsFirstPerson = false;
 	bool bIsSprinting = false;
+	bool bAutoRunEnabled = false;
 	float DesiredArmLength = 420.0f;
 	float LastThirdPersonArmLength = 420.0f;
+	float OrbitYawOffset = 0.0f;
+	float CameraPitch = -16.0f;
 
+	// WoW dual-mouse capture & drag state
+	bool bLeftMouseHeld = false;
+	bool bRightMouseHeld = false;
+	bool bIsMouseCameraDragging = false;
+	bool bWasDraggingWhenReleasedThisFrame = false;
+	bool bHasSavedCursorPosition = false;
+	float SavedCursorX = 0.0f;
+	float SavedCursorY = 0.0f;
+	float MouseDragAccumulatedDelta = 0.0f;
+	float MouseHoldDuration = 0.0f;
+	bool bHasEnhancedLookThisFrame = false;
+	float EnhancedLookDeltaX = 0.0f;
+	float EnhancedLookDeltaY = 0.0f;
+
+	// Movement input accumulators
+	float LegacyForwardAxis = 0.0f;
+	float LegacyTurnOrStrafeAxis = 0.0f;
+	float EnhancedForwardAxis = 0.0f;
+	float EnhancedTurnOrStrafeAxis = 0.0f;
+	float EnhancedStrafeAxis = 0.0f;
+	bool bStrafeLeftHeld = false;
+	bool bStrafeRightHeld = false;
+	bool bWasManualForwardActive = false;
+
+	// MMO sync state
 	bool bHasSyncedMmoMovement = false;
 	float TimeSinceLastMmoSync = 0.0f;
 	FVector LastSyncedLocation = FVector::ZeroVector;

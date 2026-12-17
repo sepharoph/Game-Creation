@@ -78,6 +78,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Fate|HUD")
 	void ToggleHelpOverlay();
 
+	/** Toggle the full World of Warcraft keybinds reference overlay (`[K]`). */
+	UFUNCTION(BlueprintCallable, Category = "Fate|HUD")
+	void ToggleKeybindsOverlay();
+
+	/** Trigger a WoW-style action bar cast with 1.2s GCD, gold flash, toast, and CompactBinary MMO cast. */
+	UFUNCTION(BlueprintCallable, Category = "Fate|HUD")
+	bool TriggerSkillSlotCast(int32 BarIndex, int32 SlotIndex);
+
 	/** Returns true while the Two-Page Lore Book Reader is open. */
 	UFUNCTION(BlueprintPure, Category = "Fate|HUD")
 	bool IsLoreBookReaderOpen() const { return bBookReaderOpen; }
@@ -85,6 +93,22 @@ public:
 	/** Returns true while the Help hotkey overlay is visible. */
 	UFUNCTION(BlueprintPure, Category = "Fate|HUD")
 	bool IsHelpOverlayVisible() const { return bHelpOverlayVisible; }
+
+	/** Returns true while the WoW Keybinds Reference overlay (`[K]`) is visible. */
+	UFUNCTION(BlueprintPure, Category = "Fate|HUD")
+	bool IsKeybindsOverlayVisible() const { return bKeybindsOverlayVisible; }
+
+	/** Returns true while the 1.2s Global Cooldown (GCD) is active. */
+	UFUNCTION(BlueprintPure, Category = "Fate|HUD")
+	bool IsGlobalCooldownActive() const;
+
+	/** Returns remaining Global Cooldown progress in [0.0, 1.0] (0 when ready). */
+	UFUNCTION(BlueprintPure, Category = "Fate|HUD")
+	float GetGlobalCooldownRemainingFraction() const;
+
+	/** Returns the cached active wire codec label (e.g. `CompactBinary` or `JsonNdjson`). */
+	UFUNCTION(BlueprintPure, Category = "Fate|HUD")
+	FString GetCachedWireCodecLabel() const { return CachedWireCodecLabel; }
 
 	/** Returns the currently displayed number of WoW-style skill bars (1..6). */
 	UFUNCTION(BlueprintPure, Category = "Fate|HUD")
@@ -119,20 +143,57 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fate|HUD")
 	bool bHelpOverlayVisible = true;
 
+	/** Whether the full World of Warcraft keybinds reference overlay (`[K]`) is visible. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fate|HUD")
+	bool bKeybindsOverlayVisible = false;
+
 	/** Duration in seconds to show live feedback toasts when changing HUD settings. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fate|HUD", meta = (ClampMin = "0.5", ClampMax = "10.0"))
 	float StatusToastDurationSeconds = 2.5f;
 
 private:
+	struct FSkillSlotRect
+	{
+		float X = 0.0f;
+		float Y = 0.0f;
+		float W = 0.0f;
+		float H = 0.0f;
+
+		bool Contains(float Px, float Py) const
+		{
+			return W > 0.0f && H > 0.0f && Px >= X && Px <= (X + W) && Py >= Y && Py <= (Y + H);
+		}
+	};
+
+	struct FSkillBarGeometry
+	{
+		int32 NumBars = 0;
+		float StartX = 0.0f;
+		float BarW = 0.0f;
+		float BarH = 0.0f;
+		float BadgeW = 24.0f;
+		float BarPadX = 6.0f;
+		float BarPadY = 4.0f;
+		float BarGap = 5.0f;
+		float BottomMargin = 14.0f;
+		float SlotW = 48.0f;
+		float SlotH = 36.0f;
+		float SlotGap = 4.0f;
+	};
+
+	void InitializeCachedLabels();
 	void EnsureLoreBooksLoaded();
 	void ProcessHudHotkeys();
 	void RecordFrameTelemetrySample();
 	void RefreshCachedTelemetry(bool bForce = false);
+	void UpdateSkillSlotLayout(float ViewW, float ViewH);
+	void UpdateSkillBarInteraction();
 	void ShowStatusToast(const FString& Message);
 
 	void DrawTopLeftPlate(UFont* MediumFont, UFont* SmallFont);
 	void DrawHelpOverlay(UFont* SmallFont, float ViewW);
-	void DrawSkillBars(UFont* SmallFont, float ViewW, float ViewH);
+	void DrawKeybindsOverlay(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH);
+	void DrawSkillBars(UFont* SmallFont, float ViewH);
 	void DrawLoreBookOverlay(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH);
 	void DrawStatusToast(UFont* MediumFont, float ViewW);
 
@@ -144,6 +205,14 @@ private:
 		const FLinearColor& FillColor,
 		const FLinearColor& BorderColor,
 		float BorderThickness = 1.5f);
+
+	void DrawBorderRect(
+		float X,
+		float Y,
+		float W,
+		float H,
+		const FLinearColor& BorderColor,
+		float BorderThickness);
 
 	void DrawWrappedText(
 		const FString& InText,
@@ -160,10 +229,15 @@ private:
 	static FLinearColor GetFpsStatusColor(float Fps);
 	static FString GetSkillBarKeybindLabel(int32 BarIndex, int32 SlotIndex);
 	static FString GetSkillSlotLabel(int32 BarIndex, int32 SlotIndex);
+	static FString GetSkillCastDisplayName(int32 BarIndex, int32 SlotIndex);
 	static FLinearColor GetSkillBarAccentColor(int32 BarIndex);
 
 	static constexpr int32 PerfHistoryCapacity = 120;
 	static constexpr double TelemetryRefreshIntervalSeconds = 0.25;
+	static constexpr int32 MaxSkillBars = 6;
+	static constexpr int32 SlotsPerSkillBar = 12;
+	static constexpr float GlobalCooldownSeconds = 1.2f;
+	static constexpr float CastFlashDurationSeconds = 0.30f;
 
 	int32 VisibleSkillBarCount = 2;
 	EForgeGraphicsQuality ActiveGraphicsQuality = EForgeGraphicsQuality::High;
@@ -184,13 +258,42 @@ private:
 	bool bCachedVSyncEnabled = true;
 	bool bCachedMmoConnected = false;
 
+	FString CachedWireCodecLabel = TEXT("CompactBinary");
 	FString CachedLumenModeLabel = TEXT("OFF");
-	FString CachedMmoStatusText = TEXT("OFFLINE - Local Sandbox");
+	FString CachedMmoStatusText = TEXT("OFFLINE [CompactBinary] - Local Sandbox");
 	FString CachedFpsPrefixText = TEXT("FPS: 60");
 	FString CachedTelemetryDetailLine1;
 	FString CachedTelemetryDetailLine2;
 	FString CachedHudStateLine;
 	FLinearColor CachedFpsColor = FLinearColor(0.28f, 0.88f, 0.45f, 1.0f);
+
+	// Deterministic skill-bar hit-test bounds & WoW GCD/flash state (zero per-frame allocations)
+	FSkillBarGeometry CachedSkillBarGeometry;
+	FSkillSlotRect CachedSkillSlotRects[MaxSkillBars][SlotsPerSkillBar];
+	int32 HoveredBarIndex = INDEX_NONE;
+	int32 HoveredSlotIndex = INDEX_NONE;
+	bool bWasCursorVisibleLastFrame = false;
+
+	double GcdStartTimeSeconds = -10.0;
+	double GcdEndTimeSeconds = -10.0;
+	int32 LastCastBarIndex = INDEX_NONE;
+	int32 LastCastSlotIndex = INDEX_NONE;
+	double LastCastFlashEndTimeSeconds = -10.0;
+
+	// Prebuilt static HUD text tables initialized once (zero per-frame FString allocations in DrawHUD)
+	bool bCachedLabelsInitialized = false;
+	FString CachedPlateTitle;
+	FString CachedCollapsedControlsLabel;
+	TArray<FString> CachedHelpLines;
+	FString CachedKeybindsTitle;
+	FString CachedKeybindsLeftHeader;
+	FString CachedKeybindsRightHeader;
+	FString CachedKeybindsFooter;
+	TArray<FString> CachedKeybindsLeftLines;
+	TArray<FString> CachedKeybindsRightLines;
+	FString CachedBarBadgeLabels[MaxSkillBars];
+	FString CachedKeybindLabels[MaxSkillBars][SlotsPerSkillBar];
+	FString CachedSkillSlotLabels[MaxSkillBars][SlotsPerSkillBar];
 
 	TArray<FForgeLoreBook> LoadedBooks;
 	bool bAttemptedLoreLoad = false;

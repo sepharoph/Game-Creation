@@ -18,6 +18,7 @@
 #include "GameFramework/Controller.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "InputCoreTypes.h"
 #include "Misc/PackageName.h"
 #include "UObject/SoftObjectPath.h"
 #include "UObject/UObjectGlobals.h"
@@ -36,14 +37,15 @@ AForgePlayerCharacter::AForgePlayerCharacter()
 		CharacterMesh->SetRelativeLocationAndRotation(FVector(0.0f, 0.0f, -96.0f), FRotator(0.0f, -90.0f, 0.0f));
 	}
 
-	// Third-person default: character rotates toward movement direction, camera orbits freely.
+	// Authentic WoW camera decoupling: character facing is controlled explicitly by RMB steering
+	// and A/D keyboard turning, never snapped automatically by controller yaw or movement direction.
 	bUseControllerRotationPitch = false;
 	bUseControllerRotationYaw = false;
 	bUseControllerRotationRoll = false;
 
 	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
 	{
-		MoveComp->bOrientRotationToMovement = true;
+		MoveComp->bOrientRotationToMovement = false;
 		MoveComp->RotationRate = FRotator(0.0f, 540.0f, 0.0f);
 		MoveComp->JumpZVelocity = 560.0f;
 		MoveComp->AirControl = 0.35f;
@@ -55,9 +57,10 @@ AForgePlayerCharacter::AForgePlayerCharacter()
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
+	CameraBoom->SetUsingAbsoluteRotation(true);
 	CameraBoom->TargetArmLength = DefaultThirdPersonArmLength;
 	CameraBoom->SocketOffset = ThirdPersonSocketOffset;
-	CameraBoom->bUsePawnControlRotation = true;
+	CameraBoom->bUsePawnControlRotation = false;
 	CameraBoom->bEnableCameraLag = true;
 	CameraBoom->CameraLagSpeed = 12.0f;
 
@@ -67,20 +70,34 @@ AForgePlayerCharacter::AForgePlayerCharacter()
 
 	DesiredArmLength = DefaultThirdPersonArmLength;
 	LastThirdPersonArmLength = DefaultThirdPersonArmLength;
+	CameraPitch = DefaultCameraPitch;
 }
 
 void AForgePlayerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 
-	DesiredArmLength = DefaultThirdPersonArmLength;
-	LastThirdPersonArmLength = DefaultThirdPersonArmLength;
+	DesiredArmLength = FMath::Clamp(DefaultThirdPersonArmLength, MinThirdPersonArmLength, MaxThirdPersonArmLength);
+	LastThirdPersonArmLength = DesiredArmLength;
+	OrbitYawOffset = 0.0f;
+	CameraPitch = FMath::Clamp(DefaultCameraPitch, MinCameraPitch, MaxCameraPitch);
+
+	bAutoRunEnabled = false;
+	bLeftMouseHeld = false;
+	bRightMouseHeld = false;
+	bIsMouseCameraDragging = false;
+	bWasDraggingWhenReleasedThisFrame = false;
+	bHasSavedCursorPosition = false;
+	bStrafeLeftHeld = false;
+	bStrafeRightHeld = false;
+	bWasManualForwardActive = false;
 
 	if (CameraBoom)
 	{
-		CameraBoom->TargetArmLength = DesiredArmLength;
-		CameraBoom->SocketOffset = ThirdPersonSocketOffset;
-		CameraBoom->bUsePawnControlRotation = true;
+		CameraBoom->SetUsingAbsoluteRotation(true);
+		CameraBoom->bUsePawnControlRotation = false;
+		CameraBoom->TargetArmLength = bIsFirstPerson ? 0.0f : DesiredArmLength;
+		CameraBoom->SocketOffset = bIsFirstPerson ? FirstPersonSocketOffset : ThirdPersonSocketOffset;
 	}
 
 	if (FollowCamera)
@@ -90,12 +107,14 @@ void AForgePlayerCharacter::BeginPlay()
 
 	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
 	{
+		MoveComp->bOrientRotationToMovement = false;
 		MoveComp->MaxWalkSpeed = bIsSprinting ? SprintSpeed : WalkSpeed;
 	}
 
 	TryAssignFallbackSkeletalMesh();
 	AddDefaultInputMappingContext();
 	ConfigureLocalPlayerInputMode();
+	SyncCameraAndControllerRotation();
 }
 
 void AForgePlayerCharacter::NotifyControllerChanged()
@@ -103,6 +122,7 @@ void AForgePlayerCharacter::NotifyControllerChanged()
 	Super::NotifyControllerChanged();
 	AddDefaultInputMappingContext();
 	ConfigureLocalPlayerInputMode();
+	SyncCameraAndControllerRotation();
 }
 
 void AForgePlayerCharacter::AddDefaultInputMappingContext()
@@ -131,11 +151,14 @@ void AForgePlayerCharacter::ConfigureLocalPlayerInputMode()
 
 	if (APlayerController* PC = Cast<APlayerController>(Controller))
 	{
-		PC->SetShowMouseCursor(false);
+		PC->bShowMouseCursor = true;
+		PC->bEnableClickEvents = true;
+		PC->bEnableMouseOverEvents = true;
 
-		FInputModeGameOnly GameOnlyMode;
-		GameOnlyMode.SetConsumeCaptureMouseDown(false);
-		PC->SetInputMode(GameOnlyMode);
+		FInputModeGameAndUI GameAndUiMode;
+		GameAndUiMode.SetHideCursorDuringCapture(true);
+		GameAndUiMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		PC->SetInputMode(GameAndUiMode);
 	}
 }
 
@@ -205,6 +228,11 @@ void AForgePlayerCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
+	if (IsLocallyControlled())
+	{
+		UpdateWowControls(DeltaTime);
+	}
+
 	// Smoothly interpolate Third-Person <-> First-Person zoom arm & socket offset.
 	if (CameraBoom)
 	{
@@ -235,8 +263,8 @@ void AForgePlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInp
 	{
 		if (JumpAction)
 		{
-			EnhancedInput->BindAction(JumpAction, ETriggerEvent::Started, this, &ACharacter::Jump);
-			EnhancedInput->BindAction(JumpAction, ETriggerEvent::Completed, this, &ACharacter::StopJumping);
+			EnhancedInput->BindAction(JumpAction, ETriggerEvent::Started, this, &AForgePlayerCharacter::HandleJumpPressed);
+			EnhancedInput->BindAction(JumpAction, ETriggerEvent::Completed, this, &AForgePlayerCharacter::HandleJumpReleased);
 		}
 
 		if (MoveAction)
@@ -265,16 +293,27 @@ void AForgePlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInp
 			EnhancedInput->BindAction(SprintAction, ETriggerEvent::Completed, this, &AForgePlayerCharacter::StopSprinting);
 			EnhancedInput->BindAction(SprintAction, ETriggerEvent::Canceled, this, &AForgePlayerCharacter::StopSprinting);
 		}
+
+		if (StrafeAction)
+		{
+			EnhancedInput->BindAction(StrafeAction, ETriggerEvent::Triggered, this, &AForgePlayerCharacter::HandleStrafe);
+		}
+
+		if (AutoRunAction)
+		{
+			EnhancedInput->BindAction(AutoRunAction, ETriggerEvent::Started, this, &AForgePlayerCharacter::ToggleAutoRun);
+		}
 	}
 
-	// Zero-config fallback bindings so Spacebar Jump, WASD/Arrows, Mouse Look, Scroll Zoom,
-	// V Camera Toggle, and LeftShift Sprint work immediately before Enhanced Input DataAssets exist.
+	// Zero-config WoW default fallback bindings so Spacebar Jump, WASD/Arrows, Q/E Strafe,
+	// NumLock/MiddleMouse AutoRun, Scroll Zoom, V Camera Toggle, and LeftShift Sprint
+	// work immediately on pressing Play without requiring Enhanced Input DataAssets.
 	if (PlayerInputComponent)
 	{
 		if (!JumpAction)
 		{
-			PlayerInputComponent->BindAction(TEXT("Jump"), IE_Pressed, this, &ACharacter::Jump);
-			PlayerInputComponent->BindAction(TEXT("Jump"), IE_Released, this, &ACharacter::StopJumping);
+			PlayerInputComponent->BindAction(TEXT("Jump"), IE_Pressed, this, &AForgePlayerCharacter::HandleJumpPressed);
+			PlayerInputComponent->BindAction(TEXT("Jump"), IE_Released, this, &AForgePlayerCharacter::HandleJumpReleased);
 		}
 
 		if (!ToggleCameraAction)
@@ -289,16 +328,23 @@ void AForgePlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInp
 			PlayerInputComponent->BindAction(TEXT("Sprint"), IE_Released, this, &AForgePlayerCharacter::StopSprinting);
 		}
 
+		if (!AutoRunAction)
+		{
+			PlayerInputComponent->BindAction(TEXT("AutoRun"), IE_Pressed, this, &AForgePlayerCharacter::ToggleAutoRun);
+		}
+
+		if (!StrafeAction)
+		{
+			PlayerInputComponent->BindAction(TEXT("StrafeLeft"), IE_Pressed, this, &AForgePlayerCharacter::HandleStrafeLeftPressed);
+			PlayerInputComponent->BindAction(TEXT("StrafeLeft"), IE_Released, this, &AForgePlayerCharacter::HandleStrafeLeftReleased);
+			PlayerInputComponent->BindAction(TEXT("StrafeRight"), IE_Pressed, this, &AForgePlayerCharacter::HandleStrafeRightPressed);
+			PlayerInputComponent->BindAction(TEXT("StrafeRight"), IE_Released, this, &AForgePlayerCharacter::HandleStrafeRightReleased);
+		}
+
 		if (!MoveAction)
 		{
 			PlayerInputComponent->BindAxis(TEXT("MoveForward"), this, &AForgePlayerCharacter::LegacyMoveForward);
 			PlayerInputComponent->BindAxis(TEXT("MoveRight"), this, &AForgePlayerCharacter::LegacyMoveRight);
-		}
-
-		if (!LookAction)
-		{
-			PlayerInputComponent->BindAxis(TEXT("Turn"), this, &APawn::AddControllerYawInput);
-			PlayerInputComponent->BindAxis(TEXT("LookUp"), this, &APawn::AddControllerPitchInput);
 		}
 
 		if (!ZoomAction)
@@ -311,17 +357,16 @@ void AForgePlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInp
 void AForgePlayerCharacter::HandleMove(const FInputActionValue& Value)
 {
 	const FVector2D MovementVector = Value.Get<FVector2D>();
-	ApplyMovementInput(MovementVector.Y, MovementVector.X);
+	EnhancedForwardAxis = static_cast<float>(MovementVector.Y);
+	EnhancedTurnOrStrafeAxis = static_cast<float>(MovementVector.X);
 }
 
 void AForgePlayerCharacter::HandleLook(const FInputActionValue& Value)
 {
 	const FVector2D LookAxisVector = Value.Get<FVector2D>();
-	if (Controller != nullptr)
-	{
-		AddControllerYawInput(LookAxisVector.X);
-		AddControllerPitchInput(LookAxisVector.Y);
-	}
+	EnhancedLookDeltaX += static_cast<float>(LookAxisVector.X);
+	EnhancedLookDeltaY += static_cast<float>(LookAxisVector.Y);
+	bHasEnhancedLookThisFrame = true;
 }
 
 void AForgePlayerCharacter::HandleZoom(const FInputActionValue& Value)
@@ -329,20 +374,61 @@ void AForgePlayerCharacter::HandleZoom(const FInputActionValue& Value)
 	AdjustCameraZoom(Value.Get<float>());
 }
 
+void AForgePlayerCharacter::HandleStrafe(const FInputActionValue& Value)
+{
+	EnhancedStrafeAxis = FMath::Clamp(Value.Get<float>(), -1.0f, 1.0f);
+}
+
+void AForgePlayerCharacter::HandleJumpPressed()
+{
+	const bool bCouldJump = CanJump();
+	Jump();
+
+	if (bCouldJump && bAutoSyncMmoMovement && IsLocallyControlled())
+	{
+		if (UForgeMmoSubsystem* Mmo = GetMmoSubsystem())
+		{
+			if (Mmo->IsConnected() && Mmo->HasJoined())
+			{
+				Mmo->SendJumpFromUnreal(GetActorLocation(), static_cast<float>(GetActorRotation().Yaw));
+			}
+		}
+	}
+}
+
+void AForgePlayerCharacter::HandleJumpReleased()
+{
+	StopJumping();
+}
+
+void AForgePlayerCharacter::HandleStrafeLeftPressed()
+{
+	bStrafeLeftHeld = true;
+}
+
+void AForgePlayerCharacter::HandleStrafeLeftReleased()
+{
+	bStrafeLeftHeld = false;
+}
+
+void AForgePlayerCharacter::HandleStrafeRightPressed()
+{
+	bStrafeRightHeld = true;
+}
+
+void AForgePlayerCharacter::HandleStrafeRightReleased()
+{
+	bStrafeRightHeld = false;
+}
+
 void AForgePlayerCharacter::LegacyMoveForward(float Value)
 {
-	if (!FMath::IsNearlyZero(Value))
-	{
-		ApplyMovementInput(Value, 0.0f);
-	}
+	LegacyForwardAxis = Value;
 }
 
 void AForgePlayerCharacter::LegacyMoveRight(float Value)
 {
-	if (!FMath::IsNearlyZero(Value))
-	{
-		ApplyMovementInput(0.0f, Value);
-	}
+	LegacyTurnOrStrafeAxis = Value;
 }
 
 void AForgePlayerCharacter::LegacyCameraZoom(float Value)
@@ -353,27 +439,247 @@ void AForgePlayerCharacter::LegacyCameraZoom(float Value)
 	}
 }
 
-void AForgePlayerCharacter::ApplyMovementInput(float ForwardAxis, float RightAxis)
+void AForgePlayerCharacter::ApplyWowMouseLook(float DeltaX, float DeltaY)
 {
-	if (Controller == nullptr)
+	const float AbsDelta = FMath::Abs(DeltaX) + FMath::Abs(DeltaY);
+	if (AbsDelta <= KINDA_SMALL_NUMBER)
 	{
 		return;
 	}
 
-	const FRotator ControlRot = Controller->GetControlRotation();
-	const FRotator YawRot(0.0f, ControlRot.Yaw, 0.0f);
+	MouseDragAccumulatedDelta += AbsDelta;
 
-	const FVector ForwardDir = FRotationMatrix(YawRot).GetUnitAxis(EAxis::X);
-	const FVector RightDir = FRotationMatrix(YawRot).GetUnitAxis(EAxis::Y);
+	const float YawDelta = DeltaX * MouseSensitivity;
+	const float PitchSign = bInvertMouseY ? -1.0f : 1.0f;
+	const float PitchDelta = DeltaY * MouseSensitivity * PitchSign;
 
-	if (!FMath::IsNearlyZero(ForwardAxis))
+	CameraPitch = FMath::Clamp(CameraPitch + PitchDelta, MinCameraPitch, MaxCameraPitch);
+
+	if (bRightMouseHeld)
 	{
-		AddMovementInput(ForwardDir, ForwardAxis);
+		// RMB (alone or with LMB): turn BOTH camera and character facing smoothly.
+		const float NewCameraWorldYaw = FMath::UnwindDegrees(
+			static_cast<float>(GetActorRotation().Yaw) + OrbitYawOffset + YawDelta);
+		OrbitYawOffset = 0.0f;
+		SetActorRotation(FRotator(0.0f, NewCameraWorldYaw, 0.0f));
 	}
-	if (!FMath::IsNearlyZero(RightAxis))
+	else if (bLeftMouseHeld)
 	{
-		AddMovementInput(RightDir, RightAxis);
+		// LMB ONLY: free-orbit 360 degrees around the character without rotating the character actor.
+		OrbitYawOffset = FMath::UnwindDegrees(OrbitYawOffset + YawDelta);
 	}
+}
+
+void AForgePlayerCharacter::SyncCameraAndControllerRotation()
+{
+	const float CameraWorldYaw = FMath::UnwindDegrees(
+		static_cast<float>(GetActorRotation().Yaw) + OrbitYawOffset);
+	const FRotator CameraWorldRot(CameraPitch, CameraWorldYaw, 0.0f);
+
+	if (CameraBoom)
+	{
+		CameraBoom->SetWorldRotation(CameraWorldRot);
+	}
+
+	if (Controller)
+	{
+		Controller->SetControlRotation(CameraWorldRot);
+	}
+}
+
+void AForgePlayerCharacter::UpdateWowControls(float DeltaTime)
+{
+	APlayerController* PC = Cast<APlayerController>(Controller);
+	if (!PC)
+	{
+		return;
+	}
+
+	// Clear single-frame drag-release latch from the previous tick.
+	bWasDraggingWhenReleasedThisFrame = false;
+
+	const bool bWasLeftMouseHeld = bLeftMouseHeld;
+	const bool bWasRightMouseHeld = bRightMouseHeld;
+	const bool bWasAnyMouseHeld = bWasLeftMouseHeld || bWasRightMouseHeld;
+	const bool bWasDragging = bIsMouseCameraDragging;
+
+	bLeftMouseHeld = PC->IsInputKeyDown(EKeys::LeftMouseButton);
+	bRightMouseHeld = PC->IsInputKeyDown(EKeys::RightMouseButton);
+	const bool bAnyMouseHeld = bLeftMouseHeld || bRightMouseHeld;
+
+	constexpr float MouseDragThreshold = 1.5f;
+	constexpr float MouseDragHoldSeconds = 0.18f;
+
+	if (bAnyMouseHeld)
+	{
+		if (!bWasAnyMouseHeld)
+		{
+			bHasSavedCursorPosition = PC->GetMousePosition(SavedCursorX, SavedCursorY);
+			MouseDragAccumulatedDelta = 0.0f;
+			MouseHoldDuration = 0.0f;
+		}
+
+		MouseHoldDuration += DeltaTime;
+
+		// Hide MMO cursor cleanly while holding LMB or RMB to orbit/steer camera.
+		if (PC->bShowMouseCursor)
+		{
+			PC->bShowMouseCursor = false;
+		}
+
+		float MouseDeltaX = 0.0f;
+		float MouseDeltaY = 0.0f;
+		if (bHasEnhancedLookThisFrame)
+		{
+			MouseDeltaX = EnhancedLookDeltaX;
+			MouseDeltaY = EnhancedLookDeltaY;
+		}
+		else
+		{
+			PC->GetInputMouseDelta(MouseDeltaX, MouseDeltaY);
+		}
+
+		ApplyWowMouseLook(MouseDeltaX, MouseDeltaY);
+
+		// When RMB is held (alone or with LMB), immediately align character facing to camera world yaw
+		// and clear any leftover LMB OrbitYawOffset so steering feels 100% authentic WoW.
+		if (bRightMouseHeld && (!bWasRightMouseHeld || !FMath::IsNearlyZero(OrbitYawOffset, KINDA_SMALL_NUMBER)))
+		{
+			const float CameraWorldYaw = FMath::UnwindDegrees(
+				static_cast<float>(GetActorRotation().Yaw) + OrbitYawOffset);
+			OrbitYawOffset = 0.0f;
+			SetActorRotation(FRotator(0.0f, CameraWorldYaw, 0.0f));
+		}
+
+		// Mark active drag when RMB is steering/chording or LMB moved/held past click threshold.
+		bIsMouseCameraDragging =
+			bRightMouseHeld ||
+			(MouseDragAccumulatedDelta >= MouseDragThreshold) ||
+			(MouseHoldDuration >= MouseDragHoldSeconds);
+	}
+	else
+	{
+		if (bWasAnyMouseHeld)
+		{
+			// Restore cursor right where the drag started if the player actually orbited/steered.
+			if (bHasSavedCursorPosition && bWasDragging)
+			{
+				PC->SetMouseLocation(FMath::RoundToInt(SavedCursorX), FMath::RoundToInt(SavedCursorY));
+			}
+			bHasSavedCursorPosition = false;
+
+			// Keep drag flag true on this exact release frame so HUD click-on-release ignores drags.
+			bWasDraggingWhenReleasedThisFrame = bWasDragging;
+		}
+
+		bIsMouseCameraDragging = false;
+		MouseDragAccumulatedDelta = 0.0f;
+		MouseHoldDuration = 0.0f;
+
+		if (!PC->bShowMouseCursor)
+		{
+			PC->bShowMouseCursor = true;
+		}
+	}
+
+	// ---- Classic WoW Keyboard & Two-Button Movement ----
+	const float ForwardAxis = FMath::Clamp(LegacyForwardAxis + EnhancedForwardAxis, -1.0f, 1.0f);
+	const float TurnOrStrafeAxis = FMath::Clamp(LegacyTurnOrStrafeAxis + EnhancedTurnOrStrafeAxis, -1.0f, 1.0f);
+
+	const bool bManualForwardActive = !FMath::IsNearlyZero(ForwardAxis);
+	const bool bJustPressedForwardOrBack = bManualForwardActive && !bWasManualForwardActive;
+	const bool bBackpedalPressed =
+		(ForwardAxis < -KINDA_SMALL_NUMBER) ||
+		PC->WasInputKeyJustPressed(EKeys::S) ||
+		PC->WasInputKeyJustPressed(EKeys::Down);
+
+	// Classic WoW auto-run cancels automatically whenever W or S (or Up/Down) is pressed.
+	if (bAutoRunEnabled && (bJustPressedForwardOrBack || bBackpedalPressed))
+	{
+		bAutoRunEnabled = false;
+	}
+	bWasManualForwardActive = bManualForwardActive;
+
+	const bool bTwoButtonRun = bLeftMouseHeld && bRightMouseHeld;
+
+	float FinalForwardInput = 0.0f;
+	if (ForwardAxis > KINDA_SMALL_NUMBER)
+	{
+		FinalForwardInput = ForwardAxis;
+	}
+	else if (ForwardAxis < -KINDA_SMALL_NUMBER)
+	{
+		// Authentic WoW Backpedal: slower backward movement while keeping character facing forward.
+		FinalForwardInput = ForwardAxis * BackpedalScale;
+	}
+	else if (bTwoButtonRun || bAutoRunEnabled)
+	{
+		FinalForwardInput = 1.0f;
+	}
+
+	// Dedicated Q/E strafe + contextual A/D (keyboard turn normally; strafe when RMB held).
+	float StrafeInput = EnhancedStrafeAxis;
+	if (bStrafeLeftHeld)
+	{
+		StrafeInput -= 1.0f;
+	}
+	if (bStrafeRightHeld)
+	{
+		StrafeInput += 1.0f;
+	}
+
+	if (!FMath::IsNearlyZero(TurnOrStrafeAxis))
+	{
+		if (bRightMouseHeld)
+		{
+			StrafeInput += TurnOrStrafeAxis;
+		}
+		else
+		{
+			const float YawDelta = TurnOrStrafeAxis * KeyboardTurnRateDegPerSec * DeltaTime;
+			const float NewActorYaw = FMath::UnwindDegrees(static_cast<float>(GetActorRotation().Yaw) + YawDelta);
+			SetActorRotation(FRotator(0.0f, NewActorYaw, 0.0f));
+
+			// When holding LMB to inspect the character while turning with A/D, keep camera world yaw steady.
+			if (bLeftMouseHeld)
+			{
+				OrbitYawOffset = FMath::UnwindDegrees(OrbitYawOffset - YawDelta);
+			}
+		}
+	}
+
+	StrafeInput = FMath::Clamp(StrafeInput, -1.0f, 1.0f);
+
+	if (!FMath::IsNearlyZero(FinalForwardInput))
+	{
+		AddMovementInput(GetActorForwardVector(), FinalForwardInput);
+	}
+	if (!FMath::IsNearlyZero(StrafeInput))
+	{
+		AddMovementInput(GetActorRightVector(), StrafeInput * StrafeScale);
+	}
+
+	// Classic WoW smart camera follow-behind: smoothly ease OrbitYawOffset back to 0 when moving without LMB/RMB.
+	const bool bIsMovingHorizontally = !FMath::IsNearlyZero(FinalForwardInput) || !FMath::IsNearlyZero(StrafeInput);
+	if (bIsMovingHorizontally && !bLeftMouseHeld && !bRightMouseHeld && !FMath::IsNearlyZero(OrbitYawOffset, 0.05f))
+	{
+		OrbitYawOffset = FMath::FInterpTo(OrbitYawOffset, 0.0f, DeltaTime, CameraFollowBehindSpeed);
+		if (FMath::Abs(OrbitYawOffset) < 0.05f)
+		{
+			OrbitYawOffset = 0.0f;
+		}
+	}
+
+	// Sync CameraBoom world rotation and Controller ControlRotation cleanly (zero jitter in 3rd & 1st person).
+	SyncCameraAndControllerRotation();
+
+	// Reset per-frame Enhanced Input latches.
+	EnhancedForwardAxis = 0.0f;
+	EnhancedTurnOrStrafeAxis = 0.0f;
+	EnhancedStrafeAxis = 0.0f;
+	EnhancedLookDeltaX = 0.0f;
+	EnhancedLookDeltaY = 0.0f;
+	bHasEnhancedLookThisFrame = false;
 }
 
 void AForgePlayerCharacter::AdjustCameraZoom(float WheelDelta)
@@ -412,6 +718,11 @@ void AForgePlayerCharacter::ToggleFirstThirdPerson()
 	SetFirstPersonMode(!bIsFirstPerson);
 }
 
+void AForgePlayerCharacter::ToggleCameraPerspective()
+{
+	ToggleFirstThirdPerson();
+}
+
 void AForgePlayerCharacter::SetFirstPersonMode(bool bEnableFirstPerson)
 {
 	if (bIsFirstPerson == bEnableFirstPerson)
@@ -435,13 +746,20 @@ void AForgePlayerCharacter::SetFirstPersonMode(bool bEnableFirstPerson)
 			CameraBoom->bEnableCameraLag = false;
 		}
 
-		bUseControllerRotationYaw = true;
+		// Align camera straight ahead with character facing on entering 1st-person (unless holding LMB).
+		if (!bLeftMouseHeld)
+		{
+			OrbitYawOffset = 0.0f;
+		}
+
+		bUseControllerRotationYaw = false;
 		if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
 		{
 			MoveComp->bOrientRotationToMovement = false;
 		}
 
 		ApplyFirstPersonVisibility(true);
+		SyncCameraAndControllerRotation();
 	}
 	else
 	{
@@ -456,10 +774,11 @@ void AForgePlayerCharacter::SetFirstPersonMode(bool bEnableFirstPerson)
 		bUseControllerRotationYaw = false;
 		if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
 		{
-			MoveComp->bOrientRotationToMovement = true;
+			MoveComp->bOrientRotationToMovement = false;
 		}
 
 		ApplyFirstPersonVisibility(false);
+		SyncCameraAndControllerRotation();
 	}
 
 	OnCameraPerspectiveChanged(bIsFirstPerson);
@@ -495,6 +814,16 @@ void AForgePlayerCharacter::StopSprinting()
 	{
 		MoveComp->MaxWalkSpeed = WalkSpeed;
 	}
+}
+
+void AForgePlayerCharacter::ToggleAutoRun()
+{
+	SetAutoRun(!bAutoRunEnabled);
+}
+
+void AForgePlayerCharacter::SetAutoRun(bool bEnableAutoRun)
+{
+	bAutoRunEnabled = bEnableAutoRun;
 }
 
 void AForgePlayerCharacter::ApplyFirstPersonVisibility(bool bHideHead)
@@ -539,7 +868,7 @@ bool AForgePlayerCharacter::SyncMovementToMmoServer(bool bForceSend)
 	}
 
 	const FVector CurrentLoc = GetActorLocation();
-	const float CurrentYaw = GetActorRotation().Yaw;
+	const float CurrentYaw = static_cast<float>(GetActorRotation().Yaw);
 
 	const bool bMoved = FVector::DistSquared(CurrentLoc, LastSyncedLocation) > 4.0;
 	const bool bTurned = FMath::Abs(FMath::FindDeltaAngleDegrees(CurrentYaw, LastSyncedYaw)) > 1.0f;
