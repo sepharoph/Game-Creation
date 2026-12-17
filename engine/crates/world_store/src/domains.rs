@@ -20,11 +20,18 @@ use crate::wal::{
     IdempotencyLookup, ItemCustodyOwner, PersistMutation, WalError, WorldSnapshot,
     WriteAheadStore,
 };
+pub use crate::wal::GuardTier;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot, watch};
+
+/// Alias allowing economy callers to reference `EconomyError::Overflow` directly.
+pub type EconomyError = DomainError;
+
+/// Sentinel viewer ID used only by legacy viewer-less `RevealGuardInCombat` calls.
+const LEGACY_COMBAT_VIEWER_ID: u64 = 0;
 
 /// Default bounded mailbox depth for each independent domain actor.
 pub const DEFAULT_DOMAIN_CHANNEL_CAPACITY: usize = 4096;
@@ -35,12 +42,13 @@ pub const MAX_CASTLE_TAX_RATE_PERCENT: u8 = 15;
 /// Starting Chess-style Tavern ELO rating in Veldris.
 pub const TAVERN_STARTING_ELO: u32 = 5_000;
 
-/// Rating skin ELO milestones (purely cosmetic, zero stat bonus).
+/// Rating skin ELO milestones (purely cosmetic, zero stat bonus),
+/// unified with `tavern_games::skins` (`5000 / 5400 / 5800 / 6200`).
 pub const RATING_SKIN_MILESTONES: &[(u32, &str)] = &[
-    (5_500, "silver_crest_cardback"),
-    (6_000, "gilded_veldris_cloak"),
-    (6_500, "mythril_tactician_aura"),
-    (7_000, "sovereign_chronicle_mantle"),
+    (5_000, "silver_crest_cardback"),
+    (5_400, "gilded_veldris_cloak"),
+    (5_800, "mythril_tactician_aura"),
+    (6_200, "sovereign_chronicle_mantle"),
 ];
 
 /// Minimum character level required to enter Olympiad bouts.
@@ -156,6 +164,8 @@ pub enum DomainError {
     EstateNotFound(String),
     #[error("guard '{guard_id}' not found in estate '{estate_id}'")]
     GuardNotFound { estate_id: String, guard_id: String },
+    #[error("arithmetic overflow: {0}")]
+    Overflow(String),
     #[error("WAL persistence error: {0}")]
     Wal(#[from] WalError),
     #[error("serialization error: {0}")]
@@ -251,6 +261,19 @@ pub enum EconomyCommand {
     CreditGold {
         account_id: String,
         op_id: String,
+        amount_gold: u64,
+        reply: oneshot::Sender<Result<u64, DomainError>>,
+    },
+    DebitGold {
+        account_id: String,
+        op_id: String,
+        amount_gold: u64,
+        reply: oneshot::Sender<Result<u64, DomainError>>,
+    },
+    /// Internal in-memory balance sync after another domain actor durably committed an atomic
+    /// single-WAL-record mutation that already included `amount_gold` (e.g., `TavernMatchRecorded`).
+    SyncAtomicRewardGold {
+        account_id: String,
         amount_gold: u64,
         reply: oneshot::Sender<Result<u64, DomainError>>,
     },
@@ -445,6 +468,23 @@ impl EconomyActor {
                 let res = self.credit_gold(account_id, op_id, amount_gold).await;
                 let _ = reply.send(res);
             }
+            EconomyCommand::DebitGold {
+                account_id,
+                op_id,
+                amount_gold,
+                reply,
+            } => {
+                let res = self.debit_gold(account_id, op_id, amount_gold).await;
+                let _ = reply.send(res);
+            }
+            EconomyCommand::SyncAtomicRewardGold {
+                account_id,
+                amount_gold,
+                reply,
+            } => {
+                let res = self.sync_atomic_reward_gold(account_id, amount_gold);
+                let _ = reply.send(res);
+            }
             EconomyCommand::RegisterItem {
                 owner_id,
                 op_id,
@@ -536,12 +576,12 @@ impl EconomyActor {
             return Ok(*self.balances.get(&account_id).unwrap_or(&0));
         }
 
-        let new_balance = self
-            .balances
-            .get(&account_id)
-            .copied()
-            .unwrap_or(0)
-            .saturating_add(amount_gold);
+        let current_balance = self.balances.get(&account_id).copied().unwrap_or(0);
+        let new_balance = current_balance.checked_add(amount_gold).ok_or_else(|| {
+            DomainError::Overflow(format!(
+                "credit_gold overflow for account '{account_id}': {current_balance} + {amount_gold}"
+            ))
+        })?;
         let result_json = serde_json::to_string(&new_balance)?;
 
         let wal_seq = if let Some(wal) = &self.wal {
@@ -571,6 +611,78 @@ impl EconomyActor {
             result_payload: Some(result_json),
         });
         Ok(new_balance)
+    }
+
+    async fn debit_gold(
+        &mut self,
+        account_id: String,
+        op_id: String,
+        amount_gold: u64,
+    ) -> Result<u64, DomainError> {
+        let payload_hash = hash_serializable_payload(&("debit_gold", &account_id, amount_gold))?;
+        if let IdempotencyLookup::Replay(entry) =
+            self.check_idempotency(&account_id, &op_id, payload_hash)?
+        {
+            if let Some(raw) = entry.result_payload {
+                if let Ok(cached_balance) = serde_json::from_str::<u64>(&raw) {
+                    return Ok(cached_balance);
+                }
+            }
+            return Ok(*self.balances.get(&account_id).unwrap_or(&0));
+        }
+
+        let current_balance = self.balances.get(&account_id).copied().unwrap_or(0);
+        let new_balance = current_balance.checked_sub(amount_gold).ok_or_else(|| {
+            DomainError::InsufficientGold {
+                account_id: account_id.clone(),
+                available: current_balance,
+                required: amount_gold,
+            }
+        })?;
+        let result_json = serde_json::to_string(&new_balance)?;
+
+        let wal_seq = if let Some(wal) = &self.wal {
+            let ack = wal
+                .commit_idempotent_with_hash(
+                    account_id.clone(),
+                    op_id.clone(),
+                    payload_hash,
+                    PersistMutation::AccountGoldSet {
+                        account_id: account_id.clone(),
+                        balance_gold: new_balance,
+                    },
+                    Some(result_json.clone()),
+                )
+                .await?;
+            ack.seq
+        } else {
+            self.next_local_seq()
+        };
+
+        self.balances.insert(account_id.clone(), new_balance);
+        self.idempotency.record(IdempotencyEntry {
+            account_id,
+            op_id,
+            payload_hash,
+            wal_seq,
+            result_payload: Some(result_json),
+        });
+        Ok(new_balance)
+    }
+
+    fn sync_atomic_reward_gold(
+        &mut self,
+        account_id: String,
+        amount_gold: u64,
+    ) -> Result<u64, DomainError> {
+        let current = self.balances.get(&account_id).copied().unwrap_or(0);
+        let next = current.checked_add(amount_gold).ok_or_else(|| {
+            DomainError::Overflow(format!(
+                "atomic reward gold overflow for account '{account_id}': {current} + {amount_gold}"
+            ))
+        })?;
+        self.balances.insert(account_id, next);
+        Ok(next)
     }
 
     async fn register_item(
@@ -820,18 +932,61 @@ impl EconomyActor {
             .map(|b| (b.beneficiary_guild_id.clone(), b.tax_rate_percent))
             .unwrap_or((None, 0));
 
-        let (castle_tax_gold, total_patron_paid) =
+        let (castle_tax_gold, _) =
             compute_patron_castle_tax(listing.price_gold, tax_rate_percent);
+        let total_patron_paid = listing
+            .price_gold
+            .checked_add(castle_tax_gold)
+            .ok_or_else(|| {
+                DomainError::Overflow(format!(
+                    "auction total_patron_paid overflow for listing '{}': {} + {}",
+                    listing.listing_id, listing.price_gold, castle_tax_gold
+                ))
+            })?;
         let seller_net_gold = listing.price_gold;
 
         let buyer_balance = *self.balances.get(&buyer_id).unwrap_or(&0);
-        if buyer_balance < total_patron_paid {
-            return Err(DomainError::InsufficientGold {
-                account_id: buyer_id,
+        let new_buyer_balance = buyer_balance.checked_sub(total_patron_paid).ok_or_else(|| {
+            DomainError::InsufficientGold {
+                account_id: buyer_id.clone(),
                 available: buyer_balance,
                 required: total_patron_paid,
-            });
-        }
+            }
+        })?;
+
+        let seller_balance = *self.balances.get(&listing.seller_id).unwrap_or(&0);
+        let new_seller_balance = seller_balance.checked_add(seller_net_gold).ok_or_else(|| {
+            DomainError::Overflow(format!(
+                "seller balance overflow for '{}': {seller_balance} + {seller_net_gold}",
+                listing.seller_id
+            ))
+        })?;
+
+        let existing_castle_treasury = self
+            .castle_beneficiaries
+            .get(&listing.castle_id)
+            .map_or(0, |c| c.treasury_gold);
+        let new_castle_treasury = existing_castle_treasury
+            .checked_add(castle_tax_gold)
+            .ok_or_else(|| {
+                DomainError::Overflow(format!(
+                    "castle treasury overflow for '{}': {existing_castle_treasury} + {castle_tax_gold}",
+                    listing.castle_id
+                ))
+            })?;
+
+        let new_guild_treasury = if let Some(guild_id) = &beneficiary_guild_id {
+            let guild_key = format!("guild_treasury:{guild_id}");
+            let cur_guild_bal = *self.balances.get(&guild_key).unwrap_or(&0);
+            let next_guild_bal = cur_guild_bal.checked_add(castle_tax_gold).ok_or_else(|| {
+                DomainError::Overflow(format!(
+                    "guild treasury overflow for '{guild_key}': {cur_guild_bal} + {castle_tax_gold}"
+                ))
+            })?;
+            Some((guild_key, next_guild_bal))
+        } else {
+            None
+        };
 
         let mut receipt = AuctionSettlementReceipt {
             listing_id: listing.listing_id.clone(),
@@ -884,11 +1039,12 @@ impl EconomyActor {
         receipt.wal_seq = wal_seq;
         let final_result_json = serde_json::to_string(&receipt)?;
 
-        // Apply all 5 state transitions atomically in EconomyActor's single-threaded state:
+        // Apply all 5 pre-checked state transitions atomically in EconomyActor's single-threaded state:
         // 1. Buyer debit
-        *self.balances.entry(buyer_id.clone()).or_insert(0) -= total_patron_paid;
+        self.balances.insert(buyer_id.clone(), new_buyer_balance);
         // 2. Seller credit (keeps 100% of sale_price)
-        *self.balances.entry(listing.seller_id.clone()).or_insert(0) += seller_net_gold;
+        self.balances
+            .insert(listing.seller_id.clone(), new_seller_balance);
         // 3. Patron-paid castle tax credit (castle treasury + beneficiary guild treasury account)
         let castle_entry = self
             .castle_beneficiaries
@@ -900,10 +1056,9 @@ impl EconomyActor {
                 epoch: 0,
                 treasury_gold: 0,
             });
-        castle_entry.treasury_gold = castle_entry.treasury_gold.saturating_add(castle_tax_gold);
-        if let Some(guild_id) = &beneficiary_guild_id {
-            let guild_key = format!("guild_treasury:{guild_id}");
-            *self.balances.entry(guild_key).or_insert(0) += castle_tax_gold;
+        castle_entry.treasury_gold = new_castle_treasury;
+        if let Some((guild_key, next_guild_bal)) = new_guild_treasury {
+            self.balances.insert(guild_key, next_guild_bal);
         }
         // 4. Exclusive item custody transfer Escrow -> Buyer
         if let Some(custody_item) = self.items.get_mut(&listing.item_id) {
@@ -1068,14 +1223,57 @@ pub struct CastleGuildActor {
 }
 
 impl CastleGuildActor {
-    fn new(
+    fn from_snapshot(
+        snapshot: &WorldSnapshot,
         economy_tx: Option<mpsc::WeakSender<EconomyCommand>>,
         wal: Option<WriteAheadStore>,
     ) -> Self {
+        let mut guilds = HashMap::new();
+        for (gid, rec) in &snapshot.guilds {
+            guilds.insert(
+                gid.clone(),
+                GuildRecord {
+                    guild_id: rec.guild_id.clone(),
+                    name: rec.name.clone(),
+                    alliance_id: rec.alliance_id.clone(),
+                    held_castle_id: rec.held_castle_id.clone(),
+                },
+            );
+        }
+        let mut alliances = HashMap::new();
+        for (aid, rec) in &snapshot.alliances {
+            alliances.insert(
+                aid.clone(),
+                AllianceRecord {
+                    alliance_id: rec.alliance_id.clone(),
+                    name: rec.name.clone(),
+                    members: rec.members.clone(),
+                },
+            );
+        }
+        let mut castles = HashMap::new();
+        for (cid, rec) in &snapshot.castles {
+            let owner_guild_id = rec.new_guild_id.clone();
+            if let Some(owner_gid) = &owner_guild_id {
+                if let Some(guild) = guilds.get_mut(owner_gid) {
+                    guild.held_castle_id = Some(cid.clone());
+                }
+            }
+            castles.insert(
+                cid.clone(),
+                CastleDomainRecord {
+                    castle_id: rec.castle_id.clone(),
+                    owner_guild_id,
+                    tax_rate_percent: rec.tax_rate_percent,
+                    epoch: rec.epoch.max(1),
+                    siege_ticks_processed: 0,
+                },
+            );
+        }
         Self {
-            guilds: HashMap::new(),
-            alliances: HashMap::new(),
-            castles: HashMap::new(),
+            guilds,
+            alliances,
+            castles,
             economy_tx,
             wal,
         }
@@ -1114,18 +1312,7 @@ impl CastleGuildActor {
                 name,
                 reply,
             } => {
-                let res = if self.guilds.contains_key(&guild_id) {
-                    Err(DomainError::DuplicateGuild(guild_id))
-                } else {
-                    let rec = GuildRecord {
-                        guild_id: guild_id.clone(),
-                        name,
-                        alliance_id: None,
-                        held_castle_id: None,
-                    };
-                    self.guilds.insert(guild_id, rec.clone());
-                    Ok(rec)
-                };
+                let res = self.register_guild(guild_id, name).await;
                 let _ = reply.send(res);
             }
             CastleGuildCommand::CreateAlliance {
@@ -1134,7 +1321,9 @@ impl CastleGuildActor {
                 member_guild_ids,
                 reply,
             } => {
-                let res = self.create_alliance(alliance_id, name, member_guild_ids);
+                let res = self
+                    .create_alliance(alliance_id, name, member_guild_ids)
+                    .await;
                 let _ = reply.send(res);
             }
             CastleGuildCommand::RegisterCastle {
@@ -1182,7 +1371,32 @@ impl CastleGuildActor {
         }
     }
 
-    fn create_alliance(
+    async fn register_guild(
+        &mut self,
+        guild_id: String,
+        name: String,
+    ) -> Result<GuildRecord, DomainError> {
+        if self.guilds.contains_key(&guild_id) {
+            return Err(DomainError::DuplicateGuild(guild_id));
+        }
+        if let Some(wal) = &self.wal {
+            wal.commit_durable(PersistMutation::GuildRegistered {
+                guild_id: guild_id.clone(),
+                name: name.clone(),
+            })
+            .await?;
+        }
+        let rec = GuildRecord {
+            guild_id: guild_id.clone(),
+            name,
+            alliance_id: None,
+            held_castle_id: None,
+        };
+        self.guilds.insert(guild_id, rec.clone());
+        Ok(rec)
+    }
+
+    async fn create_alliance(
         &mut self,
         alliance_id: String,
         name: String,
@@ -1195,6 +1409,14 @@ impl CastleGuildActor {
             if !self.guilds.contains_key(gid) {
                 return Err(DomainError::GuildNotFound(gid.clone()));
             }
+        }
+        if let Some(wal) = &self.wal {
+            wal.commit_durable(PersistMutation::AllianceCreated {
+                alliance_id: alliance_id.clone(),
+                name: name.clone(),
+                member_guild_ids: member_guild_ids.clone(),
+            })
+            .await?;
         }
         let mut members = BTreeSet::new();
         for gid in member_guild_ids {
@@ -1231,6 +1453,16 @@ impl CastleGuildActor {
                     attempted_castle_id: castle_id,
                 });
             }
+        }
+
+        if let Some(wal) = &self.wal {
+            wal.commit_durable(PersistMutation::CastleRegistered {
+                castle_id: castle_id.clone(),
+                owner_guild_id: initial_owner_guild_id.clone(),
+                tax_rate_percent: clamped_tax,
+                epoch: 1,
+            })
+            .await?;
         }
 
         if let Some(owner_gid) = &initial_owner_guild_id {
@@ -1399,6 +1631,8 @@ pub struct TavernPlayerRating {
     pub peak_elo: u32,
     pub wins: u32,
     pub losses: u32,
+    #[serde(default)]
+    pub games_played: u32,
     /// Purely cosmetic zero-stat skins unlocked by ELO milestones.
     pub unlocked_skins: BTreeSet<String>,
 }
@@ -1411,12 +1645,17 @@ impl TavernPlayerRating {
             peak_elo: TAVERN_STARTING_ELO,
             wins: 0,
             losses: 0,
+            games_played: 0,
             unlocked_skins: BTreeSet::new(),
         }
     }
 
     fn unlock_milestone_skins(&mut self) -> Vec<String> {
         let mut newly_unlocked = Vec::new();
+        // HIGH-R7: Require at least 1 game played so fresh 0-game 5000-ELO players do NOT get free skins.
+        if self.games_played == 0 {
+            return newly_unlocked;
+        }
         for &(threshold, skin_id) in RATING_SKIN_MILESTONES {
             if self.peak_elo >= threshold && self.unlocked_skins.insert(skin_id.to_string()) {
                 newly_unlocked.push(skin_id.to_string());
@@ -1448,6 +1687,16 @@ pub struct OlympiadContenderRecord {
     pub hero_eligible: bool,
 }
 
+/// Persisted Olympiad Hero / cycle winner record owned by [`CompetitiveActor`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OlympiadWinnerRecord {
+    pub cycle_id: u64,
+    pub class_id: String,
+    pub player_id: String,
+    pub points: u32,
+    pub wins: u32,
+}
+
 /// Result of resolving a Level 60 Olympiad 1v1 bout.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OlympiadBoutReport {
@@ -1464,6 +1713,12 @@ pub enum CompetitiveCommand {
     RecordTavernMatch {
         winner_id: String,
         loser_id: String,
+        reply: oneshot::Sender<Result<TavernMatchEloReport, DomainError>>,
+    },
+    RecordTavernMatchWithReward {
+        winner_id: String,
+        loser_id: String,
+        winner_gold_reward: u64,
         reply: oneshot::Sender<Result<TavernMatchEloReport, DomainError>>,
     },
     QueryTavernRating {
@@ -1485,33 +1740,88 @@ pub enum CompetitiveCommand {
         player_id: String,
         reply: oneshot::Sender<Option<OlympiadContenderRecord>>,
     },
+    CrownOlympiadWinner {
+        cycle_id: u64,
+        class_id: String,
+        player_id: String,
+        reply: oneshot::Sender<Result<OlympiadWinnerRecord, DomainError>>,
+    },
+    QueryOlympiadWinners {
+        reply: oneshot::Sender<Vec<OlympiadWinnerRecord>>,
+    },
 }
 
 /// Independent actor owning Tavern 5000-start ELO ratings, cosmetic rating skins, and Olympiad bouts.
 pub struct CompetitiveActor {
     tavern_ratings: HashMap<String, TavernPlayerRating>,
     olympiad_contenders: HashMap<String, OlympiadContenderRecord>,
+    olympiad_winners: BTreeMap<String, OlympiadWinnerRecord>,
+    economy_tx: Option<mpsc::WeakSender<EconomyCommand>>,
     wal: Option<WriteAheadStore>,
 }
 
 impl CompetitiveActor {
-    fn from_snapshot(snapshot: &WorldSnapshot, wal: Option<WriteAheadStore>) -> Self {
+    fn from_snapshot(
+        snapshot: &WorldSnapshot,
+        economy_tx: Option<mpsc::WeakSender<EconomyCommand>>,
+        wal: Option<WriteAheadStore>,
+    ) -> Self {
         let mut tavern_ratings = HashMap::new();
         for (pid, rec) in &snapshot.tavern_elos {
+            let games_played = rec
+                .games_played
+                .max(rec.wins.saturating_add(rec.losses));
+            let peak_elo = rec.peak_elo.max(rec.elo).max(TAVERN_STARTING_ELO);
             let mut profile = TavernPlayerRating {
                 player_id: pid.clone(),
                 elo: rec.elo,
-                peak_elo: rec.elo.max(TAVERN_STARTING_ELO),
+                peak_elo,
                 wins: rec.wins,
                 losses: rec.losses,
-                unlocked_skins: BTreeSet::new(),
+                games_played,
+                unlocked_skins: rec.unlocked_skins.clone(),
             };
-            profile.unlock_milestone_skins();
+            if profile.games_played >= 1 {
+                profile.unlock_milestone_skins();
+            }
             tavern_ratings.insert(pid.clone(), profile);
         }
+
+        let mut olympiad_contenders = HashMap::new();
+        for (pid, rec) in &snapshot.olympiad_contenders {
+            olympiad_contenders.insert(
+                pid.clone(),
+                OlympiadContenderRecord {
+                    player_id: rec.player_id.clone(),
+                    class_id: rec.class_id.clone(),
+                    level: rec.level,
+                    points: rec.points,
+                    wins: rec.wins,
+                    losses: rec.losses,
+                    hero_eligible: rec.hero_eligible,
+                },
+            );
+        }
+
+        let mut olympiad_winners = BTreeMap::new();
+        for (key, rec) in &snapshot.olympiad_winners {
+            olympiad_winners.insert(
+                key.clone(),
+                OlympiadWinnerRecord {
+                    cycle_id: rec.cycle_id,
+                    class_id: rec.class_id.clone(),
+                    player_id: rec.player_id.clone(),
+                    points: rec.points,
+                    wins: rec.wins,
+                },
+            );
+        }
+
         Self {
             tavern_ratings,
-            olympiad_contenders: HashMap::new(),
+            olympiad_contenders,
+            olympiad_winners,
+            economy_tx,
             wal,
         }
     }
@@ -1549,7 +1859,18 @@ impl CompetitiveActor {
                 loser_id,
                 reply,
             } => {
-                let res = self.record_tavern_match(winner_id, loser_id).await;
+                let res = self.record_tavern_match_internal(winner_id, loser_id, 0).await;
+                let _ = reply.send(res);
+            }
+            CompetitiveCommand::RecordTavernMatchWithReward {
+                winner_id,
+                loser_id,
+                winner_gold_reward,
+                reply,
+            } => {
+                let res = self
+                    .record_tavern_match_internal(winner_id, loser_id, winner_gold_reward)
+                    .await;
                 let _ = reply.send(res);
             }
             CompetitiveCommand::QueryTavernRating { player_id, reply } => {
@@ -1566,7 +1887,9 @@ impl CompetitiveActor {
                 level,
                 reply,
             } => {
-                let res = self.register_olympiad_contender(player_id, class_id, level);
+                let res = self
+                    .register_olympiad_contender(player_id, class_id, level)
+                    .await;
                 let _ = reply.send(res);
             }
             CompetitiveCommand::RecordOlympiadBout {
@@ -1574,19 +1897,34 @@ impl CompetitiveActor {
                 loser_id,
                 reply,
             } => {
-                let res = self.record_olympiad_bout(winner_id, loser_id);
+                let res = self.record_olympiad_bout(winner_id, loser_id).await;
                 let _ = reply.send(res);
             }
             CompetitiveCommand::QueryOlympiadContender { player_id, reply } => {
                 let _ = reply.send(self.olympiad_contenders.get(&player_id).cloned());
             }
+            CompetitiveCommand::CrownOlympiadWinner {
+                cycle_id,
+                class_id,
+                player_id,
+                reply,
+            } => {
+                let res = self
+                    .crown_olympiad_winner(cycle_id, class_id, player_id)
+                    .await;
+                let _ = reply.send(res);
+            }
+            CompetitiveCommand::QueryOlympiadWinners { reply } => {
+                let _ = reply.send(self.olympiad_winners.values().cloned().collect());
+            }
         }
     }
 
-    async fn record_tavern_match(
+    async fn record_tavern_match_internal(
         &mut self,
         winner_id: String,
         loser_id: String,
+        winner_gold_reward: u64,
     ) -> Result<TavernMatchEloReport, DomainError> {
         if winner_id == loser_id {
             return Err(DomainError::InvalidOperation(
@@ -1594,54 +1932,105 @@ impl CompetitiveActor {
             ));
         }
 
-        let winner_elo = self
-            .tavern_ratings
-            .entry(winner_id.clone())
-            .or_insert_with(|| TavernPlayerRating::new(winner_id.clone()))
-            .elo;
-        let loser_elo = self
-            .tavern_ratings
-            .entry(loser_id.clone())
-            .or_insert_with(|| TavernPlayerRating::new(loser_id.clone()))
-            .elo;
+        // Pre-check gold reward overflow against EconomyActor BEFORE committing to WAL.
+        if winner_gold_reward > 0 {
+            if let Some(econ_tx) = self.economy_tx.as_ref().and_then(|w| w.upgrade()) {
+                let (q_tx, q_rx) = oneshot::channel();
+                econ_tx
+                    .send(EconomyCommand::QueryBalance {
+                        account_id: winner_id.clone(),
+                        reply: q_tx,
+                    })
+                    .await
+                    .map_err(|_| DomainError::ActorClosed("EconomyActor"))?;
+                let cur_bal = q_rx
+                    .await
+                    .map_err(|_| DomainError::ActorClosed("EconomyActor"))?;
+                if cur_bal.checked_add(winner_gold_reward).is_none() {
+                    return Err(DomainError::Overflow(format!(
+                        "tavern match gold reward overflow for '{winner_id}': {cur_bal} + {winner_gold_reward}"
+                    )));
+                }
+            }
+        }
 
-        // Standard Chess ELO expected score & adaptive K-factor (40 provisional, 32 standard).
-        let expected_winner =
-            1.0 / (1.0 + 10.0_f64.powf((f64::from(loser_elo) - f64::from(winner_elo)) / 400.0));
+        // Stage next states in clones first so any WAL failure leaves in-memory state untouched.
+        let mut next_winner = self
+            .tavern_ratings
+            .get(&winner_id)
+            .cloned()
+            .unwrap_or_else(|| TavernPlayerRating::new(winner_id.clone()));
+        let mut next_loser = self
+            .tavern_ratings
+            .get(&loser_id)
+            .cloned()
+            .unwrap_or_else(|| TavernPlayerRating::new(loser_id.clone()));
+
+        // Standard Chess ELO expected score & K-factor without an exploitable `.max(1.0)` farm floor.
+        let expected_winner = 1.0
+            / (1.0
+                + 10.0_f64.powf((f64::from(next_loser.elo) - f64::from(next_winner.elo)) / 400.0));
         let k_factor = 40.0_f64;
-        let delta = (k_factor * (1.0 - expected_winner)).round().max(1.0) as u32;
-
-        let (winner_new_elo, winner_wins, winner_losses, newly_unlocked) = {
-            let w = self.tavern_ratings.get_mut(&winner_id).expect("inserted");
-            w.elo = w.elo.saturating_add(delta);
-            w.peak_elo = w.peak_elo.max(w.elo);
-            w.wins += 1;
-            let skins = w.unlock_milestone_skins();
-            (w.elo, w.wins, w.losses, skins)
+        let raw_delta = (k_factor * (1.0 - expected_winner)).round();
+        let delta = if raw_delta.is_finite() && raw_delta > 0.0 {
+            raw_delta as u32
+        } else {
+            0
         };
 
-        let (loser_new_elo, loser_wins, loser_losses) = {
-            let l = self.tavern_ratings.get_mut(&loser_id).expect("inserted");
-            l.elo = l.elo.saturating_sub(delta).max(1_000);
-            l.losses += 1;
-            (l.elo, l.wins, l.losses)
-        };
+        next_winner.elo = next_winner.elo.saturating_add(delta);
+        next_winner.peak_elo = next_winner.peak_elo.max(next_winner.elo);
+        next_winner.wins = next_winner.wins.saturating_add(1);
+        next_winner.games_played = next_winner.games_played.saturating_add(1);
+        let newly_unlocked = next_winner.unlock_milestone_skins();
 
+        next_loser.elo = next_loser.elo.saturating_sub(delta).max(1_000);
+        next_loser.losses = next_loser.losses.saturating_add(1);
+        next_loser.games_played = next_loser.games_played.saturating_add(1);
+
+        // HIGH-R7: Persist winner ELO, loser ELO, peak_elo, games_played, unlocked_skins, AND
+        // winner gold reward atomically in ONE SINGLE Class B WAL record!
         if let Some(wal) = &self.wal {
-            wal.commit_durable(PersistMutation::TavernEloUpdate {
-                player_id: winner_id.clone(),
-                elo: winner_new_elo,
-                wins: winner_wins,
-                losses: winner_losses,
+            wal.commit_durable(PersistMutation::TavernMatchRecorded {
+                winner_id: winner_id.clone(),
+                winner_elo: next_winner.elo,
+                winner_peak_elo: next_winner.peak_elo,
+                winner_wins: next_winner.wins,
+                winner_losses: next_winner.losses,
+                winner_games_played: next_winner.games_played,
+                winner_unlocked_skins: next_winner.unlocked_skins.clone(),
+                loser_id: loser_id.clone(),
+                loser_elo: next_loser.elo,
+                loser_peak_elo: next_loser.peak_elo,
+                loser_wins: next_loser.wins,
+                loser_losses: next_loser.losses,
+                loser_games_played: next_loser.games_played,
+                loser_unlocked_skins: next_loser.unlocked_skins.clone(),
+                winner_gold_reward,
             })
             .await?;
-            wal.commit_durable(PersistMutation::TavernEloUpdate {
-                player_id: loser_id.clone(),
-                elo: loser_new_elo,
-                wins: loser_wins,
-                losses: loser_losses,
-            })
-            .await?;
+        }
+
+        let winner_new_elo = next_winner.elo;
+        let loser_new_elo = next_loser.elo;
+        self.tavern_ratings.insert(winner_id.clone(), next_winner);
+        self.tavern_ratings.insert(loser_id.clone(), next_loser);
+
+        // Sync EconomyActor in-memory balance WITHOUT emitting a second WAL record.
+        if winner_gold_reward > 0 {
+            if let Some(econ_tx) = self.economy_tx.as_ref().and_then(|w| w.upgrade()) {
+                let (s_tx, s_rx) = oneshot::channel();
+                econ_tx
+                    .send(EconomyCommand::SyncAtomicRewardGold {
+                        account_id: winner_id.clone(),
+                        amount_gold: winner_gold_reward,
+                        reply: s_tx,
+                    })
+                    .await
+                    .map_err(|_| DomainError::ActorClosed("EconomyActor"))?;
+                s_rx.await
+                    .map_err(|_| DomainError::ActorClosed("EconomyActor"))??;
+            }
         }
 
         Ok(TavernMatchEloReport {
@@ -1653,7 +2042,7 @@ impl CompetitiveActor {
         })
     }
 
-    fn register_olympiad_contender(
+    async fn register_olympiad_contender(
         &mut self,
         player_id: String,
         class_id: String,
@@ -1665,6 +2054,19 @@ impl CompetitiveActor {
                 level,
                 min_level: OLYMPIAD_MIN_LEVEL,
             });
+        }
+        let points = self
+            .olympiad_contenders
+            .get(&player_id)
+            .map_or(OLYMPIAD_STARTING_POINTS, |c| c.points);
+        if let Some(wal) = &self.wal {
+            wal.commit_durable(PersistMutation::OlympiadContenderRegistered {
+                player_id: player_id.clone(),
+                class_id: class_id.clone(),
+                level,
+                points,
+            })
+            .await?;
         }
         let rec = self
             .olympiad_contenders
@@ -1682,7 +2084,7 @@ impl CompetitiveActor {
         Ok(rec.clone())
     }
 
-    fn record_olympiad_bout(
+    async fn record_olympiad_bout(
         &mut self,
         winner_id: String,
         loser_id: String,
@@ -1692,27 +2094,51 @@ impl CompetitiveActor {
                 "Olympiad bout requires two distinct contenders".to_string(),
             ));
         }
-        if !self.olympiad_contenders.contains_key(&winner_id) {
-            return Err(DomainError::ContenderNotFound(winner_id));
-        }
-        if !self.olympiad_contenders.contains_key(&loser_id) {
-            return Err(DomainError::ContenderNotFound(loser_id));
-        }
+        let winner_prev = self
+            .olympiad_contenders
+            .get(&winner_id)
+            .ok_or_else(|| DomainError::ContenderNotFound(winner_id.clone()))?
+            .clone();
+        let loser_prev = self
+            .olympiad_contenders
+            .get(&loser_id)
+            .ok_or_else(|| DomainError::ContenderNotFound(loser_id.clone()))?
+            .clone();
 
-        let loser_pts = self.olympiad_contenders[&loser_id].points;
+        let loser_pts = loser_prev.points;
         let stake = (loser_pts / 5).clamp(1, 10).min(loser_pts);
 
-        let loser = self.olympiad_contenders.get_mut(&loser_id).expect("checked");
-        loser.points = loser.points.saturating_sub(stake);
-        loser.losses += 1;
-        let loser_points = loser.points;
+        let loser_points = loser_prev.points.saturating_sub(stake);
+        let loser_losses = loser_prev.losses.saturating_add(1);
+        let winner_points = winner_prev.points.saturating_add(stake);
+        let winner_wins = winner_prev.wins.saturating_add(1);
+        let winner_hero_eligible = winner_wins >= OLYMPIAD_MIN_WINS_FOR_HERO;
 
-        let winner = self.olympiad_contenders.get_mut(&winner_id).expect("checked");
-        winner.points = winner.points.saturating_add(stake);
-        winner.wins += 1;
-        winner.hero_eligible = winner.wins >= OLYMPIAD_MIN_WINS_FOR_HERO;
-        let winner_points = winner.points;
-        let winner_hero_eligible = winner.hero_eligible;
+        if let Some(wal) = &self.wal {
+            wal.commit_durable(PersistMutation::OlympiadBoutRecorded {
+                winner_id: winner_id.clone(),
+                winner_points,
+                winner_wins,
+                winner_hero_eligible,
+                loser_id: loser_id.clone(),
+                loser_points,
+                loser_losses,
+                points_transferred: stake,
+            })
+            .await?;
+        }
+
+        let loser = self.olympiad_contenders.get_mut(&loser_id).expect("checked");
+        loser.points = loser_points;
+        loser.losses = loser_losses;
+
+        let winner = self
+            .olympiad_contenders
+            .get_mut(&winner_id)
+            .expect("checked");
+        winner.points = winner_points;
+        winner.wins = winner_wins;
+        winner.hero_eligible = winner_hero_eligible;
 
         Ok(OlympiadBoutReport {
             winner_id,
@@ -1722,6 +2148,53 @@ impl CompetitiveActor {
             loser_points,
             winner_hero_eligible,
         })
+    }
+
+    async fn crown_olympiad_winner(
+        &mut self,
+        cycle_id: u64,
+        class_id: String,
+        player_id: String,
+    ) -> Result<OlympiadWinnerRecord, DomainError> {
+        let contender = self
+            .olympiad_contenders
+            .get(&player_id)
+            .ok_or_else(|| DomainError::ContenderNotFound(player_id.clone()))?
+            .clone();
+        if contender.class_id != class_id {
+            return Err(DomainError::InvalidOperation(format!(
+                "contender '{player_id}' registered as class '{}', cannot win '{class_id}'",
+                contender.class_id
+            )));
+        }
+        if !contender.hero_eligible {
+            return Err(DomainError::InvalidOperation(format!(
+                "contender '{player_id}' has {} wins, requires >= {} wins for Olympiad Hero",
+                contender.wins, OLYMPIAD_MIN_WINS_FOR_HERO
+            )));
+        }
+
+        if let Some(wal) = &self.wal {
+            wal.commit_durable(PersistMutation::OlympiadWinnerRecorded {
+                cycle_id,
+                class_id: class_id.clone(),
+                player_id: player_id.clone(),
+                points: contender.points,
+                wins: contender.wins,
+            })
+            .await?;
+        }
+
+        let rec = OlympiadWinnerRecord {
+            cycle_id,
+            class_id: class_id.clone(),
+            player_id,
+            points: contender.points,
+            wins: contender.wins,
+        };
+        let key = format!("{cycle_id}:{class_id}");
+        self.olympiad_winners.insert(key, rec.clone());
+        Ok(rec)
     }
 }
 
@@ -1737,21 +2210,14 @@ pub struct TownBankerAccount {
     pub items: Vec<String>,
 }
 
-/// True internal tier of an Estate Guard (concealed from scouts until combat begins).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum GuardTier {
-    Militia,
-    Veteran,
-    ArcaneSentinel,
-    ShadowBaneElite,
-}
-
-/// Estate guard with anti-scouting tier concealment.
+/// Estate guard with per-viewer anti-scouting tier concealment (HIGH-R10).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HiddenTierGuard {
     pub guard_id: String,
     pub true_tier: GuardTier,
-    pub combat_revealed: bool,
+    /// Per-attacker/viewer set of players who have engaged this guard in combat and revealed its tier.
+    #[serde(default)]
+    pub combat_revealed_viewers: BTreeSet<u64>,
 }
 
 /// Public scouting view of a guard — conceals `true_tier` until combat begins.
@@ -1770,6 +2236,10 @@ pub struct EstateDomainRecord {
     pub safe_gold: u64,
     pub safe_item_count: u32,
     pub guards: BTreeMap<String, HiddenTierGuard>,
+    #[serde(default)]
+    pub owner_viewer_id: Option<u64>,
+    #[serde(default)]
+    pub co_owner_viewer_ids: BTreeSet<u64>,
 }
 
 /// Commands accepted by [`HousingEstatesActor`].
@@ -1779,7 +2249,31 @@ pub enum HousingEstatesCommand {
         amount_gold: u64,
         reply: oneshot::Sender<Result<u64, DomainError>>,
     },
+    BankerWithdrawGold {
+        player_id: String,
+        amount_gold: u64,
+        reply: oneshot::Sender<Result<u64, DomainError>>,
+    },
+    /// Custody-wired deposit: debits `EconomyActor` before crediting Town Banker (zero gold minting).
+    BankerDepositGoldFromCustody {
+        player_id: String,
+        op_id: String,
+        amount_gold: u64,
+        reply: oneshot::Sender<Result<u64, DomainError>>,
+    },
+    /// Custody-wired withdrawal: debits Town Banker and credits `EconomyActor`.
+    BankerWithdrawGoldToCustody {
+        player_id: String,
+        op_id: String,
+        amount_gold: u64,
+        reply: oneshot::Sender<Result<u64, DomainError>>,
+    },
     BankerDepositItem {
+        player_id: String,
+        item_id: String,
+        reply: oneshot::Sender<Result<usize, DomainError>>,
+    },
+    BankerWithdrawItem {
         player_id: String,
         item_id: String,
         reply: oneshot::Sender<Result<usize, DomainError>>,
@@ -1793,10 +2287,38 @@ pub enum HousingEstatesCommand {
         owner_id: String,
         reply: oneshot::Sender<Result<EstateDomainRecord, DomainError>>,
     },
+    QueryEstate {
+        estate_id: String,
+        reply: oneshot::Sender<Option<EstateDomainRecord>>,
+    },
     DepositEstateSafe {
         estate_id: String,
         add_gold: u64,
         add_items: u32,
+        reply: oneshot::Sender<Result<EstateDomainRecord, DomainError>>,
+    },
+    WithdrawEstateSafe {
+        estate_id: String,
+        withdraw_gold: u64,
+        withdraw_items: u32,
+        reply: oneshot::Sender<Result<EstateDomainRecord, DomainError>>,
+    },
+    /// Custody-wired safe deposit: debits `EconomyActor` before crediting Physical Safe (zero gold minting).
+    DepositEstateSafeFromCustody {
+        estate_id: String,
+        depositor_id: String,
+        op_id: String,
+        add_gold: u64,
+        add_items: u32,
+        reply: oneshot::Sender<Result<EstateDomainRecord, DomainError>>,
+    },
+    /// Custody-wired safe withdrawal: debits Physical Safe and credits `EconomyActor`.
+    WithdrawEstateSafeToCustody {
+        estate_id: String,
+        caller_id: String,
+        op_id: String,
+        withdraw_gold: u64,
+        withdraw_items: u32,
         reply: oneshot::Sender<Result<EstateDomainRecord, DomainError>>,
     },
     HireEstateGuard {
@@ -1805,13 +2327,36 @@ pub enum HousingEstatesCommand {
         tier: GuardTier,
         reply: oneshot::Sender<Result<PublicGuardView, DomainError>>,
     },
+    SetEstateViewerAccess {
+        estate_id: String,
+        owner_viewer_id: Option<u64>,
+        co_owner_viewer_ids: BTreeSet<u64>,
+        reply: oneshot::Sender<Result<EstateDomainRecord, DomainError>>,
+    },
     ScoutEstateGuards {
         estate_id: String,
         reply: oneshot::Sender<Result<Vec<PublicGuardView>, DomainError>>,
     },
+    ScoutEstateGuardsForViewer {
+        estate_id: String,
+        viewer_id: u64,
+        reply: oneshot::Sender<Result<Vec<PublicGuardView>, DomainError>>,
+    },
+    GuardSnapshotForViewer {
+        estate_id: String,
+        guard_id: String,
+        viewer_id: u64,
+        reply: oneshot::Sender<Result<PublicGuardView, DomainError>>,
+    },
     RevealGuardInCombat {
         estate_id: String,
         guard_id: String,
+        reply: oneshot::Sender<Result<PublicGuardView, DomainError>>,
+    },
+    TriggerGuardCombatForViewer {
+        estate_id: String,
+        guard_id: String,
+        attacker_id: u64,
         reply: oneshot::Sender<Result<PublicGuardView, DomainError>>,
     },
 }
@@ -1820,13 +2365,46 @@ pub enum HousingEstatesCommand {
 pub struct HousingEstatesActor {
     bankers: HashMap<String, TownBankerAccount>,
     estates: HashMap<String, EstateDomainRecord>,
+    economy_tx: Option<mpsc::WeakSender<EconomyCommand>>,
+    enforce_custody_for_vaults: bool,
+    local_op_seq: u64,
     wal: Option<WriteAheadStore>,
 }
 
 impl HousingEstatesActor {
-    fn from_snapshot(snapshot: &WorldSnapshot, wal: Option<WriteAheadStore>) -> Self {
+    fn from_snapshot(
+        snapshot: &WorldSnapshot,
+        economy_tx: Option<mpsc::WeakSender<EconomyCommand>>,
+        enforce_custody_for_vaults: bool,
+        wal: Option<WriteAheadStore>,
+    ) -> Self {
+        let mut bankers = HashMap::new();
+        for (pid, rec) in &snapshot.town_bankers {
+            bankers.insert(
+                pid.clone(),
+                TownBankerAccount {
+                    player_id: rec.player_id.clone(),
+                    gold: rec.gold,
+                    items: rec.items.clone(),
+                },
+            );
+        }
+
         let mut estates = HashMap::new();
         for (eid, rec) in &snapshot.estate_safes {
+            let mut guards = BTreeMap::new();
+            if let Some(guard_map) = snapshot.estate_guards.get(eid) {
+                for (gid, g) in guard_map {
+                    guards.insert(
+                        gid.clone(),
+                        HiddenTierGuard {
+                            guard_id: g.guard_id.clone(),
+                            true_tier: g.true_tier,
+                            combat_revealed_viewers: g.combat_revealed_viewers.clone(),
+                        },
+                    );
+                }
+            }
             estates.insert(
                 eid.clone(),
                 EstateDomainRecord {
@@ -1834,15 +2412,109 @@ impl HousingEstatesActor {
                     owner_id: rec.owner_id.clone(),
                     safe_gold: rec.stored_gold,
                     safe_item_count: rec.item_count,
-                    guards: BTreeMap::new(),
+                    guards,
+                    owner_viewer_id: snapshot.estate_owner_viewers.get(eid).copied(),
+                    co_owner_viewer_ids: snapshot
+                        .estate_co_owners
+                        .get(eid)
+                        .cloned()
+                        .unwrap_or_default(),
                 },
             );
         }
+
+        // Also hydrate guards for estates that had guard records even before safe deposits.
+        for (eid, guard_map) in &snapshot.estate_guards {
+            let estate = estates
+                .entry(eid.clone())
+                .or_insert_with(|| EstateDomainRecord {
+                    estate_id: eid.clone(),
+                    owner_id: String::new(),
+                    safe_gold: 0,
+                    safe_item_count: 0,
+                    guards: BTreeMap::new(),
+                    owner_viewer_id: snapshot.estate_owner_viewers.get(eid).copied(),
+                    co_owner_viewer_ids: snapshot
+                        .estate_co_owners
+                        .get(eid)
+                        .cloned()
+                        .unwrap_or_default(),
+                });
+            for (gid, g) in guard_map {
+                estate
+                    .guards
+                    .entry(gid.clone())
+                    .or_insert_with(|| HiddenTierGuard {
+                        guard_id: g.guard_id.clone(),
+                        true_tier: g.true_tier,
+                        combat_revealed_viewers: g.combat_revealed_viewers.clone(),
+                    });
+            }
+        }
+
         Self {
-            bankers: HashMap::new(),
+            bankers,
             estates,
+            economy_tx,
+            enforce_custody_for_vaults,
+            local_op_seq: snapshot.checkpoint_seq,
             wal,
         }
+    }
+
+    fn next_internal_op_id(&mut self, prefix: &str) -> String {
+        self.local_op_seq = self.local_op_seq.saturating_add(1);
+        format!("{prefix}:{}", self.local_op_seq)
+    }
+
+    async fn debit_economy_gold(
+        &self,
+        account_id: &str,
+        op_id: String,
+        amount_gold: u64,
+    ) -> Result<u64, DomainError> {
+        let econ_tx = self
+            .economy_tx
+            .as_ref()
+            .and_then(|w| w.upgrade())
+            .ok_or(DomainError::ActorClosed("EconomyActor"))?;
+        let (tx, rx) = oneshot::channel();
+        econ_tx
+            .send(EconomyCommand::DebitGold {
+                account_id: account_id.to_string(),
+                op_id,
+                amount_gold,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("EconomyActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("EconomyActor"))?
+    }
+
+    async fn credit_economy_gold(
+        &self,
+        account_id: &str,
+        op_id: String,
+        amount_gold: u64,
+    ) -> Result<u64, DomainError> {
+        let econ_tx = self
+            .economy_tx
+            .as_ref()
+            .and_then(|w| w.upgrade())
+            .ok_or(DomainError::ActorClosed("EconomyActor"))?;
+        let (tx, rx) = oneshot::channel();
+        econ_tx
+            .send(EconomyCommand::CreditGold {
+                account_id: account_id.to_string(),
+                op_id,
+                amount_gold,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("EconomyActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("EconomyActor"))?
     }
 
     async fn run(
@@ -1878,27 +2550,51 @@ impl HousingEstatesActor {
                 amount_gold,
                 reply,
             } => {
-                let acct = self
-                    .bankers
-                    .entry(player_id.clone())
-                    .or_insert_with(|| TownBankerAccount {
-                        player_id: player_id.clone(),
-                        gold: 0,
-                        items: Vec::new(),
-                    });
-                let next = acct.gold.checked_add(amount_gold);
-                let res = match next {
-                    Some(total) if total <= TOWN_BANKER_GOLD_CAP => {
-                        acct.gold = total;
-                        Ok(total)
-                    }
-                    _ => Err(DomainError::BankerGoldCapExceeded {
-                        player_id,
-                        current: acct.gold,
-                        attempted_add: amount_gold,
-                        cap: TOWN_BANKER_GOLD_CAP,
-                    }),
+                let res = if self.enforce_custody_for_vaults {
+                    let op_id = self.next_internal_op_id("banker_dep");
+                    self.banker_deposit_gold_internal(player_id, amount_gold, Some(op_id))
+                        .await
+                } else {
+                    self.banker_deposit_gold_internal(player_id, amount_gold, None)
+                        .await
                 };
+                let _ = reply.send(res);
+            }
+            HousingEstatesCommand::BankerWithdrawGold {
+                player_id,
+                amount_gold,
+                reply,
+            } => {
+                let res = if self.enforce_custody_for_vaults {
+                    let op_id = self.next_internal_op_id("banker_wd");
+                    self.banker_withdraw_gold_internal(player_id, amount_gold, Some(op_id))
+                        .await
+                } else {
+                    self.banker_withdraw_gold_internal(player_id, amount_gold, None)
+                        .await
+                };
+                let _ = reply.send(res);
+            }
+            HousingEstatesCommand::BankerDepositGoldFromCustody {
+                player_id,
+                op_id,
+                amount_gold,
+                reply,
+            } => {
+                let res = self
+                    .banker_deposit_gold_internal(player_id, amount_gold, Some(op_id))
+                    .await;
+                let _ = reply.send(res);
+            }
+            HousingEstatesCommand::BankerWithdrawGoldToCustody {
+                player_id,
+                op_id,
+                amount_gold,
+                reply,
+            } => {
+                let res = self
+                    .banker_withdraw_gold_internal(player_id, amount_gold, Some(op_id))
+                    .await;
                 let _ = reply.send(res);
             }
             HousingEstatesCommand::BankerDepositItem {
@@ -1906,23 +2602,15 @@ impl HousingEstatesActor {
                 item_id,
                 reply,
             } => {
-                let acct = self
-                    .bankers
-                    .entry(player_id.clone())
-                    .or_insert_with(|| TownBankerAccount {
-                        player_id: player_id.clone(),
-                        gold: 0,
-                        items: Vec::new(),
-                    });
-                let res = if acct.items.len() >= TOWN_BANKER_SLOT_CAP {
-                    Err(DomainError::BankerItemSlotCapExceeded {
-                        player_id,
-                        cap: TOWN_BANKER_SLOT_CAP,
-                    })
-                } else {
-                    acct.items.push(item_id);
-                    Ok(acct.items.len())
-                };
+                let res = self.banker_deposit_item(player_id, item_id).await;
+                let _ = reply.send(res);
+            }
+            HousingEstatesCommand::BankerWithdrawItem {
+                player_id,
+                item_id,
+                reply,
+            } => {
+                let res = self.banker_withdraw_item(player_id, item_id).await;
                 let _ = reply.send(res);
             }
             HousingEstatesCommand::QueryBanker { player_id, reply } => {
@@ -1942,18 +2630,11 @@ impl HousingEstatesActor {
                 owner_id,
                 reply,
             } => {
-                let rec = self
-                    .estates
-                    .entry(estate_id.clone())
-                    .or_insert_with(|| EstateDomainRecord {
-                        estate_id,
-                        owner_id,
-                        safe_gold: 0,
-                        safe_item_count: 0,
-                        guards: BTreeMap::new(),
-                    })
-                    .clone();
-                let _ = reply.send(Ok(rec));
+                let res = self.register_estate(estate_id, owner_id).await;
+                let _ = reply.send(res);
+            }
+            HousingEstatesCommand::QueryEstate { estate_id, reply } => {
+                let _ = reply.send(self.estates.get(&estate_id).cloned());
             }
             HousingEstatesCommand::DepositEstateSafe {
                 estate_id,
@@ -1961,7 +2642,91 @@ impl HousingEstatesActor {
                 add_items,
                 reply,
             } => {
-                let res = self.deposit_estate_safe(estate_id, add_gold, add_items).await;
+                let res = if self.enforce_custody_for_vaults {
+                    let owner_id = self
+                        .estates
+                        .get(&estate_id)
+                        .map(|e| e.owner_id.clone())
+                        .unwrap_or_default();
+                    let op_id = self.next_internal_op_id("safe_dep");
+                    self.deposit_estate_safe_internal(
+                        estate_id,
+                        add_gold,
+                        add_items,
+                        Some((owner_id, op_id)),
+                    )
+                    .await
+                } else {
+                    self.deposit_estate_safe_internal(estate_id, add_gold, add_items, None)
+                        .await
+                };
+                let _ = reply.send(res);
+            }
+            HousingEstatesCommand::WithdrawEstateSafe {
+                estate_id,
+                withdraw_gold,
+                withdraw_items,
+                reply,
+            } => {
+                let res = if self.enforce_custody_for_vaults {
+                    let owner_id = self
+                        .estates
+                        .get(&estate_id)
+                        .map(|e| e.owner_id.clone())
+                        .unwrap_or_default();
+                    let op_id = self.next_internal_op_id("safe_wd");
+                    self.withdraw_estate_safe_internal(
+                        estate_id,
+                        withdraw_gold,
+                        withdraw_items,
+                        Some((owner_id, op_id)),
+                    )
+                    .await
+                } else {
+                    self.withdraw_estate_safe_internal(
+                        estate_id,
+                        withdraw_gold,
+                        withdraw_items,
+                        None,
+                    )
+                    .await
+                };
+                let _ = reply.send(res);
+            }
+            HousingEstatesCommand::DepositEstateSafeFromCustody {
+                estate_id,
+                depositor_id,
+                op_id,
+                add_gold,
+                add_items,
+                reply,
+            } => {
+                let res = self
+                    .deposit_estate_safe_internal(
+                        estate_id,
+                        add_gold,
+                        add_items,
+                        Some((depositor_id, op_id)),
+                    )
+                    .await;
+                let _ = reply.send(res);
+            }
+            HousingEstatesCommand::WithdrawEstateSafeToCustody {
+                estate_id,
+                caller_id,
+                op_id,
+                withdraw_gold,
+                withdraw_items,
+                reply,
+            } => {
+                let res = self
+                    .withdraw_estate_safe_internal(
+                        estate_id,
+                        withdraw_gold,
+                        withdraw_items,
+                        Some((caller_id, op_id)),
+                    )
+                    .await;
                 let _ = reply.send(res);
             }
             HousingEstatesCommand::HireEstateGuard {
@@ -1970,39 +2735,55 @@ impl HousingEstatesActor {
                 tier,
                 reply,
             } => {
-                let res = match self.estates.get_mut(&estate_id) {
-                    Some(estate) => {
-                        let guard = HiddenTierGuard {
-                            guard_id: guard_id.clone(),
-                            true_tier: tier,
-                            combat_revealed: false,
-                        };
-                        let view = public_guard_view(&guard);
-                        estate.guards.insert(guard_id, guard);
-                        Ok(view)
-                    }
-                    None => Err(DomainError::EstateNotFound(estate_id)),
-                };
+                let res = self.hire_estate_guard(estate_id, guard_id, tier).await;
+                let _ = reply.send(res);
+            }
+            HousingEstatesCommand::SetEstateViewerAccess {
+                estate_id,
+                owner_viewer_id,
+                co_owner_viewer_ids,
+                reply,
+            } => {
+                let res = self
+                    .set_estate_viewer_access(estate_id, owner_viewer_id, co_owner_viewer_ids)
+                    .await;
                 let _ = reply.send(res);
             }
             HousingEstatesCommand::ScoutEstateGuards { estate_id, reply } => {
                 let res = match self.estates.get(&estate_id) {
-                    Some(estate) => Ok(estate.guards.values().map(public_guard_view).collect()),
+                    Some(estate) => Ok(estate
+                        .guards
+                        .values()
+                        .map(public_redacted_guard_view)
+                        .collect()),
                     None => Err(DomainError::EstateNotFound(estate_id)),
                 };
                 let _ = reply.send(res);
             }
-            HousingEstatesCommand::RevealGuardInCombat {
+            HousingEstatesCommand::ScoutEstateGuardsForViewer {
                 estate_id,
-                guard_id,
+                viewer_id,
                 reply,
             } => {
-                let res = match self.estates.get_mut(&estate_id) {
-                    Some(estate) => match estate.guards.get_mut(&guard_id) {
-                        Some(guard) => {
-                            guard.combat_revealed = true;
-                            Ok(public_guard_view(guard))
-                        }
+                let res = match self.estates.get(&estate_id) {
+                    Some(estate) => Ok(estate
+                        .guards
+                        .values()
+                        .map(|g| guard_snapshot_for_viewer(estate, g, viewer_id))
+                        .collect()),
+                    None => Err(DomainError::EstateNotFound(estate_id)),
+                };
+                let _ = reply.send(res);
+            }
+            HousingEstatesCommand::GuardSnapshotForViewer {
+                estate_id,
+                guard_id,
+                viewer_id,
+                reply,
+            } => {
+                let res = match self.estates.get(&estate_id) {
+                    Some(estate) => match estate.guards.get(&guard_id) {
+                        Some(guard) => Ok(guard_snapshot_for_viewer(estate, guard, viewer_id)),
                         None => Err(DomainError::GuardNotFound {
                             estate_id,
                             guard_id,
@@ -2012,30 +2793,316 @@ impl HousingEstatesActor {
                 };
                 let _ = reply.send(res);
             }
+            HousingEstatesCommand::RevealGuardInCombat {
+                estate_id,
+                guard_id,
+                reply,
+            } => {
+                let res = self
+                    .trigger_guard_combat_for_viewer(estate_id, guard_id, LEGACY_COMBAT_VIEWER_ID)
+                    .await;
+                let _ = reply.send(res);
+            }
+            HousingEstatesCommand::TriggerGuardCombatForViewer {
+                estate_id,
+                guard_id,
+                attacker_id,
+                reply,
+            } => {
+                let res = self
+                    .trigger_guard_combat_for_viewer(estate_id, guard_id, attacker_id)
+                    .await;
+                let _ = reply.send(res);
+            }
         }
     }
 
-    async fn deposit_estate_safe(
+    async fn banker_deposit_gold_internal(
+        &mut self,
+        player_id: String,
+        amount_gold: u64,
+        custody_op_id: Option<String>,
+    ) -> Result<u64, DomainError> {
+        let (cur_gold, items) = self
+            .bankers
+            .get(&player_id)
+            .map(|a| (a.gold, a.items.clone()))
+            .unwrap_or((0, Vec::new()));
+
+        let total = match cur_gold.checked_add(amount_gold) {
+            Some(total) if total <= TOWN_BANKER_GOLD_CAP => total,
+            _ => {
+                return Err(DomainError::BankerGoldCapExceeded {
+                    player_id,
+                    current: cur_gold,
+                    attempted_add: amount_gold,
+                    cap: TOWN_BANKER_GOLD_CAP,
+                });
+            }
+        };
+
+        // When wired through custody, debit EconomyActor BEFORE persisting vault deposit so gold
+        // can NEVER be minted out of thin air!
+        if let Some(op_id) = &custody_op_id {
+            if amount_gold > 0 {
+                self.debit_economy_gold(&player_id, op_id.clone(), amount_gold)
+                    .await?;
+            }
+        }
+
+        if let Some(wal) = &self.wal {
+            if let Err(err) = wal
+                .commit_durable(PersistMutation::TownBankerUpdated {
+                    player_id: player_id.clone(),
+                    gold: total,
+                    items: items.clone(),
+                })
+                .await
+            {
+                if let Some(op_id) = custody_op_id {
+                    if amount_gold > 0 {
+                        let _ = self
+                            .credit_economy_gold(
+                                &player_id,
+                                format!("{op_id}:rollback"),
+                                amount_gold,
+                            )
+                            .await;
+                    }
+                }
+                return Err(DomainError::Wal(err));
+            }
+        }
+
+        let acct = self
+            .bankers
+            .entry(player_id.clone())
+            .or_insert_with(|| TownBankerAccount {
+                player_id,
+                gold: 0,
+                items: Vec::new(),
+            });
+        acct.gold = total;
+        Ok(total)
+    }
+
+    async fn banker_withdraw_gold_internal(
+        &mut self,
+        player_id: String,
+        amount_gold: u64,
+        custody_op_id: Option<String>,
+    ) -> Result<u64, DomainError> {
+        let (cur_gold, items) = self
+            .bankers
+            .get(&player_id)
+            .map(|a| (a.gold, a.items.clone()))
+            .unwrap_or((0, Vec::new()));
+
+        let remaining = cur_gold
+            .checked_sub(amount_gold)
+            .ok_or_else(|| DomainError::InsufficientGold {
+                account_id: player_id.clone(),
+                available: cur_gold,
+                required: amount_gold,
+            })?;
+
+        if let Some(op_id) = &custody_op_id {
+            if amount_gold > 0 {
+                self.credit_economy_gold(&player_id, op_id.clone(), amount_gold)
+                    .await?;
+            }
+        }
+
+        if let Some(wal) = &self.wal {
+            if let Err(err) = wal
+                .commit_durable(PersistMutation::TownBankerUpdated {
+                    player_id: player_id.clone(),
+                    gold: remaining,
+                    items: items.clone(),
+                })
+                .await
+            {
+                if let Some(op_id) = custody_op_id {
+                    if amount_gold > 0 {
+                        let _ = self
+                            .debit_economy_gold(&player_id, format!("{op_id}:rollback"), amount_gold)
+                            .await;
+                    }
+                }
+                return Err(DomainError::Wal(err));
+            }
+        }
+
+        let acct = self
+            .bankers
+            .entry(player_id.clone())
+            .or_insert_with(|| TownBankerAccount {
+                player_id,
+                gold: 0,
+                items: Vec::new(),
+            });
+        acct.gold = remaining;
+        Ok(remaining)
+    }
+
+    async fn banker_deposit_item(
+        &mut self,
+        player_id: String,
+        item_id: String,
+    ) -> Result<usize, DomainError> {
+        let (gold, mut next_items) = self
+            .bankers
+            .get(&player_id)
+            .map(|a| (a.gold, a.items.clone()))
+            .unwrap_or((0, Vec::new()));
+        if next_items.len() >= TOWN_BANKER_SLOT_CAP {
+            return Err(DomainError::BankerItemSlotCapExceeded {
+                player_id,
+                cap: TOWN_BANKER_SLOT_CAP,
+            });
+        }
+        next_items.push(item_id);
+        let new_len = next_items.len();
+
+        if let Some(wal) = &self.wal {
+            wal.commit_durable(PersistMutation::TownBankerUpdated {
+                player_id: player_id.clone(),
+                gold,
+                items: next_items.clone(),
+            })
+            .await?;
+        }
+
+        let acct = self
+            .bankers
+            .entry(player_id.clone())
+            .or_insert_with(|| TownBankerAccount {
+                player_id,
+                gold: 0,
+                items: Vec::new(),
+            });
+        acct.items = next_items;
+        Ok(new_len)
+    }
+
+    async fn banker_withdraw_item(
+        &mut self,
+        player_id: String,
+        item_id: String,
+    ) -> Result<usize, DomainError> {
+        let (gold, mut next_items) = self
+            .bankers
+            .get(&player_id)
+            .map(|a| (a.gold, a.items.clone()))
+            .unwrap_or((0, Vec::new()));
+        let Some(pos) = next_items.iter().position(|id| id == &item_id) else {
+            return Err(DomainError::ItemNotFound(item_id));
+        };
+        next_items.remove(pos);
+        let new_len = next_items.len();
+
+        if let Some(wal) = &self.wal {
+            wal.commit_durable(PersistMutation::TownBankerUpdated {
+                player_id: player_id.clone(),
+                gold,
+                items: next_items.clone(),
+            })
+            .await?;
+        }
+
+        if let Some(acct) = self.bankers.get_mut(&player_id) {
+            acct.items = next_items;
+        }
+        Ok(new_len)
+    }
+
+    async fn register_estate(
+        &mut self,
+        estate_id: String,
+        owner_id: String,
+    ) -> Result<EstateDomainRecord, DomainError> {
+        if let Some(existing) = self.estates.get(&estate_id) {
+            return Ok(existing.clone());
+        }
+        if let Some(wal) = &self.wal {
+            wal.commit_durable(PersistMutation::EstateSafeUpdate {
+                estate_id: estate_id.clone(),
+                owner_id: owner_id.clone(),
+                stored_gold: 0,
+                item_count: 0,
+            })
+            .await?;
+        }
+        let rec = EstateDomainRecord {
+            estate_id: estate_id.clone(),
+            owner_id,
+            safe_gold: 0,
+            safe_item_count: 0,
+            guards: BTreeMap::new(),
+            owner_viewer_id: None,
+            co_owner_viewer_ids: BTreeSet::new(),
+        };
+        self.estates.insert(estate_id, rec.clone());
+        Ok(rec)
+    }
+
+    async fn deposit_estate_safe_internal(
         &mut self,
         estate_id: String,
         add_gold: u64,
         add_items: u32,
+        custody: Option<(String, String)>,
     ) -> Result<EstateDomainRecord, DomainError> {
-        let Some(estate) = self.estates.get_mut(&estate_id) else {
+        let Some(estate) = self.estates.get(&estate_id) else {
             return Err(DomainError::EstateNotFound(estate_id));
         };
-        let new_gold = estate.safe_gold.saturating_add(add_gold);
-        let new_items = estate.safe_item_count.saturating_add(add_items);
+        let new_gold = estate.safe_gold.checked_add(add_gold).ok_or_else(|| {
+            DomainError::Overflow(format!(
+                "estate safe gold overflow for '{estate_id}': {} + {add_gold}",
+                estate.safe_gold
+            ))
+        })?;
+        let new_items = estate
+            .safe_item_count
+            .checked_add(add_items)
+            .ok_or_else(|| {
+                DomainError::Overflow(format!(
+                    "estate safe item count overflow for '{estate_id}': {} + {add_items}",
+                    estate.safe_item_count
+                ))
+            })?;
         let owner_id = estate.owner_id.clone();
 
+        if let Some((depositor_id, op_id)) = &custody {
+            if add_gold > 0 {
+                self.debit_economy_gold(depositor_id, op_id.clone(), add_gold)
+                    .await?;
+            }
+        }
+
         if let Some(wal) = &self.wal {
-            wal.commit_durable(PersistMutation::EstateSafeUpdate {
-                estate_id: estate_id.clone(),
-                owner_id,
-                stored_gold: new_gold,
-                item_count: new_items,
-            })
-            .await?;
+            if let Err(err) = wal
+                .commit_durable(PersistMutation::EstateSafeUpdate {
+                    estate_id: estate_id.clone(),
+                    owner_id,
+                    stored_gold: new_gold,
+                    item_count: new_items,
+                })
+                .await
+            {
+                if let Some((depositor_id, op_id)) = custody {
+                    if add_gold > 0 {
+                        let _ = self
+                            .credit_economy_gold(
+                                &depositor_id,
+                                format!("{op_id}:rollback"),
+                                add_gold,
+                            )
+                            .await;
+                    }
+                }
+                return Err(DomainError::Wal(err));
+            }
         }
 
         let estate = self.estates.get_mut(&estate_id).expect("checked");
@@ -2043,21 +3110,197 @@ impl HousingEstatesActor {
         estate.safe_item_count = new_items;
         Ok(estate.clone())
     }
+
+    async fn withdraw_estate_safe_internal(
+        &mut self,
+        estate_id: String,
+        withdraw_gold: u64,
+        withdraw_items: u32,
+        custody: Option<(String, String)>,
+    ) -> Result<EstateDomainRecord, DomainError> {
+        let Some(estate) = self.estates.get(&estate_id) else {
+            return Err(DomainError::EstateNotFound(estate_id));
+        };
+        if let Some((caller_id, _)) = &custody {
+            if !estate.owner_id.is_empty() && caller_id != &estate.owner_id {
+                return Err(DomainError::InvalidOperation(format!(
+                    "player '{caller_id}' is not the owner of estate '{estate_id}'"
+                )));
+            }
+        }
+        let new_gold = estate
+            .safe_gold
+            .checked_sub(withdraw_gold)
+            .ok_or_else(|| DomainError::InsufficientGold {
+                account_id: estate_id.clone(),
+                available: estate.safe_gold,
+                required: withdraw_gold,
+            })?;
+        let new_items = estate
+            .safe_item_count
+            .checked_sub(withdraw_items)
+            .ok_or_else(|| {
+                DomainError::InvalidOperation(format!(
+                    "estate '{estate_id}' has {} items, cannot withdraw {withdraw_items}",
+                    estate.safe_item_count
+                ))
+            })?;
+        let owner_id = estate.owner_id.clone();
+
+        if let Some((caller_id, op_id)) = &custody {
+            if withdraw_gold > 0 {
+                self.credit_economy_gold(caller_id, op_id.clone(), withdraw_gold)
+                    .await?;
+            }
+        }
+
+        if let Some(wal) = &self.wal {
+            if let Err(err) = wal
+                .commit_durable(PersistMutation::EstateSafeUpdate {
+                    estate_id: estate_id.clone(),
+                    owner_id,
+                    stored_gold: new_gold,
+                    item_count: new_items,
+                })
+                .await
+            {
+                if let Some((caller_id, op_id)) = custody {
+                    if withdraw_gold > 0 {
+                        let _ = self
+                            .debit_economy_gold(&caller_id, format!("{op_id}:rollback"), withdraw_gold)
+                            .await;
+                    }
+                }
+                return Err(DomainError::Wal(err));
+            }
+        }
+
+        let estate = self.estates.get_mut(&estate_id).expect("checked");
+        estate.safe_gold = new_gold;
+        estate.safe_item_count = new_items;
+        Ok(estate.clone())
+    }
+
+    async fn hire_estate_guard(
+        &mut self,
+        estate_id: String,
+        guard_id: String,
+        tier: GuardTier,
+    ) -> Result<PublicGuardView, DomainError> {
+        if !self.estates.contains_key(&estate_id) {
+            return Err(DomainError::EstateNotFound(estate_id));
+        }
+
+        let guard = HiddenTierGuard {
+            guard_id: guard_id.clone(),
+            true_tier: tier,
+            combat_revealed_viewers: BTreeSet::new(),
+        };
+
+        if let Some(wal) = &self.wal {
+            wal.commit_durable(PersistMutation::EstateGuardUpdated {
+                estate_id: estate_id.clone(),
+                guard_id: guard_id.clone(),
+                true_tier: tier,
+                combat_revealed_viewers: BTreeSet::new(),
+            })
+            .await?;
+        }
+
+        let view = public_redacted_guard_view(&guard);
+        let estate = self.estates.get_mut(&estate_id).expect("checked");
+        estate.guards.insert(guard_id, guard);
+        Ok(view)
+    }
+
+    async fn set_estate_viewer_access(
+        &mut self,
+        estate_id: String,
+        owner_viewer_id: Option<u64>,
+        co_owner_viewer_ids: BTreeSet<u64>,
+    ) -> Result<EstateDomainRecord, DomainError> {
+        if !self.estates.contains_key(&estate_id) {
+            return Err(DomainError::EstateNotFound(estate_id));
+        }
+        if let Some(wal) = &self.wal {
+            wal.commit_durable(PersistMutation::EstateViewerAccessUpdated {
+                estate_id: estate_id.clone(),
+                owner_viewer_id,
+                co_owner_viewer_ids: co_owner_viewer_ids.clone(),
+            })
+            .await?;
+        }
+        let estate = self.estates.get_mut(&estate_id).expect("checked");
+        estate.owner_viewer_id = owner_viewer_id;
+        estate.co_owner_viewer_ids = co_owner_viewer_ids;
+        Ok(estate.clone())
+    }
+
+    async fn trigger_guard_combat_for_viewer(
+        &mut self,
+        estate_id: String,
+        guard_id: String,
+        attacker_id: u64,
+    ) -> Result<PublicGuardView, DomainError> {
+        let (true_tier, mut next_viewers) = {
+            let Some(estate) = self.estates.get(&estate_id) else {
+                return Err(DomainError::EstateNotFound(estate_id));
+            };
+            let Some(guard) = estate.guards.get(&guard_id) else {
+                return Err(DomainError::GuardNotFound {
+                    estate_id,
+                    guard_id,
+                });
+            };
+            (guard.true_tier, guard.combat_revealed_viewers.clone())
+        };
+
+        next_viewers.insert(attacker_id);
+
+        if let Some(wal) = &self.wal {
+            wal.commit_durable(PersistMutation::EstateGuardUpdated {
+                estate_id: estate_id.clone(),
+                guard_id: guard_id.clone(),
+                true_tier,
+                combat_revealed_viewers: next_viewers.clone(),
+            })
+            .await?;
+        }
+
+        let estate = self.estates.get_mut(&estate_id).expect("checked");
+        let guard = estate.guards.get_mut(&guard_id).expect("checked");
+        guard.combat_revealed_viewers = next_viewers;
+        let guard_clone = guard.clone();
+        Ok(guard_snapshot_for_viewer(estate, &guard_clone, attacker_id))
+    }
 }
 
-fn public_guard_view(guard: &HiddenTierGuard) -> PublicGuardView {
-    if guard.combat_revealed {
+/// Computes the viewer-scoped guard snapshot (HIGH-R10):
+/// reveals `true_tier` ONLY if `viewer_id` is the estate owner, a co-owner, or has personally
+/// engaged this guard in combat (`combat_revealed_viewers.contains(&viewer_id)`).
+pub fn guard_snapshot_for_viewer(
+    estate: &EstateDomainRecord,
+    guard: &HiddenTierGuard,
+    viewer_id: u64,
+) -> PublicGuardView {
+    let is_owner_or_co_owner = estate.owner_viewer_id == Some(viewer_id)
+        || estate.co_owner_viewer_ids.contains(&viewer_id);
+    if is_owner_or_co_owner || guard.combat_revealed_viewers.contains(&viewer_id) {
         PublicGuardView {
             guard_id: guard.guard_id.clone(),
             display_name: format!("{:?}", guard.true_tier),
             revealed_tier: Some(guard.true_tier),
         }
     } else {
-        PublicGuardView {
-            guard_id: guard.guard_id.clone(),
-            display_name: "Estate Guard".to_string(),
-            revealed_tier: None,
-        }
+        public_redacted_guard_view(guard)
+    }
+}
+
+fn public_redacted_guard_view(guard: &HiddenTierGuard) -> PublicGuardView {
+    PublicGuardView {
+        guard_id: guard.guard_id.clone(),
+        display_name: "Estate Guard".to_string(),
+        revealed_tier: None,
     }
 }
 
@@ -2072,6 +3315,9 @@ pub struct RealmDomainConfig {
     pub castle_guild_channel_capacity: usize,
     pub competitive_channel_capacity: usize,
     pub housing_estates_channel_capacity: usize,
+    /// When true, even legacy `banker_deposit_gold` / `deposit_estate_safe` commands require
+    /// debiting `EconomyActor` custody (preventing free gold minting across all vault entrypoints).
+    pub enforce_custody_for_vaults: bool,
 }
 
 impl Default for RealmDomainConfig {
@@ -2081,6 +3327,18 @@ impl Default for RealmDomainConfig {
             castle_guild_channel_capacity: DEFAULT_DOMAIN_CHANNEL_CAPACITY,
             competitive_channel_capacity: DEFAULT_DOMAIN_CHANNEL_CAPACITY,
             housing_estates_channel_capacity: DEFAULT_DOMAIN_CHANNEL_CAPACITY,
+            enforce_custody_for_vaults: false,
+        }
+    }
+}
+
+impl RealmDomainConfig {
+    /// Returns a production config that enforces `EconomyActor` custody debits for ALL Town Banker
+    /// and Estate Physical Safe deposits/withdrawals.
+    pub fn strict_custody() -> Self {
+        Self {
+            enforce_custody_for_vaults: true,
+            ..Self::default()
         }
     }
 }
@@ -2154,7 +3412,8 @@ impl RealmDomainHub {
         });
 
         let (castle_done_tx, castle_done_rx) = watch::channel(false);
-        let castle_actor = CastleGuildActor::new(Some(economy_weak), wal.clone());
+        let castle_actor =
+            CastleGuildActor::from_snapshot(snapshot, Some(economy_weak.clone()), wal.clone());
         let castle_shutdown = shutdown_rx.clone();
         tokio::spawn(async move {
             castle_actor.run(castle_guild_rx, castle_shutdown).await;
@@ -2162,7 +3421,8 @@ impl RealmDomainHub {
         });
 
         let (comp_done_tx, comp_done_rx) = watch::channel(false);
-        let comp_actor = CompetitiveActor::from_snapshot(snapshot, wal.clone());
+        let comp_actor =
+            CompetitiveActor::from_snapshot(snapshot, Some(economy_weak.clone()), wal.clone());
         let comp_shutdown = shutdown_rx.clone();
         tokio::spawn(async move {
             comp_actor.run(competitive_rx, comp_shutdown).await;
@@ -2170,7 +3430,12 @@ impl RealmDomainHub {
         });
 
         let (housing_done_tx, housing_done_rx) = watch::channel(false);
-        let housing_actor = HousingEstatesActor::from_snapshot(snapshot, wal);
+        let housing_actor = HousingEstatesActor::from_snapshot(
+            snapshot,
+            Some(economy_weak),
+            config.enforce_custody_for_vaults,
+            wal,
+        );
         let housing_shutdown = shutdown_rx;
         tokio::spawn(async move {
             housing_actor.run(housing_estates_rx, housing_shutdown).await;
@@ -2218,6 +3483,26 @@ impl RealmDomainHub {
         let (tx, rx) = oneshot::channel();
         self.economy_tx
             .send(EconomyCommand::CreditGold {
+                account_id: account_id.into(),
+                op_id: op_id.into(),
+                amount_gold,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("EconomyActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("EconomyActor"))?
+    }
+
+    pub async fn debit_gold(
+        &self,
+        account_id: impl Into<String>,
+        op_id: impl Into<String>,
+        amount_gold: u64,
+    ) -> Result<u64, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.economy_tx
+            .send(EconomyCommand::DebitGold {
                 account_id: account_id.into(),
                 op_id: op_id.into(),
                 amount_gold,
@@ -2470,6 +3755,38 @@ impl RealmDomainHub {
             .map_err(|_| DomainError::ActorClosed("CastleGuildActor"))?
     }
 
+    pub async fn query_castle(
+        &self,
+        castle_id: impl Into<String>,
+    ) -> Result<Option<CastleDomainRecord>, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.castle_guild_tx
+            .send(CastleGuildCommand::QueryCastle {
+                castle_id: castle_id.into(),
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("CastleGuildActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("CastleGuildActor"))
+    }
+
+    pub async fn query_guild(
+        &self,
+        guild_id: impl Into<String>,
+    ) -> Result<Option<GuildRecord>, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.castle_guild_tx
+            .send(CastleGuildCommand::QueryGuild {
+                guild_id: guild_id.into(),
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("CastleGuildActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("CastleGuildActor"))
+    }
+
     // --- CompetitiveActor convenience APIs ---
 
     pub async fn record_tavern_match(
@@ -2482,6 +3799,26 @@ impl RealmDomainHub {
             .send(CompetitiveCommand::RecordTavernMatch {
                 winner_id: winner_id.into(),
                 loser_id: loser_id.into(),
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("CompetitiveActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("CompetitiveActor"))?
+    }
+
+    pub async fn record_tavern_match_with_reward(
+        &self,
+        winner_id: impl Into<String>,
+        loser_id: impl Into<String>,
+        winner_gold_reward: u64,
+    ) -> Result<TavernMatchEloReport, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.competitive_tx
+            .send(CompetitiveCommand::RecordTavernMatchWithReward {
+                winner_id: winner_id.into(),
+                loser_id: loser_id.into(),
+                winner_gold_reward,
                 reply: tx,
             })
             .await
@@ -2544,6 +3881,52 @@ impl RealmDomainHub {
             .map_err(|_| DomainError::ActorClosed("CompetitiveActor"))?
     }
 
+    pub async fn query_olympiad_contender(
+        &self,
+        player_id: impl Into<String>,
+    ) -> Result<Option<OlympiadContenderRecord>, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.competitive_tx
+            .send(CompetitiveCommand::QueryOlympiadContender {
+                player_id: player_id.into(),
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("CompetitiveActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("CompetitiveActor"))
+    }
+
+    pub async fn crown_olympiad_winner(
+        &self,
+        cycle_id: u64,
+        class_id: impl Into<String>,
+        player_id: impl Into<String>,
+    ) -> Result<OlympiadWinnerRecord, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.competitive_tx
+            .send(CompetitiveCommand::CrownOlympiadWinner {
+                cycle_id,
+                class_id: class_id.into(),
+                player_id: player_id.into(),
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("CompetitiveActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("CompetitiveActor"))?
+    }
+
+    pub async fn query_olympiad_winners(&self) -> Result<Vec<OlympiadWinnerRecord>, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.competitive_tx
+            .send(CompetitiveCommand::QueryOlympiadWinners { reply: tx })
+            .await
+            .map_err(|_| DomainError::ActorClosed("CompetitiveActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("CompetitiveActor"))
+    }
+
     // --- HousingEstatesActor convenience APIs ---
 
     pub async fn banker_deposit_gold(
@@ -2555,6 +3938,64 @@ impl RealmDomainHub {
         self.housing_estates_tx
             .send(HousingEstatesCommand::BankerDepositGold {
                 player_id: player_id.into(),
+                amount_gold,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?
+    }
+
+    pub async fn banker_withdraw_gold(
+        &self,
+        player_id: impl Into<String>,
+        amount_gold: u64,
+    ) -> Result<u64, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.housing_estates_tx
+            .send(HousingEstatesCommand::BankerWithdrawGold {
+                player_id: player_id.into(),
+                amount_gold,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?
+    }
+
+    pub async fn banker_deposit_gold_from_custody(
+        &self,
+        player_id: impl Into<String>,
+        op_id: impl Into<String>,
+        amount_gold: u64,
+    ) -> Result<u64, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.housing_estates_tx
+            .send(HousingEstatesCommand::BankerDepositGoldFromCustody {
+                player_id: player_id.into(),
+                op_id: op_id.into(),
+                amount_gold,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?
+    }
+
+    pub async fn banker_withdraw_gold_to_custody(
+        &self,
+        player_id: impl Into<String>,
+        op_id: impl Into<String>,
+        amount_gold: u64,
+    ) -> Result<u64, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.housing_estates_tx
+            .send(HousingEstatesCommand::BankerWithdrawGoldToCustody {
+                player_id: player_id.into(),
+                op_id: op_id.into(),
                 amount_gold,
                 reply: tx,
             })
@@ -2582,6 +4023,40 @@ impl RealmDomainHub {
             .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?
     }
 
+    pub async fn banker_withdraw_item(
+        &self,
+        player_id: impl Into<String>,
+        item_id: impl Into<String>,
+    ) -> Result<usize, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.housing_estates_tx
+            .send(HousingEstatesCommand::BankerWithdrawItem {
+                player_id: player_id.into(),
+                item_id: item_id.into(),
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?
+    }
+
+    pub async fn query_banker(
+        &self,
+        player_id: impl Into<String>,
+    ) -> Result<TownBankerAccount, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.housing_estates_tx
+            .send(HousingEstatesCommand::QueryBanker {
+                player_id: player_id.into(),
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))
+    }
+
     pub async fn register_estate(
         &self,
         estate_id: impl Into<String>,
@@ -2600,6 +4075,22 @@ impl RealmDomainHub {
             .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?
     }
 
+    pub async fn query_estate(
+        &self,
+        estate_id: impl Into<String>,
+    ) -> Result<Option<EstateDomainRecord>, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.housing_estates_tx
+            .send(HousingEstatesCommand::QueryEstate {
+                estate_id: estate_id.into(),
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))
+    }
+
     pub async fn deposit_estate_safe(
         &self,
         estate_id: impl Into<String>,
@@ -2612,6 +4103,74 @@ impl RealmDomainHub {
                 estate_id: estate_id.into(),
                 add_gold,
                 add_items,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?
+    }
+
+    pub async fn withdraw_estate_safe(
+        &self,
+        estate_id: impl Into<String>,
+        withdraw_gold: u64,
+        withdraw_items: u32,
+    ) -> Result<EstateDomainRecord, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.housing_estates_tx
+            .send(HousingEstatesCommand::WithdrawEstateSafe {
+                estate_id: estate_id.into(),
+                withdraw_gold,
+                withdraw_items,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?
+    }
+
+    pub async fn deposit_estate_safe_from_custody(
+        &self,
+        estate_id: impl Into<String>,
+        depositor_id: impl Into<String>,
+        op_id: impl Into<String>,
+        add_gold: u64,
+        add_items: u32,
+    ) -> Result<EstateDomainRecord, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.housing_estates_tx
+            .send(HousingEstatesCommand::DepositEstateSafeFromCustody {
+                estate_id: estate_id.into(),
+                depositor_id: depositor_id.into(),
+                op_id: op_id.into(),
+                add_gold,
+                add_items,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?
+    }
+
+    pub async fn withdraw_estate_safe_to_custody(
+        &self,
+        estate_id: impl Into<String>,
+        caller_id: impl Into<String>,
+        op_id: impl Into<String>,
+        withdraw_gold: u64,
+        withdraw_items: u32,
+    ) -> Result<EstateDomainRecord, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.housing_estates_tx
+            .send(HousingEstatesCommand::WithdrawEstateSafeToCustody {
+                estate_id: estate_id.into(),
+                caller_id: caller_id.into(),
+                op_id: op_id.into(),
+                withdraw_gold,
+                withdraw_items,
                 reply: tx,
             })
             .await
@@ -2640,6 +4199,26 @@ impl RealmDomainHub {
             .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?
     }
 
+    pub async fn set_estate_viewer_access(
+        &self,
+        estate_id: impl Into<String>,
+        owner_viewer_id: Option<u64>,
+        co_owner_viewer_ids: BTreeSet<u64>,
+    ) -> Result<EstateDomainRecord, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.housing_estates_tx
+            .send(HousingEstatesCommand::SetEstateViewerAccess {
+                estate_id: estate_id.into(),
+                owner_viewer_id,
+                co_owner_viewer_ids,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?
+    }
+
     pub async fn scout_estate_guards(
         &self,
         estate_id: impl Into<String>,
@@ -2648,6 +4227,44 @@ impl RealmDomainHub {
         self.housing_estates_tx
             .send(HousingEstatesCommand::ScoutEstateGuards {
                 estate_id: estate_id.into(),
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?
+    }
+
+    pub async fn scout_estate_guards_for_viewer(
+        &self,
+        estate_id: impl Into<String>,
+        viewer_id: u64,
+    ) -> Result<Vec<PublicGuardView>, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.housing_estates_tx
+            .send(HousingEstatesCommand::ScoutEstateGuardsForViewer {
+                estate_id: estate_id.into(),
+                viewer_id,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?
+    }
+
+    pub async fn guard_snapshot_for_viewer(
+        &self,
+        estate_id: impl Into<String>,
+        guard_id: impl Into<String>,
+        viewer_id: u64,
+    ) -> Result<PublicGuardView, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.housing_estates_tx
+            .send(HousingEstatesCommand::GuardSnapshotForViewer {
+                estate_id: estate_id.into(),
+                guard_id: guard_id.into(),
+                viewer_id,
                 reply: tx,
             })
             .await
@@ -2666,6 +4283,26 @@ impl RealmDomainHub {
             .send(HousingEstatesCommand::RevealGuardInCombat {
                 estate_id: estate_id.into(),
                 guard_id: guard_id.into(),
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?;
+        rx.await
+            .map_err(|_| DomainError::ActorClosed("HousingEstatesActor"))?
+    }
+
+    pub async fn trigger_guard_combat_for_viewer(
+        &self,
+        estate_id: impl Into<String>,
+        guard_id: impl Into<String>,
+        attacker_id: u64,
+    ) -> Result<PublicGuardView, DomainError> {
+        let (tx, rx) = oneshot::channel();
+        self.housing_estates_tx
+            .send(HousingEstatesCommand::TriggerGuardCombatForViewer {
+                estate_id: estate_id.into(),
+                guard_id: guard_id.into(),
+                attacker_id,
                 reply: tx,
             })
             .await

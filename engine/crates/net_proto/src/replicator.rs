@@ -17,8 +17,8 @@
 //!   and flags `should_disconnect = true` if the ordered combat queue ages past `250 ms`.
 
 use crate::codec::{
-    CompactEntityDelta, PackedEntityState, ENTITY_DELTA_RECORD_BYTES, FRAME_HEADER_LEN,
-    WORLD_DELTA_HEADER_BYTES,
+    CompactEntityDelta, PackedEntityState, ProtoError, ENTITY_DELTA_RECORD_BYTES, FRAME_HEADER_LEN,
+    MAX_FRAME_BYTES, WORLD_DELTA_HEADER_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -46,6 +46,9 @@ pub const FAR_PERIOD_TICKS: u64 = 10;
 pub const CLIENT_BYTE_BUDGET_PER_SEC: usize = 24 * 1024;
 /// Maximum per-client egress token-bucket burst (`4 KiB`).
 pub const CLIENT_BURST_BYTES: usize = 4 * 1024;
+/// Hard safety ceiling on a single ordered reliable event payload (`64 KiB`).
+/// Frames larger than this are rejected on enqueue so the ordered queue can never deadlock.
+pub const MAX_ORDERED_EVENT_BYTES: usize = MAX_FRAME_BYTES;
 /// Maximum permitted age of the oldest unsent ordered combat event before disconnect (`250 ms`).
 pub const MAX_ORDERED_EVENT_AGE_MS: u64 = 250;
 
@@ -484,9 +487,20 @@ impl ClientSendBudget {
         )
     }
 
-    /// Enqueue an ordered combat/critical event at `enqueued_at_ms`.
-    /// Ordered events are never shed in favor of movement updates.
-    pub fn enqueue_ordered_event(&mut self, enqueued_at_ms: u64, payload_bytes: Vec<u8>) -> u64 {
+    /// Enqueue an ordered combat/critical event at `enqueued_at_ms`, rejecting frames larger
+    /// than [`MAX_ORDERED_EVENT_BYTES`] (`64 KiB`) so an oversized payload can never permanently
+    /// stall the ordered queue.
+    pub fn try_enqueue_ordered_event(
+        &mut self,
+        enqueued_at_ms: u64,
+        payload_bytes: Vec<u8>,
+    ) -> Result<u64, ProtoError> {
+        if payload_bytes.len() > MAX_ORDERED_EVENT_BYTES {
+            return Err(ProtoError::PayloadTooLarge {
+                size: payload_bytes.len(),
+                max: MAX_ORDERED_EVENT_BYTES,
+            });
+        }
         let seq = self.next_ordered_seq;
         self.next_ordered_seq = self.next_ordered_seq.saturating_add(1);
         self.ordered_queue.push_back(QueuedOrderedEvent {
@@ -494,7 +508,18 @@ impl ClientSendBudget {
             enqueued_at_ms,
             payload_bytes,
         });
-        seq
+        Ok(seq)
+    }
+
+    /// Enqueue an ordered combat/critical event at `enqueued_at_ms`.
+    /// Ordered events are never shed in favor of movement updates.
+    ///
+    /// Frames exceeding [`MAX_ORDERED_EVENT_BYTES`] (`64 KiB`) are rejected cleanly (returning `0`
+    /// without mutating the queue) so the queue can never deadlock; prefer
+    /// [`Self::try_enqueue_ordered_event`] when explicit error handling is desired.
+    pub fn enqueue_ordered_event(&mut self, enqueued_at_ms: u64, payload_bytes: Vec<u8>) -> u64 {
+        self.try_enqueue_ordered_event(enqueued_at_ms, payload_bytes)
+            .unwrap_or(0)
     }
 
     /// Compute the age in milliseconds of the oldest unsent ordered event at `now_ms`.
@@ -565,9 +590,23 @@ impl ClientSendBudget {
         let mut sent_ordered_events = Vec::new();
 
         // Phase 1: Drain ordered combat/critical events first (strict FIFO).
+        // If a single event exceeds `burst_bytes` (up to `MAX_ORDERED_EVENT_BYTES`), allow it to
+        // drain once the tick accumulator is empty and prior byte debt is cleared (`available_bytes >= 0`),
+        // carrying forward negative byte debt across subsequent ticks so the queue never deadlocks.
         while let Some(front) = self.ordered_queue.front() {
             let cost = front.payload_bytes.len();
-            if cost <= remaining_socket_cap && self.available_bytes >= cost as f64 {
+            if cost > MAX_ORDERED_EVENT_BYTES {
+                // Defensive drop in case a deserialized queue contained an unsendable frame.
+                let _ = self.ordered_queue.pop_front();
+                continue;
+            }
+            let can_drain_normal =
+                cost <= remaining_socket_cap && self.available_bytes >= cost as f64;
+            let can_drain_oversized = cost > self.burst_bytes
+                && cost <= remaining_socket_cap
+                && bytes_spent == 0
+                && self.available_bytes >= 0.0;
+            if can_drain_normal || can_drain_oversized {
                 let ev = self.ordered_queue.pop_front().expect("checked front");
                 self.available_bytes -= cost as f64;
                 remaining_socket_cap -= cost;
@@ -740,6 +779,17 @@ impl ViewerReplicator {
         self.budget.should_disconnect()
     }
 
+    /// Queue an ordered combat or critical event ahead of all movement updates, returning
+    /// `Err(ProtoError::PayloadTooLarge)` if `payload_bytes` exceeds [`MAX_ORDERED_EVENT_BYTES`].
+    pub fn try_enqueue_ordered_event(
+        &mut self,
+        enqueued_at_ms: u64,
+        payload_bytes: Vec<u8>,
+    ) -> Result<u64, ProtoError> {
+        self.budget
+            .try_enqueue_ordered_event(enqueued_at_ms, payload_bytes)
+    }
+
     /// Queue an ordered combat or critical event ahead of all movement updates.
     pub fn enqueue_ordered_event(&mut self, enqueued_at_ms: u64, payload_bytes: Vec<u8>) -> u64 {
         self.budget
@@ -869,7 +919,8 @@ impl ViewerReplicator {
 
         for (tier, record) in selected {
             let entity_id = record.entity_id;
-            if !self.baseline.contains_key(&entity_id) {
+            let newly_entered = !self.baseline.contains_key(&entity_id);
+            if newly_entered {
                 entered_entities.push(entity_id);
             }
             match tier {
@@ -878,7 +929,9 @@ impl ViewerReplicator {
                 ReplicationTier::Far => active_counts.far += 1,
             }
 
-            if is_movement_due_on_tick(self.viewer_id, entity_id, tier, tick) {
+            // Replicate newly entered entities immediately (zero-latency first snapshot for
+            // Near, Mid, and Far tiers) instead of waiting up to 10 ticks for staggered phase.
+            if newly_entered || is_movement_due_on_tick(self.viewer_id, entity_id, tier, tick) {
                 due_movements.push(ScheduledMovementUpdate {
                     entity_id,
                     tier,

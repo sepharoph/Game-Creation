@@ -235,8 +235,7 @@ impl NpcQuestGiver {
         player_level: u8,
         branching: Option<&RoleBranchingState>,
     ) -> NpcQuestMarker {
-        let in_branch_window =
-            RoleBranchingState::is_within_branch_window(u32::from(player_level));
+        let in_branch_window = u32::from(player_level) >= crate::ROLE_BRANCH_MIN_LEVEL;
         let branch_pending = self.offers_class_branch
             && in_branch_window
             && branching.map_or(true, |b| !b.is_class_transfer_unlocked());

@@ -342,6 +342,9 @@ impl HandoffCoordinator {
         let mut aborted_intents = Vec::new();
         let mut committed_transfers = Vec::new();
         let mut previously_aborted_transfers = Vec::new();
+        // HIGH-R11: Track highest WAL sequence applied per player so an older HandoffCommitted
+        // or HandoffAborted record NEVER rolls back a newer PlayerProgress zone/state!
+        let mut player_last_seq: BTreeMap<String, u64> = BTreeMap::new();
 
         // First seed baseline player snapshots from persisted progress records.
         for (player_id, rec) in &report.snapshot.players {
@@ -371,13 +374,18 @@ impl HandoffCoordinator {
                     last_handoff_ms: None,
                 },
             );
+            player_last_seq.insert(player_id.clone(), rec.last_seq);
         }
 
-        // Replay transfer journal in WAL sequence order so latest transition per player wins.
+        // Replay transfer journal in WAL sequence order so latest transition per player wins,
+        // without rolling back any PlayerProgress record that has a strictly higher WAL `seq`.
         let mut ordered_transfers: Vec<_> = report.snapshot.transfers.values().cloned().collect();
         ordered_transfers.sort_by_key(|t| t.last_seq);
 
         for tr in ordered_transfers {
+            let current_seq = player_last_seq.get(&tr.player_id).copied().unwrap_or(0);
+            let transfer_is_latest = tr.last_seq >= current_seq;
+
             match tr.status {
                 TransferJournalStatus::Intent => {
                     // Crash occurred between TransferIntent and TransferCommitted:
@@ -392,24 +400,27 @@ impl HandoffCoordinator {
                     })
                     .await?;
 
-                    let restored_state = HandoffState::TransferAborted {
-                        transfer_id: tr.transfer_id.clone(),
-                        restored_zone: tr.from_zone,
-                        epoch: tr.epoch,
-                    };
-                    let mut restored_snap = tr.frozen_state.clone();
-                    restored_snap.zone_id = tr.from_zone;
-                    restored_snap.epoch = tr.epoch;
+                    if transfer_is_latest {
+                        let restored_state = HandoffState::TransferAborted {
+                            transfer_id: tr.transfer_id.clone(),
+                            restored_zone: tr.from_zone,
+                            epoch: tr.epoch,
+                        };
+                        let mut restored_snap = tr.frozen_state.clone();
+                        restored_snap.zone_id = tr.from_zone;
+                        restored_snap.epoch = tr.epoch;
 
-                    coord.players.insert(
-                        tr.player_id.clone(),
-                        PlayerHandoffRecord {
-                            player_id: tr.player_id.clone(),
-                            state: restored_state,
-                            snapshot: restored_snap,
-                            last_handoff_ms: None,
-                        },
-                    );
+                        coord.players.insert(
+                            tr.player_id.clone(),
+                            PlayerHandoffRecord {
+                                player_id: tr.player_id.clone(),
+                                state: restored_state,
+                                snapshot: restored_snap,
+                                last_handoff_ms: None,
+                            },
+                        );
+                        player_last_seq.insert(tr.player_id.clone(), tr.last_seq);
+                    }
                     coord.transfers.insert(
                         tr.transfer_id.clone(),
                         TransferResolution::Aborted {
@@ -423,25 +434,29 @@ impl HandoffCoordinator {
                     new_zone,
                     new_epoch,
                 } => {
-                    // Crash occurred after TransferCommitted: route strictly to (B, epoch+1), discard A!
-                    let committed_state = HandoffState::TransferCommitted {
-                        transfer_id: tr.transfer_id.clone(),
-                        new_zone,
-                        new_epoch,
-                    };
-                    let mut committed_snap = tr.frozen_state.clone();
-                    committed_snap.zone_id = new_zone;
-                    committed_snap.epoch = new_epoch;
+                    // Crash occurred after TransferCommitted: route strictly to (B, epoch+1), discard A,
+                    // UNLESS a newer PlayerProgress record with higher WAL `seq` supersedes this handoff!
+                    if transfer_is_latest {
+                        let committed_state = HandoffState::TransferCommitted {
+                            transfer_id: tr.transfer_id.clone(),
+                            new_zone,
+                            new_epoch,
+                        };
+                        let mut committed_snap = tr.frozen_state.clone();
+                        committed_snap.zone_id = new_zone;
+                        committed_snap.epoch = new_epoch;
 
-                    coord.players.insert(
-                        tr.player_id.clone(),
-                        PlayerHandoffRecord {
-                            player_id: tr.player_id.clone(),
-                            state: committed_state,
-                            snapshot: committed_snap,
-                            last_handoff_ms: None,
-                        },
-                    );
+                        coord.players.insert(
+                            tr.player_id.clone(),
+                            PlayerHandoffRecord {
+                                player_id: tr.player_id.clone(),
+                                state: committed_state,
+                                snapshot: committed_snap,
+                                last_handoff_ms: None,
+                            },
+                        );
+                        player_last_seq.insert(tr.player_id.clone(), tr.last_seq);
+                    }
                     coord.transfers.insert(
                         tr.transfer_id.clone(),
                         TransferResolution::Committed {
@@ -456,24 +471,27 @@ impl HandoffCoordinator {
                     epoch,
                     ..
                 } => {
-                    let aborted_state = HandoffState::TransferAborted {
-                        transfer_id: tr.transfer_id.clone(),
-                        restored_zone,
-                        epoch,
-                    };
-                    let mut restored_snap = tr.frozen_state.clone();
-                    restored_snap.zone_id = restored_zone;
-                    restored_snap.epoch = epoch;
+                    if transfer_is_latest {
+                        let aborted_state = HandoffState::TransferAborted {
+                            transfer_id: tr.transfer_id.clone(),
+                            restored_zone,
+                            epoch,
+                        };
+                        let mut restored_snap = tr.frozen_state.clone();
+                        restored_snap.zone_id = restored_zone;
+                        restored_snap.epoch = epoch;
 
-                    coord.players.insert(
-                        tr.player_id.clone(),
-                        PlayerHandoffRecord {
-                            player_id: tr.player_id.clone(),
-                            state: aborted_state,
-                            snapshot: restored_snap,
-                            last_handoff_ms: None,
-                        },
-                    );
+                        coord.players.insert(
+                            tr.player_id.clone(),
+                            PlayerHandoffRecord {
+                                player_id: tr.player_id.clone(),
+                                state: aborted_state,
+                                snapshot: restored_snap,
+                                last_handoff_ms: None,
+                            },
+                        );
+                        player_last_seq.insert(tr.player_id.clone(), tr.last_seq);
+                    }
                     coord.transfers.insert(
                         tr.transfer_id.clone(),
                         TransferResolution::Aborted {

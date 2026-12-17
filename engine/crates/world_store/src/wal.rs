@@ -18,7 +18,7 @@
 //!   captured in `snapshot.json`, so recovery replays strictly WAL entries with `seq > wal_seq`.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -172,6 +172,15 @@ impl FrozenPlayerSnapshot {
     }
 }
 
+/// True internal tier of an Estate Guard (concealed from scouts until combat begins).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GuardTier {
+    Militia,
+    Veteran,
+    ArcaneSentinel,
+    ShadowBaneElite,
+}
+
 /// Typed durable state mutations emitted by simulation, zone handoff, and domain actors.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data")]
@@ -272,6 +281,90 @@ pub enum PersistMutation {
         item_name: String,
         owner_id: String,
     },
+    /// Class B durable guild registration emitted by `CastleGuildActor`.
+    GuildRegistered {
+        guild_id: String,
+        name: String,
+    },
+    /// Class B durable alliance creation emitted by `CastleGuildActor`.
+    AllianceCreated {
+        alliance_id: String,
+        name: String,
+        member_guild_ids: Vec<String>,
+    },
+    /// Class B durable castle registration emitted by `CastleGuildActor`.
+    CastleRegistered {
+        castle_id: String,
+        owner_guild_id: Option<String>,
+        tax_rate_percent: u8,
+        epoch: u64,
+    },
+    /// Class B single-record atomic Tavern match ELO + peak + skins + games_played + gold reward.
+    TavernMatchRecorded {
+        winner_id: String,
+        winner_elo: u32,
+        winner_peak_elo: u32,
+        winner_wins: u32,
+        winner_losses: u32,
+        winner_games_played: u32,
+        winner_unlocked_skins: BTreeSet<String>,
+        loser_id: String,
+        loser_elo: u32,
+        loser_peak_elo: u32,
+        loser_wins: u32,
+        loser_losses: u32,
+        loser_games_played: u32,
+        loser_unlocked_skins: BTreeSet<String>,
+        #[serde(default)]
+        winner_gold_reward: u64,
+    },
+    /// Class B durable Olympiad contender registration emitted by `CompetitiveActor`.
+    OlympiadContenderRegistered {
+        player_id: String,
+        class_id: String,
+        level: u32,
+        points: u32,
+    },
+    /// Class B durable atomic Olympiad 1v1 bout settlement emitted by `CompetitiveActor`.
+    OlympiadBoutRecorded {
+        winner_id: String,
+        winner_points: u32,
+        winner_wins: u32,
+        winner_hero_eligible: bool,
+        loser_id: String,
+        loser_points: u32,
+        loser_losses: u32,
+        points_transferred: u32,
+    },
+    /// Class B durable Olympiad Hero / cycle winner record emitted by `CompetitiveActor`.
+    OlympiadWinnerRecorded {
+        cycle_id: u64,
+        class_id: String,
+        player_id: String,
+        points: u32,
+        wins: u32,
+    },
+    /// Class B durable Town Banker balance & slot inventory state emitted by `HousingEstatesActor`.
+    TownBankerUpdated {
+        player_id: String,
+        gold: u64,
+        items: Vec<String>,
+    },
+    /// Class B durable estate guard roster & per-viewer combat reveal update.
+    EstateGuardUpdated {
+        estate_id: String,
+        guard_id: String,
+        true_tier: GuardTier,
+        #[serde(default)]
+        combat_revealed_viewers: BTreeSet<u64>,
+    },
+    /// Class B durable estate owner/co-owner viewer access list update.
+    EstateViewerAccessUpdated {
+        estate_id: String,
+        owner_viewer_id: Option<u64>,
+        #[serde(default)]
+        co_owner_viewer_ids: BTreeSet<u64>,
+    },
 }
 
 impl PersistMutation {
@@ -289,7 +382,17 @@ impl PersistMutation {
             | PersistMutation::AtomicAuctionSettled { .. }
             | PersistMutation::CastleBeneficiaryUpdated { .. }
             | PersistMutation::AccountGoldSet { .. }
-            | PersistMutation::ItemCustodyAssigned { .. } => PersistClass::DurablyCommitted,
+            | PersistMutation::ItemCustodyAssigned { .. }
+            | PersistMutation::GuildRegistered { .. }
+            | PersistMutation::AllianceCreated { .. }
+            | PersistMutation::CastleRegistered { .. }
+            | PersistMutation::TavernMatchRecorded { .. }
+            | PersistMutation::OlympiadContenderRegistered { .. }
+            | PersistMutation::OlympiadBoutRecorded { .. }
+            | PersistMutation::OlympiadWinnerRecorded { .. }
+            | PersistMutation::TownBankerUpdated { .. }
+            | PersistMutation::EstateGuardUpdated { .. }
+            | PersistMutation::EstateViewerAccessUpdated { .. } => PersistClass::DurablyCommitted,
         }
     }
 }
@@ -531,6 +634,8 @@ pub struct CastleOwnershipRecord {
     pub new_guild_id: Option<String>,
     pub tax_rate_percent: u8,
     pub treasury_gold: u64,
+    #[serde(default)]
+    pub epoch: u64,
     pub last_seq: u64,
 }
 
@@ -541,6 +646,74 @@ pub struct TavernEloRecord {
     pub elo: u32,
     pub wins: u32,
     pub losses: u32,
+    #[serde(default)]
+    pub peak_elo: u32,
+    #[serde(default)]
+    pub games_played: u32,
+    #[serde(default)]
+    pub unlocked_skins: BTreeSet<String>,
+    pub last_seq: u64,
+}
+
+/// Materialized guild sovereignty record inside [`WorldSnapshot`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildSnapshotRecord {
+    pub guild_id: String,
+    pub name: String,
+    pub alliance_id: Option<String>,
+    pub held_castle_id: Option<String>,
+    pub last_seq: u64,
+}
+
+/// Materialized alliance record inside [`WorldSnapshot`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AllianceSnapshotRecord {
+    pub alliance_id: String,
+    pub name: String,
+    pub members: BTreeSet<String>,
+    pub last_seq: u64,
+}
+
+/// Materialized Town Banker vault state inside [`WorldSnapshot`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TownBankerSnapshotRecord {
+    pub player_id: String,
+    pub gold: u64,
+    pub items: Vec<String>,
+    pub last_seq: u64,
+}
+
+/// Materialized hidden-tier estate guard state inside [`WorldSnapshot`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EstateGuardSnapshotRecord {
+    pub guard_id: String,
+    pub true_tier: GuardTier,
+    #[serde(default)]
+    pub combat_revealed_viewers: BTreeSet<u64>,
+    pub last_seq: u64,
+}
+
+/// Materialized Olympiad contender state inside [`WorldSnapshot`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OlympiadContenderSnapshotRecord {
+    pub player_id: String,
+    pub class_id: String,
+    pub level: u32,
+    pub points: u32,
+    pub wins: u32,
+    pub losses: u32,
+    pub hero_eligible: bool,
+    pub last_seq: u64,
+}
+
+/// Materialized Olympiad Hero / cycle winner record inside [`WorldSnapshot`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OlympiadWinnerSnapshotRecord {
+    pub cycle_id: u64,
+    pub class_id: String,
+    pub player_id: String,
+    pub points: u32,
+    pub wins: u32,
     pub last_seq: u64,
 }
 
@@ -641,6 +814,22 @@ pub struct WorldSnapshot {
     pub castle_beneficiaries: BTreeMap<String, CastleBeneficiaryRecord>,
     #[serde(default)]
     pub idempotency_ledger: IdempotencyLedger,
+    #[serde(default)]
+    pub guilds: BTreeMap<String, GuildSnapshotRecord>,
+    #[serde(default)]
+    pub alliances: BTreeMap<String, AllianceSnapshotRecord>,
+    #[serde(default)]
+    pub town_bankers: BTreeMap<String, TownBankerSnapshotRecord>,
+    #[serde(default)]
+    pub estate_guards: BTreeMap<String, BTreeMap<String, EstateGuardSnapshotRecord>>,
+    #[serde(default)]
+    pub estate_owner_viewers: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub estate_co_owners: BTreeMap<String, BTreeSet<u64>>,
+    #[serde(default)]
+    pub olympiad_contenders: BTreeMap<String, OlympiadContenderSnapshotRecord>,
+    #[serde(default)]
+    pub olympiad_winners: BTreeMap<String, OlympiadWinnerSnapshotRecord>,
 }
 
 impl WorldSnapshot {
@@ -669,7 +858,12 @@ impl WorldSnapshot {
                 gold,
                 zone,
             } => {
-                self.account_gold.insert(player_id.clone(), gold);
+                // CRITICAL-R2: EconomyActor custody mutations are the single authoritative writer
+                // for `account_gold`. Class A PlayerProgress checkpoints (e.g. movement ticks
+                // emitting `gold: 0`) MUST NEVER overwrite existing authoritative balances.
+                if gold > 0 && !self.account_gold.contains_key(&player_id) {
+                    self.account_gold.insert(player_id.clone(), gold);
+                }
                 self.player_epochs
                     .entry(player_id.clone())
                     .and_modify(|(z, _)| *z = zone)
@@ -711,6 +905,24 @@ impl WorldSnapshot {
                 tax_rate_percent,
                 treasury_gold,
             } => {
+                let next_epoch = self
+                    .castles
+                    .get(&castle_id)
+                    .map_or(1, |c| c.epoch.saturating_add(1).max(1));
+                if let Some(prev_gid) = &previous_guild_id {
+                    if let Some(prev_guild) = self.guilds.get_mut(prev_gid) {
+                        if prev_guild.held_castle_id.as_deref() == Some(castle_id.as_str()) {
+                            prev_guild.held_castle_id = None;
+                            prev_guild.last_seq = seq;
+                        }
+                    }
+                }
+                if let Some(new_gid) = &new_guild_id {
+                    if let Some(new_guild) = self.guilds.get_mut(new_gid) {
+                        new_guild.held_castle_id = Some(castle_id.clone());
+                        new_guild.last_seq = seq;
+                    }
+                }
                 self.castles.insert(
                     castle_id.clone(),
                     CastleOwnershipRecord {
@@ -719,6 +931,7 @@ impl WorldSnapshot {
                         new_guild_id,
                         tax_rate_percent,
                         treasury_gold,
+                        epoch: next_epoch,
                         last_seq: seq,
                     },
                 );
@@ -729,6 +942,12 @@ impl WorldSnapshot {
                 wins,
                 losses,
             } => {
+                let prev = self.tavern_elos.get(&player_id);
+                let peak_elo = prev.map_or(elo, |p| p.peak_elo.max(elo));
+                let unlocked_skins = prev
+                    .map(|p| p.unlocked_skins.clone())
+                    .unwrap_or_default();
+                let games_played = wins.saturating_add(losses);
                 self.tavern_elos.insert(
                     player_id.clone(),
                     TavernEloRecord {
@@ -736,6 +955,9 @@ impl WorldSnapshot {
                         elo,
                         wins,
                         losses,
+                        peak_elo,
+                        games_played,
+                        unlocked_skins,
                         last_seq: seq,
                     },
                 );
@@ -1000,6 +1222,224 @@ impl WorldSnapshot {
                     },
                 );
             }
+            PersistMutation::GuildRegistered { guild_id, name } => {
+                self.guilds.insert(
+                    guild_id.clone(),
+                    GuildSnapshotRecord {
+                        guild_id,
+                        name,
+                        alliance_id: None,
+                        held_castle_id: None,
+                        last_seq: seq,
+                    },
+                );
+            }
+            PersistMutation::AllianceCreated {
+                alliance_id,
+                name,
+                member_guild_ids,
+            } => {
+                let mut members = BTreeSet::new();
+                for gid in member_guild_ids {
+                    if let Some(g) = self.guilds.get_mut(&gid) {
+                        g.alliance_id = Some(alliance_id.clone());
+                        g.last_seq = seq;
+                    }
+                    members.insert(gid);
+                }
+                self.alliances.insert(
+                    alliance_id.clone(),
+                    AllianceSnapshotRecord {
+                        alliance_id,
+                        name,
+                        members,
+                        last_seq: seq,
+                    },
+                );
+            }
+            PersistMutation::CastleRegistered {
+                castle_id,
+                owner_guild_id,
+                tax_rate_percent,
+                epoch,
+            } => {
+                if let Some(owner_gid) = &owner_guild_id {
+                    if let Some(guild) = self.guilds.get_mut(owner_gid) {
+                        guild.held_castle_id = Some(castle_id.clone());
+                        guild.last_seq = seq;
+                    }
+                }
+                self.castles.insert(
+                    castle_id.clone(),
+                    CastleOwnershipRecord {
+                        castle_id,
+                        previous_guild_id: None,
+                        new_guild_id: owner_guild_id,
+                        tax_rate_percent,
+                        treasury_gold: 0,
+                        epoch,
+                        last_seq: seq,
+                    },
+                );
+            }
+            PersistMutation::TavernMatchRecorded {
+                winner_id,
+                winner_elo,
+                winner_peak_elo,
+                winner_wins,
+                winner_losses,
+                winner_games_played,
+                winner_unlocked_skins,
+                loser_id,
+                loser_elo,
+                loser_peak_elo,
+                loser_wins,
+                loser_losses,
+                loser_games_played,
+                loser_unlocked_skins,
+                winner_gold_reward,
+            } => {
+                self.tavern_elos.insert(
+                    winner_id.clone(),
+                    TavernEloRecord {
+                        player_id: winner_id.clone(),
+                        elo: winner_elo,
+                        wins: winner_wins,
+                        losses: winner_losses,
+                        peak_elo: winner_peak_elo,
+                        games_played: winner_games_played,
+                        unlocked_skins: winner_unlocked_skins,
+                        last_seq: seq,
+                    },
+                );
+                self.tavern_elos.insert(
+                    loser_id.clone(),
+                    TavernEloRecord {
+                        player_id: loser_id,
+                        elo: loser_elo,
+                        wins: loser_wins,
+                        losses: loser_losses,
+                        peak_elo: loser_peak_elo,
+                        games_played: loser_games_played,
+                        unlocked_skins: loser_unlocked_skins,
+                        last_seq: seq,
+                    },
+                );
+                if winner_gold_reward > 0 {
+                    let bal = self.account_gold.entry(winner_id).or_insert(0);
+                    *bal = bal.saturating_add(winner_gold_reward);
+                }
+            }
+            PersistMutation::OlympiadContenderRegistered {
+                player_id,
+                class_id,
+                level,
+                points,
+            } => {
+                let entry = self
+                    .olympiad_contenders
+                    .entry(player_id.clone())
+                    .or_insert_with(|| OlympiadContenderSnapshotRecord {
+                        player_id,
+                        class_id: class_id.clone(),
+                        level,
+                        points,
+                        wins: 0,
+                        losses: 0,
+                        hero_eligible: false,
+                        last_seq: seq,
+                    });
+                entry.level = level;
+                entry.last_seq = seq;
+            }
+            PersistMutation::OlympiadBoutRecorded {
+                winner_id,
+                winner_points,
+                winner_wins,
+                winner_hero_eligible,
+                loser_id,
+                loser_points,
+                loser_losses,
+                ..
+            } => {
+                if let Some(winner) = self.olympiad_contenders.get_mut(&winner_id) {
+                    winner.points = winner_points;
+                    winner.wins = winner_wins;
+                    winner.hero_eligible = winner_hero_eligible;
+                    winner.last_seq = seq;
+                }
+                if let Some(loser) = self.olympiad_contenders.get_mut(&loser_id) {
+                    loser.points = loser_points;
+                    loser.losses = loser_losses;
+                    loser.last_seq = seq;
+                }
+            }
+            PersistMutation::OlympiadWinnerRecorded {
+                cycle_id,
+                class_id,
+                player_id,
+                points,
+                wins,
+            } => {
+                let key = format!("{cycle_id}:{class_id}");
+                self.olympiad_winners.insert(
+                    key,
+                    OlympiadWinnerSnapshotRecord {
+                        cycle_id,
+                        class_id,
+                        player_id,
+                        points,
+                        wins,
+                        last_seq: seq,
+                    },
+                );
+            }
+            PersistMutation::TownBankerUpdated {
+                player_id,
+                gold,
+                items,
+            } => {
+                self.town_bankers.insert(
+                    player_id.clone(),
+                    TownBankerSnapshotRecord {
+                        player_id,
+                        gold,
+                        items,
+                        last_seq: seq,
+                    },
+                );
+            }
+            PersistMutation::EstateGuardUpdated {
+                estate_id,
+                guard_id,
+                true_tier,
+                combat_revealed_viewers,
+            } => {
+                self.estate_guards
+                    .entry(estate_id)
+                    .or_default()
+                    .insert(
+                        guard_id.clone(),
+                        EstateGuardSnapshotRecord {
+                            guard_id,
+                            true_tier,
+                            combat_revealed_viewers,
+                            last_seq: seq,
+                        },
+                    );
+            }
+            PersistMutation::EstateViewerAccessUpdated {
+                estate_id,
+                owner_viewer_id,
+                co_owner_viewer_ids,
+            } => {
+                if let Some(owner_vid) = owner_viewer_id {
+                    self.estate_owner_viewers.insert(estate_id.clone(), owner_vid);
+                } else {
+                    self.estate_owner_viewers.remove(&estate_id);
+                }
+                self.estate_co_owners.insert(estate_id, co_owner_viewer_ids);
+            }
         }
     }
 }
@@ -1195,16 +1635,16 @@ pub fn recover_from_dir(dir: impl AsRef<Path>) -> Result<RecoveryReport, WalErro
                         slice = &slice[..slice.len() - 1];
                     }
 
-                    // Ignore blank/whitespace-only trailing or separator lines.
+                    // Ignore blank/whitespace-only separator lines, and trim trailing NUL/whitespace crash tails symmetrically.
                     if slice.iter().all(|b| b.is_ascii_whitespace()) {
-                        if is_last_segment && slice.is_empty() {
-                            valid_wal_bytes = line_end as u64;
-                        } else if !is_last_segment {
-                            valid_wal_bytes = line_end as u64;
-                        } else {
+                        let rest = &raw[line_end..];
+                        let rest_is_tail_padding = !rest.is_empty()
+                            && rest.iter().all(|&b| b == 0 || b.is_ascii_whitespace());
+                        if rest_is_tail_padding || (is_last_segment && !slice.is_empty()) {
                             truncated_tail_bytes = total_len - cursor;
                             break;
                         }
+                        valid_wal_bytes = line_end as u64;
                         cursor = line_end;
                         continue;
                     }
@@ -1215,11 +1655,13 @@ pub fn recover_from_dir(dir: impl AsRef<Path>) -> Result<RecoveryReport, WalErro
                     let record = match parsed {
                         Ok(rec) => rec,
                         Err(err) => {
-                            // If this is the final segment (or followed only by NUL/partial EOF garbage),
-                            // treat an unparseable line as a half-written crash tail.
-                            let rest_is_unterminated = raw[line_end..].iter().all(|&b| b == 0)
-                                || !raw[line_end..].contains(&b'\n');
-                            if is_last_segment || rest_is_unterminated {
+                            // Symmetrically treat a trailing corrupt/truncated line (EOF, NUL/whitespace
+                            // padding, or unterminated trailing fragment) as a torn crash tail.
+                            let rest = &raw[line_end..];
+                            let rest_is_tail_garbage = rest.is_empty()
+                                || rest.iter().all(|&b| b == 0 || b.is_ascii_whitespace())
+                                || !rest.contains(&b'\n');
+                            if is_last_segment || rest_is_tail_garbage {
                                 truncated_tail_bytes = total_len - cursor;
                                 break;
                             }
@@ -1690,26 +2132,76 @@ impl WalWorker {
         }
     }
 
-    fn write_class_a_batch(&mut self, batch: &[PersistMutation]) -> Result<(), WalError> {
-        let writer = self.wal_writer.as_mut().ok_or_else(|| {
+    fn ensure_wal_writer(&mut self) -> Result<&mut BufWriter<File>, WalError> {
+        if self.wal_writer.is_none() {
+            let reopened = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.wal_path)?;
+            self.wal_writer = Some(BufWriter::new(reopened));
+        }
+        self.wal_writer.as_mut().ok_or_else(|| {
             WalError::Io(std::io::Error::new(
                 std::io::ErrorKind::BrokenPipe,
                 "WAL writer handle missing",
             ))
-        })?;
+        })
+    }
 
-        for mutation in batch {
-            let seq = self.next_seq;
+    fn rollback_partial_wal_write(&mut self, valid_len: Option<u64>) {
+        let Some(len) = valid_len else {
+            return;
+        };
+        if let Ok(file) = OpenOptions::new().write(true).open(&self.wal_path) {
+            let _ = file.set_len(len);
+            let _ = file.sync_data();
+        }
+        if let Ok(reopened) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.wal_path)
+        {
+            self.wal_writer = Some(BufWriter::new(reopened));
+        }
+    }
+
+    fn write_class_a_batch(&mut self, batch: &[PersistMutation]) -> Result<(), WalError> {
+        // HIGH-R11: Serialize the entire Class A batch into an in-memory buffer BEFORE
+        // writing to disk or mutating in-memory snapshot/seq counters, guaranteeing all-or-nothing atomicity.
+        let mut serialized_buf = Vec::with_capacity(batch.len() * 128);
+        let mut staged_records = Vec::with_capacity(batch.len());
+
+        for (offset, mutation) in batch.iter().enumerate() {
+            let seq = self.next_seq + offset as u64;
             let record = WalRecord::new(seq, mutation.clone())?;
-            serde_json::to_writer(&mut *writer, &record)?;
-            writer.write_all(b"\n")?;
-
-            self.snapshot.apply_mutation(seq, mutation.clone());
-            self.next_seq += 1;
-            self.records_since_checkpoint += 1;
+            serde_json::to_writer(&mut serialized_buf, &record)?;
+            serialized_buf.push(b'\n');
+            staged_records.push((seq, mutation.clone()));
         }
 
-        self.flush_wal_writer(self.config.sync_on_flush)?;
+        let pre_write_len = {
+            let writer = self.ensure_wal_writer()?;
+            writer.flush()?;
+            writer.get_ref().metadata().ok().map(|m| m.len())
+        };
+
+        let write_result: Result<(), WalError> = (|| {
+            let writer = self.ensure_wal_writer()?;
+            writer.write_all(&serialized_buf)?;
+            self.flush_wal_writer(self.config.sync_on_flush)
+        })();
+
+        if let Err(err) = write_result {
+            self.rollback_partial_wal_write(pre_write_len);
+            return Err(err);
+        }
+
+        // Only apply to in-memory snapshot & advance sequence counters after flush succeeds.
+        for (seq, mutation) in staged_records {
+            self.snapshot.apply_mutation(seq, mutation);
+        }
+        self.next_seq += batch.len() as u64;
+        self.records_since_checkpoint += batch.len() as u64;
 
         let committed_seq = self.next_seq.saturating_sub(1);
         self.metrics
@@ -1764,19 +2256,26 @@ impl WalWorker {
             stamp,
         )?;
 
-        {
-            let writer = self.wal_writer.as_mut().ok_or_else(|| {
-                WalError::Io(std::io::Error::new(
-                    std::io::ErrorKind::BrokenPipe,
-                    "WAL writer handle missing",
-                ))
-            })?;
-            serde_json::to_writer(&mut *writer, &record)?;
-            writer.write_all(b"\n")?;
-        }
+        let mut serialized = serde_json::to_vec(&record)?;
+        serialized.push(b'\n');
 
-        // Class B durability guarantee: ALWAYS flush and fsync before mutating/acking!
-        self.flush_wal_writer(true)?;
+        let pre_write_len = {
+            let writer = self.ensure_wal_writer()?;
+            writer.flush()?;
+            writer.get_ref().metadata().ok().map(|m| m.len())
+        };
+
+        let write_result: Result<(), WalError> = (|| {
+            let writer = self.ensure_wal_writer()?;
+            writer.write_all(&serialized)?;
+            // Class B durability guarantee: ALWAYS flush and fsync before mutating/acking!
+            self.flush_wal_writer(true)
+        })();
+
+        if let Err(err) = write_result {
+            self.rollback_partial_wal_write(pre_write_len);
+            return Err(err);
+        }
 
         self.snapshot.apply_record(record);
         self.next_seq += 1;
@@ -1813,9 +2312,9 @@ impl WalWorker {
 
         let checkpoint_seq = self.next_seq.saturating_sub(1);
         let compacted_records = self.records_since_checkpoint;
-        self.snapshot.checkpoint_seq = checkpoint_seq;
 
-        // Stage 1: write and fsync temp snapshot file as a ConsistentCutSnapshot bound to `wal_seq`.
+        // Stage 1: write and fsync temp snapshot file as a ConsistentCutSnapshot bound to `wal_seq`
+        // WITHOUT mutating `self.snapshot.checkpoint_seq` or touching `self.wal_writer` until Stage 2 succeeds.
         let cut = ConsistentCutSnapshot::new(checkpoint_seq, self.snapshot.clone());
         {
             let tmp_file = OpenOptions::new()
@@ -1833,22 +2332,44 @@ impl WalWorker {
         // Stage 2: atomically replace snapshot.json.
         fs::rename(&self.tmp_snapshot_path, &self.snapshot_path)?;
         sync_parent_dir(&self.dir);
+        self.snapshot.checkpoint_seq = checkpoint_seq;
 
-        // Stage 3: close WAL writer, truncate wal.ndjson, and reopen for append.
-        drop(self.wal_writer.take());
-        {
+        // Stage 3: truncate wal.ndjson and swap in a fresh append writer, NEVER permanently losing
+        // `self.wal_writer` if truncation or reopen fails (HIGH-R11).
+        let prev_writer = self.wal_writer.take();
+        let reopen_result: Result<BufWriter<File>, std::io::Error> = (|| {
             let truncated = OpenOptions::new()
                 .create(true)
                 .write(true)
                 .truncate(true)
                 .open(&self.wal_path)?;
             truncated.sync_all()?;
+            drop(truncated);
+            let reopened = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.wal_path)?;
+            Ok(BufWriter::new(reopened))
+        })();
+
+        match reopen_result {
+            Ok(new_writer) => {
+                drop(prev_writer);
+                self.wal_writer = Some(new_writer);
+            }
+            Err(err) => {
+                // Restore previous writer (or reopen in append mode) so WAL remains usable after error.
+                self.wal_writer = prev_writer.or_else(|| {
+                    OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&self.wal_path)
+                        .ok()
+                        .map(BufWriter::new)
+                });
+                return Err(WalError::Io(err));
+            }
         }
-        let reopened = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.wal_path)?;
-        self.wal_writer = Some(BufWriter::new(reopened));
 
         self.records_since_checkpoint = 0;
         self.metrics

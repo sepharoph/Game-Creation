@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{interval, Duration, MissedTickBehavior};
 use world_schema::{BaseArchetype, ProfessionUniform, PvpFlagState, StarterSkill, ZoneKind};
@@ -38,6 +38,16 @@ pub const ZONE_VALENFORD_TOWN: ZoneId = 0;
 pub const ZONE_REDRIDGE_MINE: ZoneId = 1;
 /// X-axis seam separating Valenford Safe Town (Zone 0) from Redridge Contested Mine (Zone 1).
 pub const ZONE_BORDER_X: f32 = 26.0;
+/// Maximum byte length allowed for a single NDJSON client frame before closing the connection.
+pub const MAX_JSON_LINE_BYTES: usize = 16_384;
+/// Authoritative server-side global cooldown between successful combat skill casts (`1.2s`).
+pub const SKILL_GCD_MS: u64 = 1_200;
+/// Valenford Safe Town `PlayerStart` anchor used for UE 5.9 clients.
+pub const VALENFORD_PLAYER_START: Vec3 = Vec3::new(-22.0, 0.99, 0.0);
+/// Safe symmetric coordinate ceiling for `SpatialGrid` cell indices (prevents `i32` overflow).
+const MAX_SPATIAL_CELL_COORD: i32 = 1_000_000;
+/// Opt-in environment variable allowing local dev clients to invoke `ClientMessage::AdvanceClock`.
+const ALLOW_CLIENT_CLOCK_ADVANCE_ENV: &str = "VELDRIS_ALLOW_CLIENT_CLOCK_ADVANCE";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ZoneDescriptor {
@@ -249,10 +259,19 @@ impl SpatialGrid {
     }
 
     #[inline]
+    fn clamp_cell_coord(v: f32) -> i32 {
+        if !v.is_finite() {
+            return 0;
+        }
+        let max_f = MAX_SPATIAL_CELL_COORD as f32;
+        v.floor().clamp(-max_f, max_f) as i32
+    }
+
+    #[inline]
     pub fn cell_coords(&self, pos: Vec3) -> (i32, i32) {
         (
-            (pos.x / self.cell_size).floor() as i32,
-            (pos.z / self.cell_size).floor() as i32,
+            Self::clamp_cell_coord(pos.x / self.cell_size),
+            Self::clamp_cell_coord(pos.z / self.cell_size),
         )
     }
 
@@ -274,6 +293,10 @@ impl SpatialGrid {
     /// Insert or update an entity's position in O(1) amortized time.
     /// If the entity stayed in the same cell, updates position/yaw in place with zero hashing.
     pub fn upsert(&mut self, entity: EntityId, position: Vec3, yaw: f32) {
+        if !position.x.is_finite() || !position.y.is_finite() || !position.z.is_finite() {
+            return;
+        }
+        let yaw = if yaw.is_finite() { yaw } else { 0.0 };
         let (cx, cz) = self.cell_coords(position);
         let new_key = Self::pack_cell(cx, cz);
 
@@ -313,6 +336,10 @@ impl SpatialGrid {
     /// Fast bulk insert used right after `clear()` during per-tick grid rebuilds.
     #[inline]
     pub fn insert(&mut self, entity: EntityId, position: Vec3, yaw: f32) {
+        if !position.x.is_finite() || !position.y.is_finite() || !position.z.is_finite() {
+            return;
+        }
+        let yaw = if yaw.is_finite() { yaw } else { 0.0 };
         let (cx, cz) = self.cell_coords(position);
         let key = Self::pack_cell(cx, cz);
         match self.entity_locations.entry(entity.id) {
@@ -355,18 +382,26 @@ impl SpatialGrid {
     where
         F: FnMut(SpatialEntry),
     {
+        if !center.x.is_finite() || !center.z.is_finite() || !radius.is_finite() || radius < 0.0 {
+            return;
+        }
         let r_sq = radius * radius;
         let cx_pos = center.x;
         let cz_pos = center.z;
         let (min_cx, max_cx, min_cz, max_cz) = if radius <= self.cell_size {
             let (cx, cz) = self.cell_coords(center);
-            (cx - 1, cx + 1, cz - 1, cz + 1)
+            (
+                cx.saturating_sub(1),
+                cx.saturating_add(1),
+                cz.saturating_sub(1),
+                cz.saturating_add(1),
+            )
         } else {
             (
-                ((cx_pos - radius) / self.cell_size).floor() as i32,
-                ((cx_pos + radius) / self.cell_size).floor() as i32,
-                ((cz_pos - radius) / self.cell_size).floor() as i32,
-                ((cz_pos + radius) / self.cell_size).floor() as i32,
+                Self::clamp_cell_coord((cx_pos - radius) / self.cell_size),
+                Self::clamp_cell_coord((cx_pos + radius) / self.cell_size),
+                Self::clamp_cell_coord((cz_pos - radius) / self.cell_size),
+                Self::clamp_cell_coord((cz_pos + radius) / self.cell_size),
             )
         };
 
@@ -396,18 +431,26 @@ impl SpatialGrid {
     /// (cache-dense SoA XZ pass, auto-vectorizable with zero `sqrt()`).
     #[inline]
     pub fn count_in_radius(&self, center: Vec3, radius: f32) -> usize {
+        if !center.x.is_finite() || !center.z.is_finite() || !radius.is_finite() || radius < 0.0 {
+            return 0;
+        }
         let r_sq = radius * radius;
         let cx_pos = center.x;
         let cz_pos = center.z;
         let (min_cx, max_cx, min_cz, max_cz) = if radius <= self.cell_size {
             let (cx, cz) = self.cell_coords(center);
-            (cx - 1, cx + 1, cz - 1, cz + 1)
+            (
+                cx.saturating_sub(1),
+                cx.saturating_add(1),
+                cz.saturating_sub(1),
+                cz.saturating_add(1),
+            )
         } else {
             (
-                ((cx_pos - radius) / self.cell_size).floor() as i32,
-                ((cx_pos + radius) / self.cell_size).floor() as i32,
-                ((cz_pos - radius) / self.cell_size).floor() as i32,
-                ((cz_pos + radius) / self.cell_size).floor() as i32,
+                Self::clamp_cell_coord((cx_pos - radius) / self.cell_size),
+                Self::clamp_cell_coord((cx_pos + radius) / self.cell_size),
+                Self::clamp_cell_coord((cz_pos - radius) / self.cell_size),
+                Self::clamp_cell_coord((cz_pos + radius) / self.cell_size),
             )
         };
 
@@ -444,6 +487,7 @@ pub struct MultiZoneCluster {
     pub interest_radius: f32,
     player_zones: FastMap<u64, ZoneId>,
     jumping_entities: FastMap<u64, bool>,
+    last_skill_cast_ms: Mutex<FastMap<u64, u64>>,
     pub spatial_grid: SpatialGrid,
     pub movement_validator: MovementValidator,
     pub total_zone_handoffs: u64,
@@ -457,6 +501,7 @@ impl MultiZoneCluster {
             interest_radius,
             player_zones: FastMap::default(),
             jumping_entities: FastMap::default(),
+            last_skill_cast_ms: Mutex::new(FastMap::default()),
             spatial_grid: SpatialGrid::new(interest_radius.max(1.0)),
             movement_validator: MovementValidator::default(),
             total_zone_handoffs: 0,
@@ -516,6 +561,14 @@ impl MultiZoneCluster {
         archetype: BaseArchetype,
         spawn_pos: Vec3,
     ) -> (EntityId, ZoneDescriptor) {
+        let spawn_pos = if spawn_pos.x.is_finite()
+            && spawn_pos.y.is_finite()
+            && spawn_pos.z.is_finite()
+        {
+            spawn_pos
+        } else {
+            VALENFORD_PLAYER_START
+        };
         let entity = {
             let mut world = self.world.lock().expect("world lock");
             world.spawn_player(name, archetype, spawn_pos)
@@ -523,12 +576,18 @@ impl MultiZoneCluster {
         let zone_id = Self::zone_id_for_position(spawn_pos);
         self.player_zones.insert(entity.id, zone_id);
         self.spatial_grid.upsert(entity, spawn_pos, 0.0);
+        self.movement_validator
+            .register_player(entity.id, [spawn_pos.x, spawn_pos.y, spawn_pos.z], 0);
         (entity, Self::zone_descriptor(zone_id))
     }
 
     pub fn leave_player(&mut self, entity: EntityId) {
         self.player_zones.remove(&entity.id);
         self.jumping_entities.remove(&entity.id);
+        self.last_skill_cast_ms
+            .lock()
+            .expect("gcd lock")
+            .remove(&entity.id);
         self.movement_validator.remove_player(entity.id);
         self.spatial_grid.remove(entity);
         let mut world = self.world.lock().expect("world lock");
@@ -548,6 +607,13 @@ impl MultiZoneCluster {
         is_sprinting: bool,
         is_jumping: bool,
     ) -> Result<Option<(ZoneDescriptor, ZoneDescriptor, u64)>, MovementRejection> {
+        if !position.x.is_finite()
+            || !position.y.is_finite()
+            || !position.z.is_finite()
+            || !yaw.is_finite()
+        {
+            return Err(MovementRejection::NonFinitePosition);
+        }
         self.movement_validator.validate_move(
             entity.id,
             MoveSample {
@@ -575,6 +641,13 @@ impl MultiZoneCluster {
         position: Vec3,
         yaw: f32,
     ) -> Option<(ZoneDescriptor, ZoneDescriptor)> {
+        if !position.x.is_finite()
+            || !position.y.is_finite()
+            || !position.z.is_finite()
+            || !yaw.is_finite()
+        {
+            return None;
+        }
         {
             let mut world = self.world.lock().expect("world lock");
             if let Some(sp) = world.ecs.get_mut::<SpatialPosition>(entity) {
@@ -704,6 +777,9 @@ impl MultiZoneCluster {
         skill: ProtoStarterSkill,
         aim_yaw: f32,
     ) -> Result<BinaryServerPacket, String> {
+        if explicit_target_id == Some(attacker.id) {
+            return Err("cannot target self with combat skill".to_string());
+        }
         let explicit_target = if let Some(raw_id) = explicit_target_id {
             let world = self.world.lock().expect("world lock");
             let found = world
@@ -754,13 +830,43 @@ impl MultiZoneCluster {
         })
     }
 
-    /// Execute an authoritative Fighter/Mage starter skill (auto-selecting nearest target if omitted).
+    /// Execute an authoritative Fighter/Mage starter skill (auto-selecting nearest target if omitted),
+    /// enforcing self-target rejection and the server-side `1.2s` global cooldown (`SKILL_GCD_MS`).
     pub fn handle_combat_cast(
         &self,
         attacker: EntityId,
         explicit_target: Option<EntityId>,
         skill: StarterSkill,
     ) -> Result<CombatOutcome, String> {
+        self.handle_combat_cast_at(attacker, explicit_target, skill, current_epoch_ms())
+    }
+
+    /// Deterministic-timestamp variant of [`Self::handle_combat_cast`] enforcing self-target
+    /// rejection and server-side `SKILL_GCD_MS` (`1.2s`) global cooldown.
+    pub fn handle_combat_cast_at(
+        &self,
+        attacker: EntityId,
+        explicit_target: Option<EntityId>,
+        skill: StarterSkill,
+        now_ms: u64,
+    ) -> Result<CombatOutcome, String> {
+        if explicit_target == Some(attacker) {
+            return Err("cannot target self with combat skill".to_string());
+        }
+
+        {
+            let cds = self.last_skill_cast_ms.lock().expect("gcd lock");
+            if let Some(&last_ms) = cds.get(&attacker.id) {
+                let elapsed = now_ms.saturating_sub(last_ms);
+                if elapsed < SKILL_GCD_MS {
+                    return Err(format!(
+                        "skill on global cooldown ({}ms remaining)",
+                        SKILL_GCD_MS - elapsed
+                    ));
+                }
+            }
+        }
+
         let mut world = self.world.lock().expect("world lock");
         let target = match explicit_target {
             Some(t) => t,
@@ -799,9 +905,18 @@ impl MultiZoneCluster {
             }
         };
 
-        world
+        if target == attacker {
+            return Err("cannot target self with combat skill".to_string());
+        }
+
+        let outcome = world
             .cast_starter_skill(attacker, target, skill, false)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        self.last_skill_cast_ms
+            .lock()
+            .expect("gcd lock")
+            .insert(attacker.id, now_ms);
+        Ok(outcome)
     }
 
     /// Run a $0 local headless bot-swarm benchmark across our Multi-Zone cluster to prove scaling.
@@ -934,7 +1049,7 @@ impl MultiZoneCluster {
 }
 
 #[inline]
-fn proto_pvp_from_schema(state: PvpFlagState) -> ProtoPvpFlagState {
+pub(crate) fn proto_pvp_from_schema(state: PvpFlagState) -> ProtoPvpFlagState {
     match state {
         PvpFlagState::Neutral => ProtoPvpFlagState::Neutral,
         PvpFlagState::Flagged { .. } => ProtoPvpFlagState::Flagged,
@@ -943,7 +1058,7 @@ fn proto_pvp_from_schema(state: PvpFlagState) -> ProtoPvpFlagState {
 }
 
 #[inline]
-fn proto_uniform_from_schema(uniform: ProfessionUniform) -> ProtoProfessionUniform {
+pub(crate) fn proto_uniform_from_schema(uniform: ProfessionUniform) -> ProtoProfessionUniform {
     match uniform {
         ProfessionUniform::CombatArmor => ProtoProfessionUniform::CombatArmor,
         ProfessionUniform::MinersOutfit => ProtoProfessionUniform::MinersOutfit,
@@ -955,11 +1070,19 @@ fn proto_uniform_from_schema(uniform: ProfessionUniform) -> ProtoProfessionUnifo
 }
 
 #[inline]
-fn proto_skill_from_schema(skill: StarterSkill) -> ProtoStarterSkill {
+pub(crate) fn proto_skill_from_schema(skill: StarterSkill) -> ProtoStarterSkill {
     match skill {
         StarterSkill::FighterStrike => ProtoStarterSkill::FighterStrike,
         StarterSkill::MageBolt => ProtoStarterSkill::MageBolt,
     }
+}
+
+#[inline]
+fn allow_client_clock_advance() -> bool {
+    matches!(
+        std::env::var(ALLOW_CLIENT_CLOCK_ADVANCE_ENV).as_deref(),
+        Ok("1") | Ok("true") | Ok("TRUE")
+    )
 }
 
 #[inline]
@@ -1135,29 +1258,14 @@ async fn handle_compact_binary_session(
                         }
                     };
 
-                    // Auto-register player cleanly into Zone 0 on first valid binary packet
-                    let entity = match player_entity {
-                        Some(e) => e,
-                        None => {
-                            let spawn_pos = Vec3::new(0.0, 0.9, 8.0);
-                            let (e, _zone) = {
-                                let mut c = cluster.lock().expect("cluster lock");
-                                c.join_player(
-                                    format!("VeldrisBinary_{}", peer_port),
-                                    BaseArchetype::Fighter,
-                                    spawn_pos,
-                                )
-                            };
-                            player_entity = Some(e);
-                            e
-                        }
-                    };
-
                     tx_buf.clear();
                     let mut sent_world_delta = false;
 
                     match packet {
-                        BinaryClientPacket::Ping { client_time_ms, nonce } => {
+                        BinaryClientPacket::Ping {
+                            client_time_ms,
+                            nonce,
+                        } => {
                             let pong = BinaryServerPacket::Pong {
                                 client_time_ms,
                                 server_time_ms: current_epoch_ms(),
@@ -1172,9 +1280,33 @@ async fn handle_compact_binary_session(
                             yaw,
                             is_sprinting,
                         } => {
+                            if !position.iter().all(|v| v.is_finite()) || !yaw.is_finite() {
+                                log::warn!(
+                                    "Rejected non-finite binary MoveInput on port {}",
+                                    peer_port
+                                );
+                                continue;
+                            }
                             last_sprinting = is_sprinting;
                             let pos = Vec3::from_array(position);
                             let mut c = cluster.lock().expect("cluster lock");
+                            let entity = match player_entity {
+                                Some(e) => e,
+                                None => {
+                                    // Anchor UE 5.9 / binary client spawn to its first valid finite MoveInput
+                                    // (e.g. Valenford PlayerStart (-22.0, 0.99, 0.0)) and register baseline
+                                    // in MovementValidator so legitimate players are NEVER kicked on connect!
+                                    let (e, _zone) = c.join_player(
+                                        format!("VeldrisBinary_{}", peer_port),
+                                        BaseArchetype::Fighter,
+                                        pos,
+                                    );
+                                    c.movement_validator
+                                        .register_player(e.id, position, timestamp_ms);
+                                    player_entity = Some(e);
+                                    e
+                                }
+                            };
                             match c.update_player_movement_validated(
                                 entity,
                                 pos,
@@ -1222,8 +1354,29 @@ async fn handle_compact_binary_session(
                             position,
                             yaw,
                         } => {
+                            if !position.iter().all(|v| v.is_finite()) || !yaw.is_finite() {
+                                log::warn!(
+                                    "Rejected non-finite binary Jump on port {}",
+                                    peer_port
+                                );
+                                continue;
+                            }
                             let pos = Vec3::from_array(position);
                             let mut c = cluster.lock().expect("cluster lock");
+                            let entity = match player_entity {
+                                Some(e) => e,
+                                None => {
+                                    let (e, _zone) = c.join_player(
+                                        format!("VeldrisBinary_{}", peer_port),
+                                        BaseArchetype::Fighter,
+                                        pos,
+                                    );
+                                    c.movement_validator
+                                        .register_player(e.id, position, timestamp_ms);
+                                    player_entity = Some(e);
+                                    e
+                                }
+                            };
                             match c.update_player_movement_validated(
                                 entity,
                                 pos,
@@ -1270,7 +1423,24 @@ async fn handle_compact_binary_session(
                             target_entity,
                             aim_yaw,
                         } => {
-                            let c = cluster.lock().expect("cluster lock");
+                            let mut c = cluster.lock().expect("cluster lock");
+                            let entity = match player_entity {
+                                Some(e) => e,
+                                None => {
+                                    let (e, _zone) = c.join_player(
+                                        format!("VeldrisBinary_{}", peer_port),
+                                        BaseArchetype::Fighter,
+                                        VALENFORD_PLAYER_START,
+                                    );
+                                    c.movement_validator.register_player(
+                                        e.id,
+                                        VALENFORD_PLAYER_START.to_array(),
+                                        now_ms,
+                                    );
+                                    player_entity = Some(e);
+                                    e
+                                }
+                            };
                             match c.handle_binary_combat_cast(entity, target_entity, skill, aim_yaw)
                             {
                                 Ok(hit) => {
@@ -1340,128 +1510,318 @@ async fn handle_json_ndjson_session(
     cluster: Arc<Mutex<MultiZoneCluster>>,
     socket: TcpStream,
 ) -> std::io::Result<()> {
-    let (reader, mut writer) = socket.into_split();
-    let mut lines = BufReader::new(reader).lines();
+    let peer_port = socket.peer_addr().map(|a| a.port()).unwrap_or(0);
+    let (mut reader, mut writer) = socket.into_split();
     let mut player_entity: Option<EntityId> = None;
+    let mut rate_limiter = TokenBucketRateLimiter::new(60, 40.0);
+    let session_start = std::time::Instant::now();
+    let mut last_move_ts_ms: u64 = 0;
     let mut sync_tick = interval(Duration::from_millis(100));
+    sync_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+
+    let mut rx_buf: Vec<u8> = Vec::with_capacity(4096);
+    let mut read_chunk = [0u8; 4096];
     let mut send_buf: Vec<u8> = Vec::with_capacity(2048);
+    let mut disconnect = false;
 
     loop {
+        if disconnect {
+            break;
+        }
         tokio::select! {
-            maybe_line = lines.next_line() => {
-                let Some(line) = maybe_line? else {
+            read_res = reader.read(&mut read_chunk) => {
+                let n = read_res?;
+                if n == 0 {
                     break;
-                };
-                if line.trim().is_empty() {
-                    continue;
                 }
-                let Ok(msg) = serde_json::from_str::<ClientMessage>(&line) else {
-                    continue;
-                };
+                rx_buf.extend_from_slice(&read_chunk[..n]);
 
-                let outgoing: Option<ServerMessage> = match msg {
-                    ClientMessage::Join { player_name, archetype } => {
-                        let spawn_pos = Vec3::new(0.0, 0.9, 8.0);
-                        let (entity, zone) = {
-                            let mut c = cluster.lock().expect("cluster lock");
-                            c.join_player(player_name, archetype, spawn_pos)
-                        };
-                        player_entity = Some(entity);
-                        Some(ServerMessage::Welcome { entity, zone })
+                let mut cursor = 0usize;
+                while let Some(nl_rel) = rx_buf[cursor..].iter().position(|&b| b == b'\n') {
+                    if nl_rel > MAX_JSON_LINE_BYTES {
+                        log::warn!(
+                            "Closing NDJSON session (port {}): line {} bytes exceeds MAX_JSON_LINE_BYTES ({})",
+                            peer_port,
+                            nl_rel,
+                            MAX_JSON_LINE_BYTES
+                        );
+                        disconnect = true;
+                        break;
                     }
-                    ClientMessage::MoveInput { position, yaw } => {
-                        if let Some(e) = player_entity {
-                            let mut c = cluster.lock().expect("cluster lock");
-                            c.update_player_movement(e, position, yaw)
-                                .map(|(from_zone, to_zone)| ServerMessage::ZoneHandoff {
-                                    from_zone,
-                                    to_zone,
+                    let mut line_bytes = &rx_buf[cursor..cursor + nl_rel];
+                    cursor += nl_rel + 1;
+                    if line_bytes.last() == Some(&b'\r') {
+                        line_bytes = &line_bytes[..line_bytes.len() - 1];
+                    }
+                    let Ok(line) = std::str::from_utf8(line_bytes) else {
+                        log::warn!("Closing NDJSON session (port {}): invalid UTF-8 line", peer_port);
+                        disconnect = true;
+                        break;
+                    };
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+
+                    let now_ms = session_start.elapsed().as_millis() as u64;
+                    if !rate_limiter.allow(now_ms) {
+                        log::warn!(
+                            "Rate-limited NDJSON frame on port {} (dropped={})",
+                            peer_port,
+                            rate_limiter.dropped_count()
+                        );
+                        continue;
+                    }
+
+                    let Ok(msg) = serde_json::from_str::<ClientMessage>(line) else {
+                        continue;
+                    };
+
+                    let outgoing: Option<ServerMessage> = match msg {
+                        ClientMessage::Join { player_name, archetype } => {
+                            if player_entity.is_some() {
+                                Some(ServerMessage::ActionNotice {
+                                    ok: false,
+                                    message: "Session already joined; duplicate Join rejected".into(),
                                 })
-                        } else {
-                            None
+                            } else {
+                                let spawn_pos = Vec3::new(0.0, 0.9, 8.0);
+                                let (entity, zone) = {
+                                    let mut c = cluster.lock().expect("cluster lock");
+                                    let (entity, zone) = c.join_player(player_name, archetype, spawn_pos);
+                                    c.movement_validator.register_player(
+                                        entity.id,
+                                        [spawn_pos.x, spawn_pos.y, spawn_pos.z],
+                                        now_ms,
+                                    );
+                                    (entity, zone)
+                                };
+                                last_move_ts_ms = now_ms;
+                                player_entity = Some(entity);
+                                Some(ServerMessage::Welcome { entity, zone })
+                            }
                         }
-                    }
-                    ClientMessage::EquipUniform { uniform } => {
-                        if let Some(e) = player_entity {
-                            let world = cluster.lock().expect("cluster lock").world.clone();
-                            let mut w = world.lock().expect("world lock");
-                            match w.equip_uniform(e, uniform) {
-                                Ok(()) => Some(ServerMessage::ActionNotice {
+                        ClientMessage::MoveInput { position, yaw } => {
+                            if let Some(e) = player_entity {
+                                if !position.x.is_finite()
+                                    || !position.y.is_finite()
+                                    || !position.z.is_finite()
+                                    || !yaw.is_finite()
+                                {
+                                    Some(ServerMessage::ActionNotice {
+                                        ok: false,
+                                        message: "Movement rejected: non-finite coordinates".into(),
+                                    })
+                                } else {
+                                    let ts_ms = now_ms.max(last_move_ts_ms);
+                                    let mut c = cluster.lock().expect("cluster lock");
+                                    match c.update_player_movement_validated(
+                                        e, position, yaw, ts_ms, true, false,
+                                    ) {
+                                        Ok(handoff) => {
+                                            last_move_ts_ms = ts_ms;
+                                            handoff.map(|(from_zone, to_zone, _)| {
+                                                ServerMessage::ZoneHandoff { from_zone, to_zone }
+                                            })
+                                        }
+                                        Err(rej) => {
+                                            log::warn!(
+                                                "Rejected NDJSON MoveInput for entity {}: {}",
+                                                e.id,
+                                                rej
+                                            );
+                                            if c.movement_validator.should_kick(e.id) {
+                                                log::warn!(
+                                                    "Kicking NDJSON entity {} after repeated movement violations",
+                                                    e.id
+                                                );
+                                                disconnect = true;
+                                            }
+                                            Some(ServerMessage::ActionNotice {
+                                                ok: false,
+                                                message: format!("Movement rejected: {}", rej),
+                                            })
+                                        }
+                                    }
+                                }
+                            } else {
+                                Some(ServerMessage::ActionNotice {
+                                    ok: false,
+                                    message: "Must join before moving".into(),
+                                })
+                            }
+                        }
+                        ClientMessage::EquipUniform { uniform } => {
+                            if let Some(e) = player_entity {
+                                let world = cluster.lock().expect("cluster lock").world.clone();
+                                let mut w = world.lock().expect("world lock");
+                                match w.equip_uniform(e, uniform) {
+                                    Ok(()) => Some(ServerMessage::ActionNotice {
+                                        ok: true,
+                                        message: format!("Equipped {:?}", uniform),
+                                    }),
+                                    Err(err) => Some(ServerMessage::ActionNotice {
+                                        ok: false,
+                                        message: err.to_string(),
+                                    }),
+                                }
+                            } else {
+                                None
+                            }
+                        }
+                        ClientMessage::AttemptMine => {
+                            if let Some(e) = player_entity {
+                                let world = cluster.lock().expect("cluster lock").world.clone();
+                                let mut w = world.lock().expect("world lock");
+                                match w.attempt_mine(e) {
+                                    Ok(total) => Some(ServerMessage::ActionNotice {
+                                        ok: true,
+                                        message: format!("Mined ore! Total: {}", total),
+                                    }),
+                                    Err(err) => Some(ServerMessage::ActionNotice {
+                                        ok: false,
+                                        message: err.to_string(),
+                                    }),
+                                }
+                            } else {
+                                None
+                            }
+                        }
+                        ClientMessage::CastStarterSkill { target, skill } => {
+                            if let Some(e) = player_entity {
+                                let c = cluster.lock().expect("cluster lock");
+                                match c.handle_combat_cast(e, target, skill) {
+                                    Ok(outcome) => Some(ServerMessage::CombatEvent { outcome }),
+                                    Err(err) => Some(ServerMessage::ActionNotice {
+                                        ok: false,
+                                        message: err,
+                                    }),
+                                }
+                            } else {
+                                None
+                            }
+                        }
+                        ClientMessage::AdvanceClock { hours } => {
+                            if !allow_client_clock_advance() {
+                                Some(ServerMessage::ActionNotice {
+                                    ok: false,
+                                    message: "World clock is server-authoritative; AdvanceClock is disabled for public clients".into(),
+                                })
+                            } else if player_entity.is_none() {
+                                Some(ServerMessage::ActionNotice {
+                                    ok: false,
+                                    message: "Must join before advancing clock".into(),
+                                })
+                            } else if !hours.is_finite() || hours <= 0.0 || hours > 24.0 {
+                                Some(ServerMessage::ActionNotice {
+                                    ok: false,
+                                    message: "Invalid AdvanceClock hours (must be finite and in (0, 24])".into(),
+                                })
+                            } else {
+                                let world = cluster.lock().expect("cluster lock").world.clone();
+                                let mut w = world.lock().expect("world lock");
+                                w.world_hour = (w.world_hour + hours).rem_euclid(24.0);
+                                Some(ServerMessage::ActionNotice {
                                     ok: true,
-                                    message: format!("Equipped {:?}", uniform),
-                                }),
-                                Err(err) => Some(ServerMessage::ActionNotice {
-                                    ok: false,
-                                    message: err.to_string(),
-                                }),
+                                    message: format!("World clock advanced to {:.1}h", w.world_hour),
+                                })
                             }
-                        } else {
-                            None
                         }
-                    }
-                    ClientMessage::AttemptMine => {
-                        if let Some(e) = player_entity {
-                            let world = cluster.lock().expect("cluster lock").world.clone();
-                            let mut w = world.lock().expect("world lock");
-                            match w.attempt_mine(e) {
-                                Ok(total) => Some(ServerMessage::ActionNotice {
-                                    ok: true,
-                                    message: format!("Mined ore! Total: {}", total),
-                                }),
-                                Err(err) => Some(ServerMessage::ActionNotice {
+                        ClientMessage::DepositSafe { gold } => {
+                            if let Some(e) = player_entity {
+                                if gold == 0 {
+                                    Some(ServerMessage::ActionNotice {
+                                        ok: false,
+                                        message: "Deposit amount must be greater than 0g".into(),
+                                    })
+                                } else {
+                                    let world = cluster.lock().expect("cluster lock").world.clone();
+                                    let mut w = world.lock().expect("world lock");
+                                    let safe_id = w
+                                        .ecs
+                                        .iter_component::<PhysicalSafe>()
+                                        .first()
+                                        .map(|(e, _)| *e);
+                                    if let Some(sid) = safe_id {
+                                        let balance = w
+                                            .ecs
+                                            .get::<CharacterSheet>(e)
+                                            .map(|s| s.gold)
+                                            .unwrap_or(0);
+                                        if balance < gold {
+                                            Some(ServerMessage::ActionNotice {
+                                                ok: false,
+                                                message: format!(
+                                                    "Insufficient gold: have {}g, requested {}g",
+                                                    balance, gold
+                                                ),
+                                            })
+                                        } else {
+                                            if let Some(sheet) = w.ecs.get_mut::<CharacterSheet>(e)
+                                            {
+                                                sheet.gold -= gold;
+                                            }
+                                            match w.deposit_into_safe(sid, gold) {
+                                                Ok(_) => Some(ServerMessage::ActionNotice {
+                                                    ok: true,
+                                                    message: format!(
+                                                        "Deposited {}g into Guild Treasury Safe",
+                                                        gold
+                                                    ),
+                                                }),
+                                                Err(err) => {
+                                                    if let Some(sheet) =
+                                                        w.ecs.get_mut::<CharacterSheet>(e)
+                                                    {
+                                                        sheet.gold =
+                                                            sheet.gold.saturating_add(gold);
+                                                    }
+                                                    Some(ServerMessage::ActionNotice {
+                                                        ok: false,
+                                                        message: err.to_string(),
+                                                    })
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Some(ServerMessage::ActionNotice {
+                                            ok: false,
+                                            message: "No physical safe available".into(),
+                                        })
+                                    }
+                                }
+                            } else {
+                                Some(ServerMessage::ActionNotice {
                                     ok: false,
-                                    message: err.to_string(),
-                                }),
+                                    message: "Must join before depositing into safe".into(),
+                                })
                             }
-                        } else {
-                            None
                         }
-                    }
-                    ClientMessage::CastStarterSkill { target, skill } => {
-                        if let Some(e) = player_entity {
-                            let c = cluster.lock().expect("cluster lock");
-                            match c.handle_combat_cast(e, target, skill) {
-                                Ok(outcome) => Some(ServerMessage::CombatEvent { outcome }),
-                                Err(err) => Some(ServerMessage::ActionNotice {
-                                    ok: false,
-                                    message: err,
-                                }),
-                            }
-                        } else {
-                            None
-                        }
-                    }
-                    ClientMessage::AdvanceClock { hours } => {
-                        let world = cluster.lock().expect("cluster lock").world.clone();
-                        let mut w = world.lock().expect("world lock");
-                        w.world_hour = (w.world_hour + hours).rem_euclid(24.0);
-                        Some(ServerMessage::ActionNotice {
-                            ok: true,
-                            message: format!("World clock advanced to {:.1}h", w.world_hour),
-                        })
-                    }
-                    ClientMessage::DepositSafe { gold } => {
-                        let world = cluster.lock().expect("cluster lock").world.clone();
-                        let mut w = world.lock().expect("world lock");
-                        let safe_id = w.ecs.iter_component::<PhysicalSafe>().first().map(|(e, _)| *e);
-                        if let Some(sid) = safe_id {
-                            let _ = w.deposit_into_safe(sid, gold);
-                            Some(ServerMessage::ActionNotice {
-                                ok: true,
-                                message: format!("Deposited {}g into Guild Treasury Safe", gold),
-                            })
-                        } else {
-                            None
-                        }
-                    }
-                };
+                    };
 
-                if let Some(reply) = outgoing {
-                    send_buf.clear();
-                    if serde_json::to_writer(&mut send_buf, &reply).is_ok() {
-                        send_buf.push(b'\n');
-                        writer.write_all(&send_buf).await?;
+                    if let Some(reply) = outgoing {
+                        send_buf.clear();
+                        if serde_json::to_writer(&mut send_buf, &reply).is_ok() {
+                            send_buf.push(b'\n');
+                            writer.write_all(&send_buf).await?;
+                        }
                     }
+
+                    if disconnect {
+                        break;
+                    }
+                }
+
+                if cursor > 0 {
+                    rx_buf.drain(..cursor);
+                }
+                if !disconnect && rx_buf.len() > MAX_JSON_LINE_BYTES {
+                    log::warn!(
+                        "Closing NDJSON session (port {}): buffered unterminated line {} bytes exceeds MAX_JSON_LINE_BYTES ({})",
+                        peer_port,
+                        rx_buf.len(),
+                        MAX_JSON_LINE_BYTES
+                    );
+                    break;
                 }
             }
             _ = sync_tick.tick() => {
@@ -1492,6 +1852,7 @@ async fn handle_json_ndjson_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncBufReadExt, BufReader};
 
     #[test]
     fn multi_zone_handoff_safe_town_and_pvp_karma() {
@@ -1939,6 +2300,224 @@ mod tests {
 
         drop(bin_stream);
         drop(j_writer);
+        server_task.abort();
+    }
+
+    #[test]
+    fn combat_gcd_self_target_and_spatial_grid_extreme_coords() {
+        let mut grid = SpatialGrid::new(50.0);
+        let e1 = EntityId::new(1, 1);
+        let e2 = EntityId::new(2, 1);
+        // Extreme / non-finite coordinates must NEVER panic or overflow i32!
+        assert_eq!(grid.cell_coords(Vec3::new(f32::MAX, 0.0, -f32::MAX)), (MAX_SPATIAL_CELL_COORD, -MAX_SPATIAL_CELL_COORD));
+        assert_eq!(grid.cell_coords(Vec3::new(f32::NAN, 0.0, f32::INFINITY)), (0, 0));
+        grid.insert(e1, Vec3::new(f32::NAN, 0.0, 0.0), 0.0);
+        assert_eq!(grid.len(), 0);
+        grid.insert(e2, Vec3::new(1e20, 0.0, -1e20), 0.0);
+        assert_eq!(grid.len(), 1);
+        assert_eq!(grid.count_in_radius(Vec3::new(f32::MAX, 0.0, -f32::MAX), 50.0), 0);
+        assert_eq!(grid.count_in_radius(Vec3::new(f32::NAN, 0.0, 0.0), 50.0), 0);
+
+        // Combat self-target rejection & 1.2s GCD enforcement
+        let world = Arc::new(Mutex::new(SimWorld::new()));
+        let mut cluster = MultiZoneCluster::new(world, 75.0);
+        let (p1, _) = cluster.join_player("Fighter".into(), BaseArchetype::Fighter, Vec3::new(40.0, 0.9, 0.0));
+        let (p2, _) = cluster.join_player("Target".into(), BaseArchetype::Mage, Vec3::new(42.0, 0.9, 0.0));
+
+        // Self-target strictly rejected (and does not consume GCD).
+        assert!(cluster
+            .handle_combat_cast_at(p1, Some(p1), StarterSkill::FighterStrike, 10_000)
+            .is_err());
+
+        // First valid cast succeeds.
+        assert!(cluster
+            .handle_combat_cast_at(p1, Some(p2), StarterSkill::FighterStrike, 10_000)
+            .is_ok());
+        // Cast 500ms later rejected by 1.2s GCD.
+        assert!(cluster
+            .handle_combat_cast_at(p1, Some(p2), StarterSkill::FighterStrike, 10_500)
+            .is_err());
+        // Cast after 1,200ms succeeds.
+        assert!(cluster
+            .handle_combat_cast_at(p1, Some(p2), StarterSkill::FighterStrike, 11_200)
+            .is_ok());
+    }
+
+    #[tokio::test]
+    async fn gateway_security_ndjson_bounds_duplicate_join_gold_mint_clock_speedhack_and_ue59_sprint()
+    {
+        let mut sim = SimWorld::new();
+        // Spawn a PhysicalSafe so DepositSafe exercises real balance checks.
+        let safe_entity = sim.ecs.spawn("TownSafe");
+        sim.ecs.insert(
+            safe_entity,
+            PhysicalSafe {
+                owner_name: "TownVault".into(),
+                stored_gold: 5_000,
+                lock_difficulty: 3,
+            },
+        );
+        let world = Arc::new(Mutex::new(sim));
+        let cluster = Arc::new(Mutex::new(MultiZoneCluster::new(world.clone(), 75.0)));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server_task = tokio::spawn(serve_mmo_gateway_on_listener(cluster.clone(), listener));
+
+        // 1. Oversized newline-less NDJSON stream (> MAX_JSON_LINE_BYTES) MUST close socket cleanly!
+        let mut oom_stream = TcpStream::connect(addr).await.expect("connect oom");
+        let junk = vec![b'A'; MAX_JSON_LINE_BYTES + 2_048];
+        let _ = oom_stream.write_all(&junk).await;
+        let mut probe = [0u8; 16];
+        let read_res = tokio::time::timeout(Duration::from_secs(2), oom_stream.read(&mut probe))
+            .await
+            .expect("server must close oversized stream promptly");
+        assert!(
+            matches!(read_res, Ok(0) | Err(_)),
+            "oversized newline-less NDJSON stream must be closed by server, got {:?}",
+            read_res
+        );
+
+        // 2. NDJSON session: Join, reject duplicate Join, reject AdvanceClock, reject free gold minting,
+        //    and enforce MovementValidator teleport rejection!
+        let j_stream = TcpStream::connect(addr).await.expect("connect json");
+        let (j_read, mut j_write) = j_stream.into_split();
+        let mut j_lines = BufReader::new(j_read).lines();
+
+        async fn read_next_non_delta(
+            lines: &mut tokio::io::Lines<BufReader<tokio::net::tcp::OwnedReadHalf>>,
+        ) -> ServerMessage {
+            loop {
+                let raw = tokio::time::timeout(Duration::from_secs(2), lines.next_line())
+                    .await
+                    .expect("timeout")
+                    .expect("io")
+                    .expect("eof");
+                let msg: ServerMessage = serde_json::from_str(&raw).expect("parse ServerMessage");
+                if !matches!(msg, ServerMessage::WorldDelta { .. }) {
+                    return msg;
+                }
+            }
+        }
+
+        // First Join succeeds.
+        let join_msg = serde_json::to_string(&ClientMessage::Join {
+            player_name: "HonestHero".into(),
+            archetype: BaseArchetype::Fighter,
+        })
+        .unwrap()
+            + "\n";
+        j_write.write_all(join_msg.as_bytes()).await.unwrap();
+        assert!(matches!(
+            read_next_non_delta(&mut j_lines).await,
+            ServerMessage::Welcome { .. }
+        ));
+
+        // Duplicate Join rejected (no orphan entity!).
+        j_write.write_all(join_msg.as_bytes()).await.unwrap();
+        assert!(matches!(
+            read_next_non_delta(&mut j_lines).await,
+            ServerMessage::ActionNotice { ok: false, .. }
+        ));
+
+        // Public AdvanceClock rejected!
+        let clock_msg = serde_json::to_string(&ClientMessage::AdvanceClock { hours: 6.0 }).unwrap()
+            + "\n";
+        j_write.write_all(clock_msg.as_bytes()).await.unwrap();
+        assert!(matches!(
+            read_next_non_delta(&mut j_lines).await,
+            ServerMessage::ActionNotice { ok: false, .. }
+        ));
+
+        // Free gold minting rejected (player starts with 100g, tries to deposit 250_000g!).
+        let mint_msg =
+            serde_json::to_string(&ClientMessage::DepositSafe { gold: 250_000 }).unwrap() + "\n";
+        j_write.write_all(mint_msg.as_bytes()).await.unwrap();
+        assert!(matches!(
+            read_next_non_delta(&mut j_lines).await,
+            ServerMessage::ActionNotice { ok: false, .. }
+        ));
+        {
+            let w = world.lock().unwrap();
+            assert_eq!(w.ecs.get::<PhysicalSafe>(safe_entity).unwrap().stored_gold, 5_000);
+        }
+
+        // Valid DepositSafe within player's 100g balance deducts from player and credits safe!
+        let valid_dep =
+            serde_json::to_string(&ClientMessage::DepositSafe { gold: 40 }).unwrap() + "\n";
+        j_write.write_all(valid_dep.as_bytes()).await.unwrap();
+        assert!(matches!(
+            read_next_non_delta(&mut j_lines).await,
+            ServerMessage::ActionNotice { ok: true, .. }
+        ));
+        {
+            let w = world.lock().unwrap();
+            assert_eq!(w.ecs.get::<PhysicalSafe>(safe_entity).unwrap().stored_gold, 5_040);
+        }
+
+        // NDJSON illegal 100m teleport rejected by MovementValidator!
+        let tp_msg = serde_json::to_string(&ClientMessage::MoveInput {
+            position: Vec3::new(100.0, 0.9, 8.0),
+            yaw: 0.0,
+        })
+        .unwrap()
+            + "\n";
+        j_write.write_all(tp_msg.as_bytes()).await.unwrap();
+        assert!(matches!(
+            read_next_non_delta(&mut j_lines).await,
+            ServerMessage::ActionNotice { ok: false, .. }
+        ));
+
+        // 3. UE 5.9 Binary Client: connects at PlayerStart (-22.0, 0.99, 0.0) and sprints at 8.40 m/s
+        //    -> ZERO anti-cheat strikes!
+        let mut ue_stream = TcpStream::connect(addr).await.expect("connect UE binary");
+        let mut rx_buf = Vec::with_capacity(4096);
+        let mut x = VALENFORD_PLAYER_START.x;
+        let mut ts_ms = 50_000u64; // Simulate client open for 50s before connecting!
+        let mut ue_entity_id = None;
+        for step in 0..5u32 {
+            if step > 0 {
+                x += 0.84; // 8.40 m/s over 100ms = exact UE 5.9 LeftShift sprint speed!
+                ts_ms += 100;
+            }
+            let frame = BinaryClientPacket::MoveInput {
+                seq: step + 1,
+                timestamp_ms: ts_ms,
+                position: [x, VALENFORD_PLAYER_START.y, VALENFORD_PLAYER_START.z],
+                yaw: 0.0,
+                is_sprinting: true,
+            }
+            .encode()
+            .unwrap();
+            ue_stream.write_all(&frame).await.unwrap();
+            let pkt = read_next_binary_server_packet(&mut ue_stream, &mut rx_buf).await;
+            if let BinaryServerPacket::WorldDeltaBatch {
+                anchor_pos,
+                entities,
+                ..
+            } = pkt
+            {
+                assert!((anchor_pos[0] - x).abs() <= 0.05);
+                if ue_entity_id.is_none() {
+                    ue_entity_id = entities
+                        .iter()
+                        .find(|e| (e.position[0] - x).abs() <= 0.1)
+                        .map(|e| e.entity_id);
+                }
+            }
+        }
+        let ue_eid = ue_entity_id.expect("UE player entity id");
+        {
+            let c = cluster.lock().unwrap();
+            assert_eq!(
+                c.movement_validator.strikes(ue_eid),
+                0,
+                "UE 5.9 PlayerStart + 8.40 m/s sprint must accrue 0 anti-cheat strikes"
+            );
+        }
+
+        drop(j_write);
+        drop(ue_stream);
         server_task.abort();
     }
 }

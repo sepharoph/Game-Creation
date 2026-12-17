@@ -22,16 +22,16 @@ pub use actor::{
     ZonePopulationSnapshot, DEFAULT_ZONE_CHANNEL_CAPACITY,
 };
 pub use domains::{
-    compute_patron_castle_tax, AllianceRecord, AuctionListing, AuctionListingReceipt,
-    AuctionSettlementReceipt, CastleBeneficiaryState, CastleDomainRecord, CastleGuildActor,
-    CastleGuildCommand, CompetitiveActor, CompetitiveCommand, CustodyItem, DomainError,
-    EconomyActor, EconomyCommand, EconomyStats, EstateDomainRecord, GuardTier, GuildRecord,
-    HiddenTierGuard, HousingEstatesActor, HousingEstatesCommand, OlympiadBoutReport,
-    OlympiadContenderRecord, PublicGuardView, RealmDomainConfig, RealmDomainHub,
-    SiegeFlipOutcome, TavernMatchEloReport, TavernPlayerRating, TownBankerAccount,
-    DEFAULT_DOMAIN_CHANNEL_CAPACITY, MAX_CASTLE_TAX_RATE_PERCENT, OLYMPIAD_MIN_LEVEL,
-    OLYMPIAD_MIN_WINS_FOR_HERO, OLYMPIAD_STARTING_POINTS, RATING_SKIN_MILESTONES,
-    TAVERN_STARTING_ELO, TOWN_BANKER_GOLD_CAP, TOWN_BANKER_SLOT_CAP,
+    compute_patron_castle_tax, guard_snapshot_for_viewer, AllianceRecord, AuctionListing,
+    AuctionListingReceipt, AuctionSettlementReceipt, CastleBeneficiaryState, CastleDomainRecord,
+    CastleGuildActor, CastleGuildCommand, CompetitiveActor, CompetitiveCommand, CustodyItem,
+    DomainError, EconomyActor, EconomyCommand, EconomyError, EconomyStats, EstateDomainRecord,
+    GuardTier, GuildRecord, HiddenTierGuard, HousingEstatesActor, HousingEstatesCommand,
+    OlympiadBoutReport, OlympiadContenderRecord, OlympiadWinnerRecord, PublicGuardView,
+    RealmDomainConfig, RealmDomainHub, SiegeFlipOutcome, TavernMatchEloReport, TavernPlayerRating,
+    TownBankerAccount, DEFAULT_DOMAIN_CHANNEL_CAPACITY, MAX_CASTLE_TAX_RATE_PERCENT,
+    OLYMPIAD_MIN_LEVEL, OLYMPIAD_MIN_WINS_FOR_HERO, OLYMPIAD_STARTING_POINTS,
+    RATING_SKIN_MILESTONES, TAVERN_STARTING_ELO, TOWN_BANKER_GOLD_CAP, TOWN_BANKER_SLOT_CAP,
 };
 pub use handoff::{
     evaluate_border_hysteresis, freeze_zone_player, thaw_zone_player, BorderHysteresisDecision,
@@ -40,14 +40,15 @@ pub use handoff::{
 };
 pub use wal::{
     compute_crc32_fnv, compute_payload_hash_fnv64, hash_serializable_payload, recover_from_dir,
-    AuctionListingRecord, CastleBeneficiaryRecord, CastleOwnershipRecord, CheckpointReport,
-    ConsistentCutSnapshot, DurableCommitAck, EstateSafeRecord, FrozenPlayerSnapshot,
-    IdempotencyEntry, IdempotencyLedger, IdempotencyLookup, IdempotencyStamp, ItemCustodyOwner,
-    ItemCustodyRecord, PersistClass, PersistMutation, PlayerProgressRecord, PlayerStatsSnapshot,
-    RecoveryReport, TavernEloRecord, TransferJournalRecord, TransferJournalStatus, WalError,
-    WalMetrics, WalMetricsSnapshot, WalRecord, WorldSnapshot, WriteAheadConfig, WriteAheadStore,
-    ZoneId, DEFAULT_WAL_CHANNEL_CAPACITY, SNAPSHOT_FILE_NAME, SNAPSHOT_TMP_FILE_NAME,
-    WAL_FILE_NAME,
+    AllianceSnapshotRecord, AuctionListingRecord, CastleBeneficiaryRecord, CastleOwnershipRecord,
+    CheckpointReport, ConsistentCutSnapshot, DurableCommitAck, EstateGuardSnapshotRecord,
+    EstateSafeRecord, FrozenPlayerSnapshot, GuildSnapshotRecord, IdempotencyEntry,
+    IdempotencyLedger, IdempotencyLookup, IdempotencyStamp, ItemCustodyOwner, ItemCustodyRecord,
+    OlympiadContenderSnapshotRecord, OlympiadWinnerSnapshotRecord, PersistClass, PersistMutation,
+    PlayerProgressRecord, PlayerStatsSnapshot, RecoveryReport, TavernEloRecord,
+    TownBankerSnapshotRecord, TransferJournalRecord, TransferJournalStatus, WalError, WalMetrics,
+    WalMetricsSnapshot, WalRecord, WorldSnapshot, WriteAheadConfig, WriteAheadStore, ZoneId,
+    DEFAULT_WAL_CHANNEL_CAPACITY, SNAPSHOT_FILE_NAME, SNAPSHOT_TMP_FILE_NAME, WAL_FILE_NAME,
 };
 
 #[cfg(test)]
@@ -1767,5 +1768,523 @@ mod tests {
         assert!(ace_rating.elo > TAVERN_STARTING_ELO);
 
         hub.shutdown().await;
+    }
+
+    // ========================================================================
+    // Security & Persistence Regression Tests (CRITICAL-R2, HIGH-R7, R10, R11)
+    // ========================================================================
+
+    #[tokio::test]
+    async fn critical_r2_player_progress_zero_gold_never_wipes_economy_gold_on_replay() {
+        let dir = TempDirGuard::new("critical_r2_gold_wipe");
+        let wal = WriteAheadStore::open(dir.path()).expect("open WAL");
+        let hub = RealmDomainHub::with_wal(wal.clone(), RealmDomainConfig::default());
+
+        // 1. Authoritatively credit 5,000g in EconomyActor.
+        let credited = hub
+            .credit_gold("aria", "op_credit_5000", 5_000)
+            .await
+            .expect("credit 5000g");
+        assert_eq!(credited, 5_000);
+
+        // 2. Simulate UnifiedRealmServer emitting Class A PlayerProgress { gold: 0 } on movement!
+        wal.try_record(PersistMutation::PlayerProgress {
+            player_id: "aria".to_string(),
+            stats: sample_stats(12, 12),
+            karma: 0,
+            level: 10,
+            gold: 0,
+            zone: 1,
+        })
+        .expect("enqueue PlayerProgress");
+
+        hub.shutdown().await;
+        wal.flush().await.unwrap();
+        wal.shutdown().await.unwrap();
+
+        // 3. Replay WAL and rehydrate RealmDomainHub -> aria MUST STILL have 5,000g!
+        let report = recover_from_dir(dir.path()).expect("recover WAL");
+        assert_eq!(
+            report.snapshot.account_gold.get("aria").copied(),
+            Some(5_000),
+            "PlayerProgress {{ gold: 0 }} must NEVER wipe authoritative account_gold!"
+        );
+
+        let wal2 = WriteAheadStore::open(dir.path()).expect("reopen WAL");
+        let hub2 = RealmDomainHub::recover_from_dir(
+            dir.path(),
+            wal2.clone(),
+            RealmDomainConfig::default(),
+        )
+        .expect("recover hub");
+        assert_eq!(hub2.query_balance("aria").await.unwrap(), 5_000);
+
+        hub2.shutdown().await;
+        wal2.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn high_r7_domain_actors_full_wal_crash_recovery_all_state() {
+        let dir = TempDirGuard::new("high_r7_full_recovery");
+        let wal = WriteAheadStore::open(dir.path()).expect("open WAL");
+        let hub = RealmDomainHub::with_wal(wal.clone(), RealmDomainConfig::default());
+
+        // Castle / Guild / Alliance ownership
+        hub.register_guild("iron_oath", "Iron Oath").await.unwrap();
+        hub.register_guild("silver_dawn", "Silver Dawn").await.unwrap();
+        hub.register_guild("crimson_fang", "Crimson Fang").await.unwrap();
+        hub.create_alliance(
+            "northern_pact",
+            "Northern Pact",
+            vec!["iron_oath".into(), "silver_dawn".into()],
+        )
+        .await
+        .unwrap();
+        hub.register_castle("valenford_citadel", Some("iron_oath".into()), 10)
+            .await
+            .unwrap();
+        hub.flip_castle_siege("valenford_citadel", "crimson_fang", 14)
+            .await
+            .unwrap();
+
+        // Town Banker gold/items deposits & withdrawals
+        hub.banker_deposit_gold("soren", 8_000).await.unwrap();
+        hub.banker_withdraw_gold("soren", 2_500).await.unwrap();
+        hub.banker_deposit_item("soren", "mythril_ingot_1").await.unwrap();
+        hub.banker_deposit_item("soren", "mythril_ingot_2").await.unwrap();
+        hub.banker_withdraw_item("soren", "mythril_ingot_1").await.unwrap();
+
+        // Estate Physical Safe + Hidden Guard roster + per-viewer combat reveal
+        hub.register_estate("soren_manor", "soren").await.unwrap();
+        hub.deposit_estate_safe("soren_manor", 900_000, 15).await.unwrap();
+        hub.withdraw_estate_safe("soren_manor", 100_000, 3).await.unwrap();
+        hub.hire_estate_guard("soren_manor", "gate_01", GuardTier::ShadowBaneElite)
+            .await
+            .unwrap();
+        hub.trigger_guard_combat_for_viewer("soren_manor", "gate_01", 77)
+            .await
+            .unwrap();
+
+        // Competitive ELO peak_elo + unlocked skins + games_played + Olympiad winners
+        hub.record_tavern_match_with_reward("lyra", "novice_a", 300)
+            .await
+            .unwrap();
+        let lyra_peak = hub.query_tavern_rating("lyra").await.unwrap().peak_elo;
+        // Now lyra loses a match so current elo drops below peak_elo — peak & skins must survive!
+        hub.record_tavern_match("novice_a", "lyra").await.unwrap();
+        let lyra_before = hub.query_tavern_rating("lyra").await.unwrap();
+        assert_eq!(lyra_before.peak_elo, lyra_peak);
+        assert_eq!(lyra_before.games_played, 2);
+        assert!(lyra_before.unlocked_skins.contains("silver_crest_cardback"));
+
+        hub.register_olympiad_contender("hero_kael", "solar_knight", 60)
+            .await
+            .unwrap();
+        hub.register_olympiad_contender("foe_durn", "iron_colossus", 60)
+            .await
+            .unwrap();
+        for _ in 0..OLYMPIAD_MIN_WINS_FOR_HERO {
+            hub.record_olympiad_bout("hero_kael", "foe_durn")
+                .await
+                .unwrap();
+        }
+        let crowned = hub
+            .crown_olympiad_winner(1, "solar_knight", "hero_kael")
+            .await
+            .expect("hero eligible after 9 wins");
+        assert_eq!(crowned.player_id, "hero_kael");
+
+        // Crash & restart!
+        hub.shutdown().await;
+        wal.shutdown().await.unwrap();
+
+        let wal2 = WriteAheadStore::open(dir.path()).expect("reopen WAL");
+        let hub2 = RealmDomainHub::recover_from_dir(
+            dir.path(),
+            wal2.clone(),
+            RealmDomainConfig::default(),
+        )
+        .expect("recover hub");
+
+        // Verify Castle & Guild ownership + 1-castle cap persisted!
+        let castle = hub2.query_castle("valenford_citadel").await.unwrap().unwrap();
+        assert_eq!(castle.owner_guild_id.as_deref(), Some("crimson_fang"));
+        assert_eq!(castle.tax_rate_percent, 14);
+        let cf = hub2.query_guild("crimson_fang").await.unwrap().unwrap();
+        assert_eq!(cf.held_castle_id.as_deref(), Some("valenford_citadel"));
+        assert!(matches!(
+            hub2.register_castle("second_keep", Some("crimson_fang".into()), 5).await,
+            Err(DomainError::GuildAlreadyHoldsCastle { .. })
+        ));
+
+        // Verify Town Banker persisted!
+        let banker = hub2.query_banker("soren").await.unwrap();
+        assert_eq!(banker.gold, 5_500);
+        assert_eq!(banker.items, vec!["mythril_ingot_2".to_string()]);
+
+        // Verify Estate Safe + Hidden Guard roster + per-viewer reveal persisted!
+        let estate = hub2.query_estate("soren_manor").await.unwrap().unwrap();
+        assert_eq!(estate.safe_gold, 800_000);
+        assert_eq!(estate.safe_item_count, 12);
+        assert_eq!(
+            hub2.guard_snapshot_for_viewer("soren_manor", "gate_01", 77)
+                .await
+                .unwrap()
+                .revealed_tier,
+            Some(GuardTier::ShadowBaneElite)
+        );
+        assert_eq!(
+            hub2.guard_snapshot_for_viewer("soren_manor", "gate_01", 88)
+                .await
+                .unwrap()
+                .revealed_tier,
+            None
+        );
+
+        // Verify Tavern ELO peak_elo, games_played, unlocked_skins & gold reward persisted!
+        let lyra_after = hub2.query_tavern_rating("lyra").await.unwrap();
+        assert_eq!(lyra_after.elo, lyra_before.elo);
+        assert_eq!(lyra_after.peak_elo, lyra_before.peak_elo);
+        assert_eq!(lyra_after.games_played, 2);
+        assert!(lyra_after.unlocked_skins.contains("silver_crest_cardback"));
+        assert_eq!(hub2.query_balance("lyra").await.unwrap(), 300);
+
+        // Verify Olympiad contenders & winners persisted!
+        let contender = hub2
+            .query_olympiad_contender("hero_kael")
+            .await
+            .unwrap()
+            .expect("olympiad contender persisted");
+        assert!(contender.hero_eligible);
+        assert_eq!(contender.wins, OLYMPIAD_MIN_WINS_FOR_HERO);
+        let winners = hub2.query_olympiad_winners().await.unwrap();
+        assert_eq!(winners.len(), 1);
+        assert_eq!(winners[0].player_id, "hero_kael");
+        assert_eq!(winners[0].class_id, "solar_knight");
+
+        hub2.shutdown().await;
+        wal2.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn high_r7_economy_overflow_guards_and_custody_vault_anti_minting() {
+        let dir = TempDirGuard::new("high_r7_overflow_anti_mint");
+        let wal = WriteAheadStore::open(dir.path()).expect("open WAL");
+        let hub = RealmDomainHub::with_wal(wal.clone(), RealmDomainConfig::strict_custody());
+
+        // 1. EconomyActor credit overflow must return EconomyError::Overflow (no saturation!).
+        hub.credit_gold("whale", "op_max", u64::MAX - 10)
+            .await
+            .unwrap();
+        assert!(matches!(
+            hub.credit_gold("whale", "op_overflow", 11).await,
+            Err(EconomyError::Overflow(_))
+        ));
+        assert_eq!(hub.query_balance("whale").await.unwrap(), u64::MAX - 10);
+
+        // 2. Auction settlement seller overflow must fail cleanly with Overflow (no += panic!).
+        hub.credit_gold("rich_buyer", "op_buyer_seed", 5_000)
+            .await
+            .unwrap();
+        hub.register_item("whale", "op_reg_relic", "relic_1", "Ancient Relic")
+            .await
+            .unwrap();
+        hub.list_item("whale", "op_list_relic", "list_relic", "relic_1", 100, "citadel")
+            .await
+            .unwrap();
+        assert!(matches!(
+            hub.settle_auction("rich_buyer", "op_buy_relic", "list_relic").await,
+            Err(EconomyError::Overflow(_))
+        ));
+        assert_eq!(hub.query_balance("rich_buyer").await.unwrap(), 5_000);
+
+        // 3. Custody-wired Town Banker & Physical Safe deposits MUST NEVER mint gold out of thin air!
+        assert!(matches!(
+            hub.banker_deposit_gold_from_custody("broke_bob", "op_mint_bank", 1_000)
+                .await,
+            Err(DomainError::InsufficientGold { .. })
+        ));
+        assert_eq!(hub.query_banker("broke_bob").await.unwrap().gold, 0);
+
+        // strict_custody config also guards legacy banker_deposit_gold / deposit_estate_safe!
+        assert!(matches!(
+            hub.banker_deposit_gold("broke_bob", 500).await,
+            Err(DomainError::InsufficientGold { .. })
+        ));
+        hub.register_estate("bob_manor", "broke_bob").await.unwrap();
+        assert!(matches!(
+            hub.deposit_estate_safe_from_custody("bob_manor", "broke_bob", "op_mint_safe", 500, 0)
+                .await,
+            Err(DomainError::InsufficientGold { .. })
+        ));
+        assert_eq!(
+            hub.query_estate("bob_manor").await.unwrap().unwrap().safe_gold,
+            0
+        );
+
+        // 4. Legitimate custody-wired transfers strictly conserve total gold across economy/banker/safe!
+        hub.credit_gold("merchant", "op_m_seed", 15_000).await.unwrap();
+        hub.register_estate("merchant_manor", "merchant").await.unwrap();
+        hub.banker_deposit_gold_from_custody("merchant", "op_b_dep", 6_000)
+            .await
+            .unwrap();
+        hub.deposit_estate_safe_from_custody("merchant_manor", "merchant", "op_s_dep", 4_000, 2)
+            .await
+            .unwrap();
+        assert_eq!(hub.query_balance("merchant").await.unwrap(), 5_000);
+        assert_eq!(hub.query_banker("merchant").await.unwrap().gold, 6_000);
+        assert_eq!(
+            hub.query_estate("merchant_manor").await.unwrap().unwrap().safe_gold,
+            4_000
+        );
+
+        hub.banker_withdraw_gold_to_custody("merchant", "op_b_wd", 2_000)
+            .await
+            .unwrap();
+        hub.withdraw_estate_safe_to_custody("merchant_manor", "merchant", "op_s_wd", 1_500, 1)
+            .await
+            .unwrap();
+        let econ = hub.query_balance("merchant").await.unwrap();
+        let bank = hub.query_banker("merchant").await.unwrap().gold;
+        let safe = hub.query_estate("merchant_manor").await.unwrap().unwrap().safe_gold;
+        assert_eq!(econ, 8_500);
+        assert_eq!(bank, 4_000);
+        assert_eq!(safe, 2_500);
+        assert_eq!(econ + bank + safe, 15_000);
+
+        hub.shutdown().await;
+        wal.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn high_r7_atomic_tavern_elo_gold_single_wal_record_no_farm_floor_and_skin_milestones() {
+        // Unified skin ELO milestones match tavern_games::skins (5000 / 5400 / 5800 / 6200).
+        let thresholds: Vec<u32> = RATING_SKIN_MILESTONES.iter().map(|&(t, _)| t).collect();
+        assert_eq!(thresholds, vec![5_000, 5_400, 5_800, 6_200]);
+
+        let dir = TempDirGuard::new("high_r7_atomic_elo");
+        let wal = WriteAheadStore::open(dir.path()).expect("open WAL");
+        let hub = RealmDomainHub::with_wal(wal.clone(), RealmDomainConfig::default());
+
+        // Fresh 0-game player at 5000 ELO must NOT receive free 5000-tier skins!
+        let fresh = hub.query_tavern_rating("fresh_player").await.unwrap();
+        assert_eq!(fresh.elo, 5_000);
+        assert_eq!(fresh.games_played, 0);
+        assert!(fresh.unlocked_skins.is_empty());
+
+        // ONE Tavern match with gold reward must emit STRICTLY ONE atomic WAL record!
+        let report = hub
+            .record_tavern_match_with_reward("fresh_player", "rival_01", 500)
+            .await
+            .unwrap();
+        assert_eq!(report.winner_new_elo, 5_020);
+        assert_eq!(report.loser_new_elo, 4_980);
+        assert!(report
+            .newly_unlocked_winner_skins
+            .contains(&"silver_crest_cardback".to_string()));
+        assert_eq!(hub.query_balance("fresh_player").await.unwrap(), 500);
+
+        hub.shutdown().await;
+        wal.shutdown().await.unwrap();
+
+        let disk = recover_from_dir(dir.path()).expect("recover single atomic match record");
+        assert_eq!(
+            disk.wal_records_replayed, 1,
+            "Winner ELO + Loser ELO + Gold reward must persist in ONE single atomic WAL record!"
+        );
+        assert_eq!(disk.snapshot.tavern_elos["fresh_player"].elo, 5_020);
+        assert_eq!(disk.snapshot.tavern_elos["fresh_player"].games_played, 1);
+        assert_eq!(disk.snapshot.tavern_elos["rival_01"].elo, 4_980);
+        assert_eq!(disk.snapshot.account_gold["fresh_player"], 500);
+
+        // Verify extreme ELO mismatch yields 0 ELO gain (no `.max(1.0)` infinite farm floor!).
+        let dir2 = TempDirGuard::new("high_r7_no_farm_floor");
+        let wal2 = WriteAheadStore::open(dir2.path()).expect("open WAL");
+        // Seed extreme mismatch directly in WAL: grandmaster 6400 vs alt 5000 (1400 ELO gap).
+        wal2.commit_durable(PersistMutation::TavernEloUpdate {
+            player_id: "gm".to_string(),
+            elo: 6_400,
+            wins: 50,
+            losses: 0,
+        })
+        .await
+        .unwrap();
+        let hub2 = RealmDomainHub::recover_from_dir(
+            dir2.path(),
+            wal2.clone(),
+            RealmDomainConfig::default(),
+        )
+        .expect("recover mismatch hub");
+        let farm_res = hub2.record_tavern_match("gm", "fresh_alt").await.unwrap();
+        assert_eq!(
+            farm_res.winner_new_elo, 6_400,
+            "1400-ELO mismatch must yield +0 ELO (no .max(1.0) infinite ELO farm floor)"
+        );
+        assert_eq!(farm_res.loser_new_elo, 5_000);
+
+        hub2.shutdown().await;
+        wal2.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn high_r10_per_viewer_hidden_guard_combat_reveal_and_owner_access() {
+        let dir = TempDirGuard::new("high_r10_per_viewer_guard");
+        let wal = WriteAheadStore::open(dir.path()).expect("open WAL");
+        let hub = RealmDomainHub::with_wal(wal.clone(), RealmDomainConfig::default());
+
+        hub.register_estate("manor_secret", "owner_a").await.unwrap();
+        let mut co_owners = BTreeSet::new();
+        co_owners.insert(11u64);
+        hub.set_estate_viewer_access("manor_secret", Some(10), co_owners)
+            .await
+            .unwrap();
+        hub.hire_estate_guard("manor_secret", "shadow_01", GuardTier::ShadowBaneElite)
+            .await
+            .unwrap();
+
+        // Owner (10) & Co-owner (11) always see true tier.
+        assert_eq!(
+            hub.guard_snapshot_for_viewer("manor_secret", "shadow_01", 10)
+                .await
+                .unwrap()
+                .revealed_tier,
+            Some(GuardTier::ShadowBaneElite)
+        );
+        assert_eq!(
+            hub.guard_snapshot_for_viewer("manor_secret", "shadow_01", 11)
+                .await
+                .unwrap()
+                .revealed_tier,
+            Some(GuardTier::ShadowBaneElite)
+        );
+
+        // Both Player B (20) and Player C (30) initially see ONLY "Estate Guard".
+        for viewer in [20u64, 30u64] {
+            let view = hub
+                .guard_snapshot_for_viewer("manor_secret", "shadow_01", viewer)
+                .await
+                .unwrap();
+            assert_eq!(view.display_name, "Estate Guard");
+            assert_eq!(view.revealed_tier, None);
+        }
+
+        // Player B (20) attacks the ShadowBaneElite guard -> revealed ONLY to Player B!
+        let b_combat = hub
+            .trigger_guard_combat_for_viewer("manor_secret", "shadow_01", 20)
+            .await
+            .unwrap();
+        assert_eq!(b_combat.display_name, "ShadowBaneElite");
+        assert_eq!(b_combat.revealed_tier, Some(GuardTier::ShadowBaneElite));
+
+        // Player B sees true tier, while Player C STILL strictly sees "Estate Guard"!
+        let b_view = hub
+            .guard_snapshot_for_viewer("manor_secret", "shadow_01", 20)
+            .await
+            .unwrap();
+        assert_eq!(b_view.revealed_tier, Some(GuardTier::ShadowBaneElite));
+
+        let c_view = hub
+            .guard_snapshot_for_viewer("manor_secret", "shadow_01", 30)
+            .await
+            .unwrap();
+        assert_eq!(c_view.display_name, "Estate Guard");
+        assert_eq!(c_view.revealed_tier, None);
+
+        // Public unauthenticated scout also STILL sees "Estate Guard"!
+        let public_scout = hub.scout_estate_guards("manor_secret").await.unwrap();
+        assert_eq!(public_scout[0].display_name, "Estate Guard");
+        assert_eq!(public_scout[0].revealed_tier, None);
+
+        hub.shutdown().await;
+        wal.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn high_r11_wal_checkpoint_error_preserves_writer_and_symmetric_tail_recovery() {
+        let dir = TempDirGuard::new("high_r11_writer_and_tail");
+        let wal = WriteAheadStore::open(dir.path()).expect("open WAL");
+
+        wal.commit_durable(sample_player_mutation("kane", 100, 0))
+            .await
+            .unwrap();
+
+        // Force Stage 2 rename failure by placing a non-empty directory at snapshot.json!
+        let snap_blocker = dir.path().join(SNAPSHOT_FILE_NAME);
+        fs::create_dir_all(snap_blocker.join("blocker_sub")).unwrap();
+        assert!(
+            wal.checkpoint().await.is_err(),
+            "checkpoint must report error when snapshot.json target is blocked"
+        );
+
+        // Remove blocker and verify wal_writer was NOT lost: subsequent writes & checkpoint succeed!
+        fs::remove_dir_all(&snap_blocker).unwrap();
+        let ack = wal
+            .commit_durable(sample_player_mutation("kane", 250, 1))
+            .await
+            .expect("wal_writer must remain intact after failed checkpoint");
+        assert_eq!(ack.seq, 2);
+
+        let cp = wal.checkpoint().await.expect("subsequent checkpoint succeeds");
+        assert_eq!(cp.checkpoint_seq, 2);
+        wal.shutdown().await.unwrap();
+
+        // Symmetric corrupt/NUL tail test: valid record + corrupt line + trailing NUL lines.
+        let dir_tail = TempDirGuard::new("high_r11_symmetric_tail");
+        let rec1 = WalRecord::new(1, sample_player_mutation("tara", 400, 0)).unwrap();
+        let mut raw = serde_json::to_vec(&rec1).unwrap();
+        raw.extend_from_slice(b"\n{torn_corrupt_tail\n\0\0\0\n\0\0");
+        fs::write(dir_tail.path().join(WAL_FILE_NAME), &raw).unwrap();
+
+        let recovered = recover_from_dir(dir_tail.path())
+            .expect("symmetric tail recovery trims corrupt+NUL tail cleanly");
+        assert_eq!(recovered.wal_records_replayed, 1);
+        assert!(recovered.truncated_tail_bytes > 0);
+        assert_eq!(recovered.snapshot.players["tara"].gold, 400);
+    }
+
+    #[tokio::test]
+    async fn high_r11_handoff_recovery_seq_guard_never_rolls_back_newer_player_progress() {
+        let dir = TempDirGuard::new("high_r11_handoff_seq_guard");
+        let wal = WriteAheadStore::open(dir.path()).expect("open WAL");
+
+        let mut coord = HandoffCoordinator::default();
+        let snap = sample_frozen_player("aria", 0, 1, 500);
+        coord.admit_player(snap.clone()).unwrap();
+
+        // Older handoff commits aria from Zone 0 -> Zone 1 at epoch 2.
+        coord
+            .begin_transfer_intent("tx_old_1", "aria", 0, 1, 1, snap, 1_000, &wal)
+            .await
+            .unwrap();
+        coord.commit_transfer("tx_old_1", 1_050, &wal).await.unwrap();
+
+        // Later (higher WAL seq), PlayerProgress advances aria to Zone 2, level 30!
+        wal.commit_durable(PersistMutation::PlayerProgress {
+            player_id: "aria".to_string(),
+            stats: sample_stats(30, 20),
+            karma: 500,
+            level: 30,
+            gold: 900,
+            zone: 2,
+        })
+        .await
+        .unwrap();
+
+        drop(coord);
+        wal.shutdown().await.unwrap();
+
+        let wal2 = WriteAheadStore::open(dir.path()).expect("reopen WAL");
+        let (recovered, summary) = HandoffCoordinator::recover_from_wal(dir.path(), &wal2)
+            .await
+            .expect("recover handoff coordinator");
+
+        assert_eq!(summary.committed_transfers, vec!["tx_old_1".to_string()]);
+        // Older TransferCommitted (Zone 1) MUST NOT roll back newer PlayerProgress (Zone 2, Lv.30)!
+        assert_eq!(recovered.authoritative_route("aria"), Some((2, 2)));
+        let rec = recovered.player_record("aria").expect("aria present");
+        assert_eq!(rec.snapshot.zone_id, 2);
+        assert_eq!(rec.snapshot.level, 30);
+
+        wal2.shutdown().await.unwrap();
     }
 }

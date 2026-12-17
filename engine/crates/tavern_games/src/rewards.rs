@@ -164,7 +164,9 @@ pub fn compute_winner_payout(
         };
     }
 
-    let effective_seconds = duration_seconds.clamp(window.min_active_seconds, window.max_active_seconds);
+    // Strictly proportional to actual active match time (never upward-clamped to min_active_seconds,
+    // which would allow 60-second collusion matches to print 8-10 minute payouts).
+    let effective_seconds = duration_seconds.min(window.max_active_seconds);
     let was_anti_stall_clamped = duration_seconds > window.max_active_seconds;
     let base_time_gold = (effective_seconds as u64 * window.gold_per_minute) / 60;
     let rounds_counted = rounds_won.min(window.max_bonus_rounds);

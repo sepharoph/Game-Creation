@@ -75,6 +75,20 @@ public:
 	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Camera")
 	bool IsMouseCameraDragging() const { return bIsMouseCameraDragging || bWasDraggingWhenReleasedThisFrame; }
 
+	/** Called by HUD when the mouse pointer hovers interactive UI so LMB clicks never hijack into camera drag. */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Input")
+	void SetHudPointerHovering(bool bHovering) { bHudPointerHovering = bHovering; }
+
+	/** Called by HUD while a modal overlay (Dialogue, Lore Reader, Keybinds, Leveling Paths) blocks world controls. */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Input")
+	void SetHudModalBlocking(bool bBlocking);
+
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Input")
+	bool IsHudPointerHovering() const { return bHudPointerHovering; }
+
+	UFUNCTION(BlueprintPure, Category = "ForgeBridge|Input")
+	bool IsHudModalBlocking() const { return bHudModalBlocking; }
+
 	/** Begin sprinting by raising `MaxWalkSpeed` to `SprintSpeed`. */
 	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|Movement")
 	void StartSprinting();
@@ -251,10 +265,16 @@ protected:
 	float ZoomInterpSpeed = 12.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Camera")
-	FVector ThirdPersonSocketOffset = FVector(0.0f, 0.0f, 55.0f);
+	FVector ThirdPersonSocketOffset = FVector(0.0f, 0.0f, 0.0f);
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Camera")
-	FVector FirstPersonSocketOffset = FVector(12.0f, 0.0f, 64.0f);
+	FVector FirstPersonSocketOffset = FVector(12.0f, 0.0f, 0.0f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Camera")
+	FVector ThirdPersonTargetOffset = FVector(0.0f, 0.0f, 55.0f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Camera")
+	FVector FirstPersonTargetOffset = FVector(0.0f, 0.0f, 64.0f);
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "ForgeBridge|Camera")
 	bool bHideHeadInFirstPerson = true;
@@ -289,6 +309,9 @@ private:
 	float CameraPitch = -16.0f;
 
 	// WoW dual-mouse capture & drag state
+	bool bHudPointerHovering = false;
+	bool bHudModalBlocking = false;
+	bool bSuppressMouseDragUntilRelease = false;
 	bool bLeftMouseHeld = false;
 	bool bRightMouseHeld = false;
 	bool bIsMouseCameraDragging = false;

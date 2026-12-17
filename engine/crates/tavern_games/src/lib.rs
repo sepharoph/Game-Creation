@@ -1294,11 +1294,15 @@ mod tests {
         assert_eq!(afk.loser_gold, 0);
         assert!(afk.zero_pay_to_win);
 
-        // Legitimate 7-minute 5v5 stomp clamps up to 10-minute min active window.
+        // Fast 7-minute stomp and 60-second quick match pay strictly proportional to actual time
+        // (NEVER upward-clamped to 10m, eliminating 60s collusion gold-printer inflation!).
         let stomp = compute_winner_payout(TavernGameKind::LaneBattle5v5, 420, 5000, 1);
         let exact_min = compute_winner_payout(TavernGameKind::LaneBattle5v5, 600, 5000, 1);
-        assert_eq!(stomp.effective_seconds, LANE_BATTLE_MIN_SECONDS);
-        assert_eq!(stomp.winner_gold, exact_min.winner_gold);
+        let sixty_sec = compute_winner_payout(TavernGameKind::LaneBattle5v5, 60, 5000, 0);
+        assert_eq!(stomp.effective_seconds, 420);
+        assert!(stomp.winner_gold < exact_min.winner_gold);
+        assert_eq!(sixty_sec.effective_seconds, 60);
+        assert!(sixty_sec.winner_gold < stomp.winner_gold / 4);
         assert!(!stomp.was_anti_stall_clamped);
 
         // 3-hour stall in 5v5 clamps down to 45 minutes max window.
@@ -1688,11 +1692,18 @@ mod tests {
             Err(SkinError::UnknownSkin("nonexistent_gun_skin".to_string()))
         );
 
-        // Evaluate 6v6 Medieval Skirmish up to 6200 peak ELO via PlayerTavernRatings.
+        // Brand-new 0-game profile at default 5000 ELO must NOT receive free skins before playing.
+        let fresh_ratings = PlayerTavernRatings::new("fresh_zero_games");
+        let mut fresh_locker = PlayerSkinLocker::new("fresh_zero_games");
+        assert!(fresh_locker.evaluate_from_ratings(&fresh_ratings).is_empty());
+
+        // Evaluate 6v6 Medieval Skirmish up to 6200 peak ELO via PlayerTavernRatings (with played matches).
         let mut ratings = PlayerTavernRatings::new("aria_veldris");
-        ratings
-            .rating_mut(TavernGameKind::MedievalSkirmish6v6)
-            .peak_elo = 6200;
+        {
+            let r = ratings.rating_mut(TavernGameKind::MedievalSkirmish6v6);
+            r.games_played = 5;
+            r.peak_elo = 6200;
+        }
         let skirmish_unlocks = locker.evaluate_from_ratings(&ratings);
         assert!(skirmish_unlocks
             .iter()

@@ -95,7 +95,7 @@ bool UForgeMmoSubsystem::ConnectToServerWithCodec(FString Host, int32 Port, EFor
 	MoveSequenceCounter = 0;
 	PingNonceCounter = 0;
 	LastTimestampMs = 0;
-	LastSentRustPositionMeters = FVector(0.0, 0.9, 8.0);
+	LastSentRustPositionMeters = FVector::ZeroVector;
 	LastSentYawRadians = 0.0f;
 	bHasJoinedBinarySession = false;
 	bSentBinaryNegotiation = false;
@@ -342,25 +342,15 @@ void UForgeMmoSubsystem::SendInitialBinaryNegotiationFrames()
 
 	bSentBinaryNegotiation = true;
 
-	// Send immediate binary Ping + initial MoveInput so Rust `:8000` gateway auto-negotiates
-	// CompactBinary on byte 0 (`0xA1`) and registers the player in the active zone.
-	const bool bAlreadyHadQueuedBinaryFrame = (PendingOutboundBytes.Num() > 0);
+	// Send ONLY an immediate binary Ping so the Rust `:8000` gateway auto-negotiates
+	// CompactBinary on byte 0 (`0xA1`) and returns Pong without injecting a bogus
+	// spawn position. The player character sends the first real MoveInput from its
+	// true PlayerStart location once joined.
 	const uint64 NowMs = GetMonotonicTimestampMs();
 
 	TArray<uint8> NegotiationBytes;
-	NegotiationBytes.Reserve(64);
+	NegotiationBytes.Reserve(32);
 	FForgeBinaryCodec::EncodePing(NowMs, ++PingNonceCounter, NegotiationBytes);
-
-	if (!bAlreadyHadQueuedBinaryFrame)
-	{
-		FForgeBinaryCodec::EncodeMoveInput(
-			++MoveSequenceCounter,
-			NowMs,
-			LastSentRustPositionMeters,
-			LastSentYawRadians,
-			false,
-			NegotiationBytes);
-	}
 
 	EnqueueBinaryFrame(NegotiationBytes);
 }
@@ -837,12 +827,12 @@ bool UForgeMmoSubsystem::SendJoin(const FString& PlayerName, EForgeArchetype Arc
 			return false;
 		}
 
-		// CompactBinary auto-negotiates and joins on byte 0 (`0xA1`) via Ping + MoveInput;
+		// CompactBinary auto-negotiates on byte 0 (`0xA1`) via binary Ping;
 		// never inject raw JSON bytes onto an active binary stream.
 		UE_LOG(
 			LogForgeBridge,
 			Verbose,
-			TEXT("SendJoin(%s) acknowledged in CompactBinary mode (auto-negotiated via binary Ping/MoveInput)."),
+			TEXT("SendJoin(%s) acknowledged in CompactBinary mode (auto-negotiated via binary Ping)."),
 			*PlayerName);
 		if (bIsConnected && !bSentBinaryNegotiation)
 		{
@@ -902,7 +892,12 @@ bool UForgeMmoSubsystem::SendMoveInputWithSprint(const FVector& RustPositionMete
 
 bool UForgeMmoSubsystem::SendMoveInputFromUnreal(const FVector& UnrealLocationCm, float UnrealYawDegrees)
 {
-	return SendMoveInput(UnrealCmToRustMeters(UnrealLocationCm), FMath::DegreesToRadians(UnrealYawDegrees));
+	return SendMoveInputFromUnrealWithSprint(UnrealLocationCm, UnrealYawDegrees, false);
+}
+
+bool UForgeMmoSubsystem::SendMoveInputFromUnrealWithSprint(const FVector& UnrealLocationCm, float UnrealYawDegrees, bool bIsSprinting)
+{
+	return SendMoveInputWithSprint(UnrealCmToRustMeters(UnrealLocationCm), FMath::DegreesToRadians(UnrealYawDegrees), bIsSprinting);
 }
 
 bool UForgeMmoSubsystem::SendJump(const FVector& RustPositionMeters, float YawRadians)

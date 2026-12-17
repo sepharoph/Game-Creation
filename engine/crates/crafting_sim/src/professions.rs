@@ -71,7 +71,7 @@ impl PlayableRace {
     }
 }
 
-/// Universal gathering & crafting professions in Veldris.
+/// Universal gathering & crafting professions in Veldris (all 13 race-agnostic unlimited jobs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ProfessionKind {
     Mining,
@@ -82,6 +82,18 @@ pub enum ProfessionKind {
     Weaving,
     /// Universal Chronicles of Veldris card-inscribing profession (`CardsmithApron` + `InscribingQuill`).
     Cardsmith,
+    /// Wilderness game hunting yielding meats for Cooking (`HunterLeathers` + `HuntingKnife`).
+    Hunting,
+    /// River, lake, and coastal fishing yielding fish meats & rare oils (`AnglerVest` + `FishingRod`).
+    Fishing,
+    /// Wild foraging & plantable House/Guild Hall garden plots (`GardenerTunics` + `PruningTrowel`).
+    Gardening,
+    /// Bows, crossbows, 1H/2H staves, and House/Castle/Guild Hall furniture (`WoodworkerApron` + `WoodworkingChisel`).
+    Woodworking,
+    /// Meals and high-tier Guild Banquets granting Meal Buffs (`ChefCoat` + `CookingSkillet`).
+    Cooking,
+    /// Potions, elixirs, antidotes, and salves granting Elixir Buffs (`ApothecaryRobes` + `MortarPestle`).
+    Apothecary,
 }
 
 /// Canonical list of the 6 core world-schema-backed gathering & crafting professions.
@@ -94,8 +106,8 @@ pub const ALL_PROFESSIONS: [ProfessionKind; 6] = [
     ProfessionKind::Weaving,
 ];
 
-/// Complete list of all 7 universal Veldris professions, including `Cardsmith`.
-pub const ALL_UNIVERSAL_PROFESSIONS: [ProfessionKind; 7] = [
+/// Complete list of all 13 universal Veldris professions (zero racial locks, zero slot caps).
+pub const ALL_UNIVERSAL_PROFESSIONS: [ProfessionKind; 13] = [
     ProfessionKind::Mining,
     ProfessionKind::Lumberjack,
     ProfessionKind::Blacksmithing,
@@ -103,6 +115,12 @@ pub const ALL_UNIVERSAL_PROFESSIONS: [ProfessionKind; 7] = [
     ProfessionKind::Leatherworking,
     ProfessionKind::Weaving,
     ProfessionKind::Cardsmith,
+    ProfessionKind::Hunting,
+    ProfessionKind::Fishing,
+    ProfessionKind::Gardening,
+    ProfessionKind::Woodworking,
+    ProfessionKind::Cooking,
+    ProfessionKind::Apothecary,
 ];
 
 impl ProfessionKind {
@@ -126,6 +144,12 @@ impl ProfessionKind {
             Self::Leatherworking => "Leatherworking",
             Self::Weaving => "Weaving",
             Self::Cardsmith => "Cardsmith",
+            Self::Hunting => "Hunting",
+            Self::Fishing => "Fishing",
+            Self::Gardening => "Gardening",
+            Self::Woodworking => "Woodworking",
+            Self::Cooking => "Cooking",
+            Self::Apothecary => "Apothecary",
         }
     }
 }
@@ -138,7 +162,7 @@ pub enum UniformKind {
     CombatArmor,
     /// Required for Mining.
     MinersOutfit,
-    /// Required for Lumberjack timber harvesting and carpentry/siege timberwork.
+    /// Required for Lumberjack timber harvesting and heavy structural milling.
     LumberjackGear,
     /// Required for Blacksmithing at forge & anvil.
     BlacksmithApron,
@@ -148,6 +172,18 @@ pub enum UniformKind {
     WeaverSmock,
     /// Required for inscribing Chronicles of Veldris cards as a Cardsmith.
     CardsmithApron,
+    /// Required for Hunting wilderness game.
+    HunterLeathers,
+    /// Required for Fishing Veldris rivers, lakes, and coasts.
+    AnglerVest,
+    /// Required for Wild Gardening foraging and tending Estate Garden Plots.
+    GardenerTunics,
+    /// Required for Woodworking bows, crossbows, staves, and castle/hall furniture.
+    WoodworkerApron,
+    /// Required for Cooking meals and Guild Banquets.
+    ChefCoat,
+    /// Required for brewing Apothecary potions, elixirs, antidotes, and salves.
+    ApothecaryRobes,
 }
 
 impl UniformKind {
@@ -160,9 +196,15 @@ impl UniformKind {
             Self::CombatArmor => 1.00,
             Self::BlacksmithApron => 0.62,
             Self::SkinnerCoat => 0.58,
+            Self::HunterLeathers => 0.57,
             Self::LumberjackGear => 0.55,
+            Self::WoodworkerApron => 0.54,
+            Self::AnglerVest => 0.50,
             Self::MinersOutfit => 0.48,
+            Self::GardenerTunics => 0.47,
+            Self::ChefCoat => 0.46,
             Self::CardsmithApron => 0.45,
+            Self::ApothecaryRobes => 0.43,
             Self::WeaverSmock => 0.42,
         }
     }
@@ -188,12 +230,16 @@ impl From<UniformKind> for ProfessionUniform {
         match value {
             UniformKind::CombatArmor => Self::CombatArmor,
             UniformKind::MinersOutfit => Self::MinersOutfit,
-            UniformKind::LumberjackGear => Self::LumberjackGear,
+            UniformKind::LumberjackGear | UniformKind::WoodworkerApron => Self::LumberjackGear,
             UniformKind::BlacksmithApron => Self::BlacksmithApron,
-            UniformKind::SkinnerCoat => Self::SkinnersGear,
-            UniformKind::WeaverSmock => Self::WeaversRobes,
-            // Maps artisan cloth/apron gear to `WeaversRobes` for `world_schema` wire compatibility.
-            UniformKind::CardsmithApron => Self::WeaversRobes,
+            UniformKind::SkinnerCoat | UniformKind::HunterLeathers | UniformKind::AnglerVest => {
+                Self::SkinnersGear
+            }
+            UniformKind::WeaverSmock
+            | UniformKind::CardsmithApron
+            | UniformKind::GardenerTunics
+            | UniformKind::ChefCoat
+            | UniformKind::ApothecaryRobes => Self::WeaversRobes,
         }
     }
 }
@@ -220,6 +266,12 @@ pub enum ToolKind {
     SkinningKnife,
     WeavingShuttle,
     InscribingQuill,
+    HuntingKnife,
+    FishingRod,
+    PruningTrowel,
+    WoodworkingChisel,
+    CookingSkillet,
+    MortarPestle,
 }
 
 /// Currently equipped uniform and tool on a character.
@@ -289,6 +341,12 @@ impl UniformRequirement {
             ProfessionKind::Leatherworking => (UniformKind::SkinnerCoat, ToolKind::SkinningKnife),
             ProfessionKind::Weaving => (UniformKind::WeaverSmock, ToolKind::WeavingShuttle),
             ProfessionKind::Cardsmith => (UniformKind::CardsmithApron, ToolKind::InscribingQuill),
+            ProfessionKind::Hunting => (UniformKind::HunterLeathers, ToolKind::HuntingKnife),
+            ProfessionKind::Fishing => (UniformKind::AnglerVest, ToolKind::FishingRod),
+            ProfessionKind::Gardening => (UniformKind::GardenerTunics, ToolKind::PruningTrowel),
+            ProfessionKind::Woodworking => (UniformKind::WoodworkerApron, ToolKind::WoodworkingChisel),
+            ProfessionKind::Cooking => (UniformKind::ChefCoat, ToolKind::CookingSkillet),
+            ProfessionKind::Apothecary => (UniformKind::ApothecaryRobes, ToolKind::MortarPestle),
         };
         Self {
             profession,
@@ -461,7 +519,7 @@ impl CharacterProfessions {
         self.skills.entry(profession).or_default()
     }
 
-    /// Learns all 7 universal Veldris professions simultaneously (including `Cardsmith`),
+    /// Learns all 13 universal Veldris professions simultaneously,
     /// proving unlimited jobs for every playable race.
     pub fn learn_all_professions(&mut self) {
         for profession in ALL_UNIVERSAL_PROFESSIONS {

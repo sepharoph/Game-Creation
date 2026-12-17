@@ -365,6 +365,14 @@ private:
 	int32 HoveredDialogueChoiceIndex = INDEX_NONE;
 	bool bWasQuestCursorVisibleLastFrame = false;
 
+	// Clickable [X] Close hitbox for active SWTOR dialogue / modal overlay + per-frame click guard
+	FSkillSlotRect ActiveModalCloseRect;
+	bool bHoveredModalClose = false;
+	bool bConsumedLeftClickThisFrame = false;
+
+	// Bounded cache for DrawWrappedText line breaks (zero per-frame string splitting)
+	TMap<FString, TArray<FString>> WrappedTextCache;
+
 	FString StatusToastMessage;
 	double StatusToastExpireTime = 0.0;
 };

@@ -1,28 +1,45 @@
 //! Veldris Universal Uniform-Based Gathering & Crafting Engine (`crafting_sim`).
 //!
 //! Combines *Last Kingdom* outfit-driven profession identity with *World of Warcraft*
-//! skill-progression and multi-stage crafting pipelines:
-//! - **Universal & Unlimited Jobs:** All 9 playable races can learn and level all 6
+//! skill-progression and multi-stage crafting pipelines across all **13 universal professions**:
+//! - **Universal & Unlimited Jobs:** All 9 playable races can learn and level all 13
 //!   professions (`Mining`, `Lumberjack`, `Blacksmithing`, `Skinning`, `Leatherworking`,
-//!   `Weaving`) independently from skill `1..=100` with zero racial restrictions or job caps.
-//! - **Uniform + Tool Gates & PvP Vulnerability:** Equipping a civilian gathering/crafting
-//!   uniform (`MinersOutfit`, `LumberjackGear`, `BlacksmithApron`, `SkinnerCoat`,
-//!   `WeaverSmock`) and its matching tool unlocks gathering/crafting while applying a PvP
-//!   defense penalty multiplier so wilderness gatherers remain vulnerable to raiders.
-//! - **Living Timber Forests (`TimberNode`):** Trees take axe damage, enter a falling state
-//!   when felled, yield logs + Lumberjack XP, and deterministically regrow over time.
-//! - **Full Crafting Economy:** Blacksmithing, Lumberjack Carpentry/Timberwork (houses,
-//!   guild pillars, 10-page lore bookshelves, longbows, mage staves, siege battering rams),
-//!   Leatherworking, and Weaving.
+//!   `Weaving`, `Cardsmith`, `Hunting`, `Fishing`, `Gardening`, `Woodworking`, `Cooking`,
+//!   `Apothecary`) independently from skill `1..=100` with zero racial restrictions or job caps.
+//! - **Uniform + Tool Gates & PvP Vulnerability:** Equipping any civilian gathering/crafting
+//!   uniform and its matching tool unlocks gathering/crafting while applying a PvP defense
+//!   penalty multiplier (`< 1.0`) so wilderness gatherers remain vulnerable to raiders.
+//! - **Dedicated World Locations (`mines_and_world`):** 6 Named Map Mines, Hunting Grounds,
+//!   Fishing Waters, and Locked 1A Gardening (wild foraging + plantable Player House / Guild
+//!   Hall `EstateGardenPlot` beds).
+//! - **Strict Consumable Buff Cap (`buffs` — Locked 2A):** Max 1 active Meal Buff + max 1
+//!   active Elixir Buff (30–60 min), with death persistence reserved solely for Guild Banquets.
+//! - **Strict Blacksmithing vs. Woodworking Separation (`recipes`):** Blacksmithing crafts
+//!   Heavy Plate Armor, Shields, and Metal Weapons ONLY (zero bows/staves); Woodworking crafts
+//!   Bows, Crossbows, 1H/2H Staves, and House/Castle/Clan Hall furniture.
 
+pub mod buffs;
 pub mod cardsmith;
+pub mod mines_and_world;
 pub mod professions;
 pub mod recipes;
 
+pub use buffs::{
+    consumable_buff_for_item, default_consumable_buffs, ActiveConsumableBuffs, BuffError,
+    BuffStatBonuses, ConsumableBuffKind, FoodOrElixirBuff, MAX_ACTIVE_CONSUMABLE_BUFFS,
+    MAX_CONSUMABLE_BUFF_DURATION_SEC, MIN_CONSUMABLE_BUFF_DURATION_SEC,
+};
 pub use cardsmith::{
     craft_card, craft_card_from_grimoire, default_cardsmith_recipes, CardCraftOutcome,
     CardCraftTier, CardsmithError, CardsmithGrimoire, CardsmithMaterial, CardsmithRecipe,
     MAT_ARCANE_ESSENCE, MAT_MYTHRIL_DUST, MAT_OAK_INK, MAT_PINE_PARCHMENT, MAT_SILVER_FOIL,
+};
+pub use mines_and_world::{
+    cast_fishing_line, forage_wild_patch, hunt_wild_game, veldris_fishing_waters,
+    veldris_hunting_grounds, veldris_named_mines, veldris_wild_garden_patches, EstateGardenPlot,
+    EstatePlotOwnerKind, FishingCatchOutcome, FishingWater, GardenHarvestOutcome,
+    GardenProduceKind, GardenSeedKind, HuntingGround, MineOreVein, NamedMineLocation,
+    PlantedCropState, WaterBodyKind, WildGameSpawn, WildGardenPatch, WorldGatherError,
 };
 pub use professions::{
     CharacterProfessions, ChopOutcome, EquippedLoadout, GatherOutcome, PlayableRace,
@@ -411,7 +428,10 @@ mod tests {
         }
         assert_eq!(inv.count("house_timber_beam"), 8);
 
-        // Craft Guild Hall Pillars, 10-Page Lore Bookshelf, Longbow, Mage Staff, and Siege Ram!
+        // Craft Guild Hall Pillars and Siege Ram with Lumberjack; swap to Woodworking for
+        // 10-Page Lore Bookshelf, Longbow, and 2H Mage Staff!
+        profs.set_level(ProfessionKind::Woodworking, 25);
+        let woodworker = EquippedLoadout::for_profession(ProfessionKind::Woodworking);
         inv.add("flax_bowstring", 1);
         inv.add("arcane_crystal_shard", 1);
         inv.add("siege_hinges", 2);
@@ -420,15 +440,17 @@ mod tests {
         assert_eq!(pillars.output_item_id, "guild_hall_pillar");
         assert_eq!(pillars.output_quantity, 2);
 
-        let shelf = craft_recipe(&mut profs, &lumber, &mut inv, "lore_bookshelf_10page").unwrap();
+        let shelf =
+            craft_recipe(&mut profs, &woodworker, &mut inv, "lore_bookshelf_10page").unwrap();
         assert_eq!(shelf.output_item_id, "lore_bookshelf_10page");
         assert_eq!(shelf.output_category, ItemCategory::LoreFurniture);
 
-        let bow = craft_recipe(&mut profs, &lumber, &mut inv, "yew_longbow").unwrap();
+        let bow = craft_recipe(&mut profs, &woodworker, &mut inv, "yew_longbow").unwrap();
         assert_eq!(bow.output_item_id, "yew_longbow");
         assert_eq!(bow.output_category, ItemCategory::RangedWeapon);
 
-        let staff = craft_recipe(&mut profs, &lumber, &mut inv, "runed_oak_mage_staff").unwrap();
+        let staff =
+            craft_recipe(&mut profs, &woodworker, &mut inv, "runed_oak_mage_staff").unwrap();
         assert_eq!(staff.output_item_id, "runed_oak_mage_staff");
         assert_eq!(staff.output_category, ItemCategory::CasterWeapon);
 
@@ -562,11 +584,11 @@ mod tests {
 
     #[test]
     fn cardsmith_is_universal_across_all_9_races_with_uniform_tool_and_pvp_penalty() {
-        assert_eq!(ALL_UNIVERSAL_PROFESSIONS.len(), 7);
+        assert_eq!(ALL_UNIVERSAL_PROFESSIONS.len(), 13);
         assert!(ALL_UNIVERSAL_PROFESSIONS.contains(&ProfessionKind::Cardsmith));
         assert_eq!(ProfessionKind::Cardsmith.display_name(), "Cardsmith");
 
-        // All 9 races can learn all 7 professions including Cardsmith with zero job caps.
+        // All 9 races can learn all 13 universal professions including Cardsmith with zero job caps.
         for race in ALL_PLAYABLE_RACES {
             assert!(race.can_learn_profession(ProfessionKind::Cardsmith));
             assert!(ProfessionKind::Cardsmith.is_open_to_race(race));
@@ -574,7 +596,7 @@ mod tests {
 
             let mut sheet = CharacterProfessions::new(format!("scribe_{race:?}"), race);
             sheet.learn_all_professions();
-            assert_eq!(sheet.learned_count(), 7);
+            assert_eq!(sheet.learned_count(), 13);
             assert!(sheet.has_learned(ProfessionKind::Cardsmith));
         }
 
@@ -746,5 +768,558 @@ mod tests {
         let json = grimoire.to_json_pretty().unwrap();
         let decoded = CardsmithGrimoire::from_json(&json).unwrap();
         assert_eq!(grimoire, decoded);
+    }
+
+    #[test]
+    fn all_nine_races_learn_all_13_universal_professions_with_uniforms_and_pvp_vulnerability() {
+        assert_eq!(ALL_PLAYABLE_RACES.len(), 9);
+        assert_eq!(ALL_PROFESSIONS.len(), 6);
+        assert_eq!(ALL_UNIVERSAL_PROFESSIONS.len(), 13);
+
+        for race in ALL_PLAYABLE_RACES {
+            assert_eq!(race.max_professions(), None);
+            let mut sheet = CharacterProfessions::new(format!("master_{race:?}"), race);
+            sheet.learn_all_professions();
+            assert_eq!(sheet.learned_count(), 13);
+            for prof in ALL_UNIVERSAL_PROFESSIONS {
+                assert!(race.can_learn_profession(prof));
+                assert!(prof.is_open_to_race(race));
+                assert!(sheet.has_learned(prof));
+                assert!(!prof.display_name().is_empty());
+            }
+        }
+
+        // Every single one of the 13 professions enforces uniform + tool, PvP vulnerability < 1.0,
+        // and clean conversion into `world_schema::ProfessionUniform`.
+        let combat = EquippedLoadout::combat_ready();
+        for prof in ALL_UNIVERSAL_PROFESSIONS {
+            let req = UniformRequirement::for_profession(prof);
+            assert!(req.uniform.is_vulnerable_in_pvp());
+            assert!(req.pvp_defense_multiplier() > 0.0 && req.pvp_defense_multiplier() < 1.0);
+            assert!(req.effective_pvp_defense(200.0) < 200.0);
+
+            assert!(matches!(
+                req.validate_loadout(&combat),
+                Err(ProfessionError::WrongUniform {
+                    equipped: UniformKind::CombatArmor,
+                    ..
+                })
+            ));
+            assert!(matches!(
+                req.validate_loadout(&EquippedLoadout::new(req.uniform, None)),
+                Err(ProfessionError::MissingOrWrongTool { equipped: None, .. })
+            ));
+            assert!(req
+                .validate_loadout(&EquippedLoadout::for_profession(prof))
+                .is_ok());
+
+            let wire_uniform: ProfessionUniform = req.uniform.into();
+            assert_ne!(wire_uniform, ProfessionUniform::CombatArmor);
+        }
+
+        // Explicit verification of the 6 newly added Phase 2 professions.
+        let expected_phase2 = [
+            (
+                ProfessionKind::Hunting,
+                UniformKind::HunterLeathers,
+                ToolKind::HuntingKnife,
+            ),
+            (
+                ProfessionKind::Fishing,
+                UniformKind::AnglerVest,
+                ToolKind::FishingRod,
+            ),
+            (
+                ProfessionKind::Gardening,
+                UniformKind::GardenerTunics,
+                ToolKind::PruningTrowel,
+            ),
+            (
+                ProfessionKind::Woodworking,
+                UniformKind::WoodworkerApron,
+                ToolKind::WoodworkingChisel,
+            ),
+            (
+                ProfessionKind::Cooking,
+                UniformKind::ChefCoat,
+                ToolKind::CookingSkillet,
+            ),
+            (
+                ProfessionKind::Apothecary,
+                UniformKind::ApothecaryRobes,
+                ToolKind::MortarPestle,
+            ),
+        ];
+        for (prof, uniform, tool) in expected_phase2 {
+            let req = UniformRequirement::for_profession(prof);
+            assert_eq!(req.uniform, uniform);
+            assert_eq!(req.tool, tool);
+        }
+    }
+
+    #[test]
+    fn six_named_map_mines_yield_all_tiered_ores_into_blacksmithing() {
+        let mut mines = veldris_named_mines();
+        assert_eq!(mines.len(), 6);
+
+        let expected_names = [
+            "Ironhollow Quarry",
+            "Silvervein Deep",
+            "Obsidian Hollow",
+            "Sunstone Delve",
+            "Mithril Abyss",
+            "Runesteel Caldera",
+        ];
+        for (mine, expected_name) in mines.iter().zip(expected_names) {
+            assert_eq!(mine.name, expected_name);
+            assert!(mine.recommended_level_range.0 < mine.recommended_level_range.1);
+            let (x, z) = mine.world_coords();
+            assert!(x.is_finite() && z.is_finite());
+            assert!(!mine.veins.is_empty());
+        }
+        // Contested high-tier mines carry PvP risk.
+        assert!(!mines[0].is_contested_pvp);
+        assert!(mines[2].is_contested_pvp);
+        assert!(mines[5].is_contested_pvp);
+
+        // Combat armor cannot mine in Named Mines.
+        let mut profs = CharacterProfessions::new("durin_miner", PlayableRace::StonekinDwarf);
+        profs.set_level(ProfessionKind::Mining, 80);
+        profs.set_level(ProfessionKind::Blacksmithing, 85);
+        assert!(matches!(
+            mines[0].mine_vein(
+                "ironhollow_copper_01",
+                &mut profs,
+                &EquippedLoadout::combat_ready(),
+            ),
+            Err(WorldGatherError::Profession(
+                ProfessionError::WrongUniform { .. }
+            ))
+        ));
+
+        // Harvest every tiered ore across all 6 Named Mines wearing MinersOutfit + Pickaxe.
+        let miner = EquippedLoadout::for_profession(ProfessionKind::Mining);
+        let mut inv = CraftingInventory::new();
+        for mine in &mut mines {
+            let vein_ids: Vec<String> = mine.veins.iter().map(|v| v.vein_id.clone()).collect();
+            for vein_id in vein_ids {
+                for _ in 0..2 {
+                    let g = mine.mine_vein(&vein_id, &mut profs, &miner).unwrap();
+                    inv.add(g.item_id, g.quantity);
+                }
+            }
+        }
+
+        for ore in [
+            "copper_ore",
+            "iron_ore",
+            "silver_ore",
+            "mithril_ore",
+            "runesteel_ore",
+            "obsidian_ore",
+        ] {
+            assert!(
+                inv.count(ore) >= 6,
+                "expected at least 6 units of {ore} from the 6 Named Mines"
+            );
+        }
+
+        // Feed harvested ores directly into Blacksmithing smelting & metal weapons/shields/plate.
+        let smith = EquippedLoadout::for_profession(ProfessionKind::Blacksmithing);
+        for recipe_id in [
+            "smelt_copper_ingot",
+            "smelt_iron_ingot",
+            "smelt_iron_ingot",
+            "smelt_iron_ingot",
+            "smelt_iron_ingot",
+            "smelt_iron_ingot",
+            "smelt_iron_ingot",
+            "smelt_silver_ingot",
+            "smelt_silver_ingot",
+            "smelt_obsidian_alloy",
+            "smelt_obsidian_alloy",
+            "smelt_obsidian_alloy",
+            "smelt_obsidian_alloy",
+            "smelt_mithril_ingot",
+            "smelt_mithril_ingot",
+            "smelt_mithril_ingot",
+            "smelt_mithril_ingot",
+        ] {
+            craft_recipe(&mut profs, &smith, &mut inv, recipe_id).unwrap();
+        }
+        // Smelt runesteel ingots using obsidian alloy + runesteel_ore.
+        inv.add("runesteel_ore", 10);
+        inv.add("obsidian_ingot", 6);
+        for _ in 0..4 {
+            craft_recipe(&mut profs, &smith, &mut inv, "smelt_runesteel_ingot").unwrap();
+        }
+        inv.add("leather_strip", 4);
+        inv.add("cured_leather", 4);
+
+        let dagger = craft_recipe(&mut profs, &smith, &mut inv, "silver_stiletto_dagger").unwrap();
+        assert_eq!(dagger.output_category, ItemCategory::MeleeWeapon);
+        let mace = craft_recipe(&mut profs, &smith, &mut inv, "obsidian_war_mace").unwrap();
+        assert_eq!(mace.output_category, ItemCategory::MeleeWeapon);
+        let halberd = craft_recipe(&mut profs, &smith, &mut inv, "mithril_war_halberd").unwrap();
+        assert_eq!(halberd.output_category, ItemCategory::MeleeWeapon);
+        let shield = craft_recipe(&mut profs, &smith, &mut inv, "runesteel_kite_shield").unwrap();
+        assert_eq!(shield.output_category, ItemCategory::Shield);
+    }
+
+    #[test]
+    fn hunting_fishing_and_gardening_wild_plus_estate_plots_feed_cooking_and_apothecary() {
+        let mut profs = CharacterProfessions::new("mira_homesteader", PlayableRace::Brackenfolk);
+        profs.learn_all_professions();
+        profs.set_level(ProfessionKind::Hunting, 70);
+        profs.set_level(ProfessionKind::Fishing, 70);
+        profs.set_level(ProfessionKind::Gardening, 70);
+        profs.set_level(ProfessionKind::Cooking, 75);
+        profs.set_level(ProfessionKind::Apothecary, 75);
+
+        let mut inv = CraftingInventory::new();
+
+        // 1. Hunting Grounds -> venison_cut, wild_boar_loin, highland_elk_haunch, drake_flank.
+        let hunter = EquippedLoadout::for_profession(ProfessionKind::Hunting);
+        let mut grounds = veldris_hunting_grounds();
+        assert!(matches!(
+            hunt_wild_game(
+                &mut grounds[0],
+                "meadow_stag",
+                &mut profs,
+                &EquippedLoadout::combat_ready(),
+            ),
+            Err(WorldGatherError::Profession(
+                ProfessionError::WrongUniform { .. }
+            ))
+        ));
+        for (ground_idx, prey_id) in [
+            (0, "meadow_stag"),
+            (0, "bramble_boar"),
+            (1, "highland_elk"),
+            (1, "cinder_drake"),
+        ] {
+            let out = hunt_wild_game(&mut grounds[ground_idx], prey_id, &mut profs, &hunter)
+                .unwrap();
+            inv.add(out.item_id, out.quantity);
+        }
+        assert!(inv.count("venison_cut") >= 2);
+        assert!(inv.count("wild_boar_loin") >= 2);
+        assert!(inv.count("highland_elk_haunch") >= 2);
+        assert!(inv.count("drake_flank") >= 2);
+
+        // 2. Fishing Waters -> river_trout, silver_salmon, storm_eel, abyssal_sturgeon + luminous_fish_oil.
+        let angler = EquippedLoadout::for_profession(ProfessionKind::Fishing);
+        let mut waters = veldris_fishing_waters();
+        assert_eq!(waters.len(), 4);
+        assert!(matches!(
+            cast_fishing_line(
+                &mut waters[0],
+                0,
+                &mut profs,
+                &EquippedLoadout::combat_ready(),
+            ),
+            Err(WorldGatherError::Profession(
+                ProfessionError::WrongUniform { .. }
+            ))
+        ));
+        for water in &mut waters {
+            for cast_idx in 0..3 {
+                let catch = cast_fishing_line(water, cast_idx, &mut profs, &angler).unwrap();
+                inv.add(catch.fish_item_id, catch.fish_quantity);
+                if let Some(oil_id) = catch.bonus_oil_item_id {
+                    inv.add(oil_id, catch.bonus_oil_quantity);
+                }
+            }
+        }
+        assert!(inv.count("river_trout") >= 2);
+        assert!(inv.count("silver_salmon") >= 2);
+        assert!(inv.count("storm_eel") >= 2);
+        assert!(inv.count("abyssal_sturgeon") >= 2);
+        assert!(inv.count("luminous_fish_oil") >= 5);
+
+        // 3a. Wild Gardening Foraging -> herbs/flowers + veggies/fruits.
+        let gardener = EquippedLoadout::for_profession(ProfessionKind::Gardening);
+        let mut patches = veldris_wild_garden_patches();
+        assert_eq!(patches.len(), 6);
+        for patch in &mut patches {
+            for _ in 0..2 {
+                let g = forage_wild_patch(patch, &mut profs, &gardener).unwrap();
+                inv.add(g.item_id, g.quantity);
+            }
+        }
+        for wild_item in [
+            "moonbloom_petal",
+            "sunleaf_herb",
+            "duskroot_blossom",
+            "valen_root",
+            "honeyapple",
+            "frostberry",
+        ] {
+            assert!(inv.count(wild_item) >= 4, "missing wild item {wild_item}");
+        }
+
+        // 3b. Plantable EstateGardenPlot for Player House AND Guild Hall (Locked 1A)!
+        let mut house_plot = EstateGardenPlot::new(
+            "house_plot_01",
+            "mira_homesteader",
+            EstatePlotOwnerKind::PlayerHouse,
+        );
+        let mut guild_plot = EstateGardenPlot::new(
+            "guild_plot_01",
+            "iron_vanguard_hall",
+            EstatePlotOwnerKind::GuildHall,
+        );
+
+        // Player House plot grows Apothecary Moonbloom -> astral_moonbloom_extract.
+        house_plot
+            .plant_seed(GardenSeedKind::MoonbloomSeed, 100.0, &mut profs, &gardener)
+            .unwrap();
+        assert!(!house_plot.is_ready_at(500.0));
+        assert!(matches!(
+            house_plot.tend_and_harvest(500.0, &mut profs, &gardener),
+            Err(WorldGatherError::CropNotReady { .. })
+        ));
+        assert!(house_plot.is_ready_at(1000.0));
+        let house_harvest = house_plot
+            .tend_and_harvest(1000.0, &mut profs, &gardener)
+            .unwrap();
+        assert_eq!(house_harvest.owner_kind, EstatePlotOwnerKind::PlayerHouse);
+        assert_eq!(house_harvest.base_item_id, "moonbloom_petal");
+        assert_eq!(house_harvest.bonus_tier_item_id, "astral_moonbloom_extract");
+        inv.add(house_harvest.base_item_id, house_harvest.base_quantity);
+        inv.add(
+            house_harvest.bonus_tier_item_id,
+            house_harvest.bonus_tier_quantity,
+        );
+
+        // Guild Hall plot yields larger crops for both Cooking and Apothecary!
+        for seed in [
+            GardenSeedKind::ValenRootSeed,
+            GardenSeedKind::HoneyappleSeed,
+            GardenSeedKind::FrostberrySeed,
+            GardenSeedKind::SunleafSeed,
+            GardenSeedKind::DuskrootSeed,
+        ] {
+            guild_plot
+                .plant_seed(seed, 0.0, &mut profs, &gardener)
+                .unwrap();
+            let h = guild_plot
+                .tend_and_harvest(2000.0, &mut profs, &gardener)
+                .unwrap();
+            assert_eq!(h.owner_kind, EstatePlotOwnerKind::GuildHall);
+            assert!(h.base_quantity > house_harvest.base_quantity);
+            assert!(h.bonus_tier_quantity > house_harvest.bonus_tier_quantity);
+            inv.add(h.base_item_id, h.base_quantity);
+            inv.add(h.bonus_tier_item_id, h.bonus_tier_quantity);
+        }
+
+        // 4. Cooking Recipes (Meals + Guild Banquet) linked to MealBuff.
+        let chef = EquippedLoadout::for_profession(ProfessionKind::Cooking);
+        for recipe_id in [
+            "cook_hearthside_venison_stew",
+            "cook_pan_seared_river_trout",
+            "cook_spiced_boar_salmon_platter",
+            "cook_highland_elk_storm_eel_roast",
+            "cook_sovereign_guild_war_banquet",
+        ] {
+            let crafted = craft_recipe(&mut profs, &chef, &mut inv, recipe_id).unwrap();
+            assert_eq!(crafted.output_category, ItemCategory::ConsumableMeal);
+            let buff = crafted
+                .linked_buff()
+                .expect("every Cooking recipe must link to a FoodOrElixirBuff");
+            assert_eq!(buff.kind, ConsumableBuffKind::MealBuff);
+            assert!(buff.validate().is_ok());
+        }
+
+        // 5. Apothecary Recipes (Salves, Antidotes, Elixirs) linked to ElixirBuff.
+        let apothecary = EquippedLoadout::for_profession(ProfessionKind::Apothecary);
+        for recipe_id in [
+            "brew_sunleaf_vitality_salve",
+            "brew_duskroot_venom_antidote",
+            "brew_moonbloom_mana_elixir",
+            "brew_luminous_warlord_draught",
+            "brew_astral_archmage_elixir",
+        ] {
+            let crafted = craft_recipe(&mut profs, &apothecary, &mut inv, recipe_id).unwrap();
+            assert_eq!(crafted.output_category, ItemCategory::ConsumableElixir);
+            let buff = crafted
+                .linked_buff()
+                .expect("every Apothecary recipe must link to a FoodOrElixirBuff");
+            assert_eq!(buff.kind, ConsumableBuffKind::ElixirBuff);
+            assert!(!buff.persists_through_death);
+            assert!(buff.validate().is_ok());
+        }
+    }
+
+    #[test]
+    fn active_consumable_buffs_enforce_strict_1_meal_plus_1_elixir_cap_tick_and_death() {
+        let mut active = ActiveConsumableBuffs::new();
+        assert_eq!(active.active_count(), 0);
+
+        let stew = consumable_buff_for_item("hearthside_venison_stew").unwrap();
+        let platter = consumable_buff_for_item("spiced_boar_salmon_platter").unwrap();
+        let banquet = consumable_buff_for_item("sovereign_guild_war_banquet").unwrap();
+        let salve = consumable_buff_for_item("sunleaf_vitality_salve").unwrap();
+        let draught = consumable_buff_for_item("luminous_warlord_draught").unwrap();
+
+        // Apply 1 Meal + 1 Elixir -> active_count == 2.
+        assert!(active.apply(stew).unwrap().is_none());
+        assert!(active.apply(salve).unwrap().is_none());
+        assert_eq!(active.active_count(), 2);
+
+        // Eating another meal strictly replaces the existing Meal Buff (never stacks!).
+        let replaced_meal = active.apply(platter).unwrap().unwrap();
+        assert_eq!(replaced_meal.source_item_id, "hearthside_venison_stew");
+        assert_eq!(active.active_count(), 2);
+        assert_eq!(
+            active.meal().unwrap().source_item_id,
+            "spiced_boar_salmon_platter"
+        );
+
+        // Drinking another elixir strictly replaces the existing Elixir Buff (never stacks!).
+        let replaced_elixir = active.apply(draught.clone()).unwrap().unwrap();
+        assert_eq!(replaced_elixir.source_item_id, "sunleaf_vitality_salve");
+        assert_eq!(active.active_count(), 2);
+        assert_eq!(
+            active.elixir().unwrap().source_item_id,
+            "luminous_warlord_draught"
+        );
+
+        // Combined bonuses sum strictly 1 meal + 1 elixir.
+        let totals = active.total_bonuses();
+        assert_eq!(totals.strength, 6 + 10);
+        assert!((totals.physical_attack - (12.0 + 28.0)).abs() < 0.001);
+
+        // Standard meal and elixir BOTH clear on player death.
+        active.on_player_death();
+        assert_eq!(active.active_count(), 0);
+        assert!(active.meal().is_none());
+        assert!(active.elixir().is_none());
+
+        // High-tier Guild Banquet persists through death, while Elixir still clears on death!
+        assert!(banquet.is_guild_banquet && banquet.persists_through_death);
+        active.apply(banquet).unwrap();
+        active.apply(draught).unwrap();
+        assert_eq!(active.active_count(), 2);
+
+        active.on_player_death();
+        assert_eq!(active.active_count(), 1);
+        assert_eq!(
+            active.meal().unwrap().source_item_id,
+            "sovereign_guild_war_banquet"
+        );
+        assert!(active.elixir().is_none());
+
+        // Tick advances timers and expires buff cleanly at 3600s.
+        active.tick(1800.0);
+        assert_eq!(active.active_count(), 1);
+        assert!((active.meal().unwrap().remaining_sec - 1800.0).abs() < 0.001);
+        active.tick(1800.0);
+        assert_eq!(active.active_count(), 0);
+
+        // Validation rejects out-of-range durations and non-banquet death persistence.
+        let mut invalid_duration = consumable_buff_for_item("hearthside_venison_stew").unwrap();
+        invalid_duration.duration_sec = 300.0;
+        assert!(matches!(
+            active.apply(invalid_duration),
+            Err(BuffError::DurationOutOfRange { .. })
+        ));
+
+        let mut invalid_persist = consumable_buff_for_item("luminous_warlord_draught").unwrap();
+        invalid_persist.persists_through_death = true;
+        assert!(matches!(
+            active.apply(invalid_persist),
+            Err(BuffError::InvalidDeathPersistence { .. })
+        ));
+    }
+
+    #[test]
+    fn blacksmithing_has_zero_bows_or_staves_and_woodworking_crafts_bows_staves_and_furniture() {
+        let book = RecipeBook::veldris_default();
+
+        // 1. Strict Blacksmithing check: ZERO bows, crossbows, or wooden staves anywhere!
+        let smith_recipes = book.for_profession(ProfessionKind::Blacksmithing);
+        assert!(!smith_recipes.is_empty());
+        for recipe in &smith_recipes {
+            assert_ne!(
+                recipe.output_category,
+                ItemCategory::RangedWeapon,
+                "Blacksmithing must NEVER craft bows/crossbows: {}",
+                recipe.id
+            );
+            assert_ne!(
+                recipe.output_category,
+                ItemCategory::CasterWeapon,
+                "Blacksmithing must NEVER craft wooden staves: {}",
+                recipe.id
+            );
+            let lower_id = recipe.id.to_lowercase();
+            let lower_name = recipe.display_name.to_lowercase();
+            for forbidden in ["bow", "staff", "stave", "wand"] {
+                assert!(
+                    !lower_id.contains(forbidden) && !lower_name.contains(forbidden),
+                    "Blacksmithing recipe '{}' violates strict metal-only weapon separation",
+                    recipe.id
+                );
+            }
+        }
+
+        // 2. Lumberjack also has ZERO bows or wooden staves (moved cleanly to Woodworking).
+        for recipe in book.for_profession(ProfessionKind::Lumberjack) {
+            assert_ne!(recipe.output_category, ItemCategory::RangedWeapon);
+            assert_ne!(recipe.output_category, ItemCategory::CasterWeapon);
+        }
+
+        // 3. Woodworking crafts Bows, Crossbows, 1H Staves, 2H Staves, AND House/Castle/Hall furniture!
+        let mut profs = CharacterProfessions::new("aldrin_woodworker", PlayableRace::HighElf);
+        profs.set_level(ProfessionKind::Woodworking, 60);
+        let woodworker = EquippedLoadout::for_profession(ProfessionKind::Woodworking);
+        let mut inv = CraftingInventory::new();
+        inv.add("pine_log", 30);
+        inv.add("oak_log", 40);
+        inv.add("cedar_log", 30);
+        inv.add("ironbark_log", 30);
+        inv.add("house_timber_beam", 15);
+        inv.add("flax_bowstring", 10);
+        inv.add("greatbow_grip", 4);
+        inv.add("arcane_crystal_shard", 10);
+        inv.add("iron_ingot", 10);
+        inv.add("linen_cloth_bolt", 10);
+
+        // Bows & Crossbows
+        for ranged_id in ["yew_longbow", "heavy_oak_crossbow", "ironbark_warbow"] {
+            let out = craft_recipe(&mut profs, &woodworker, &mut inv, ranged_id).unwrap();
+            assert_eq!(out.profession, ProfessionKind::Woodworking);
+            assert_eq!(out.output_category, ItemCategory::RangedWeapon);
+        }
+
+        // 1H & 2H Staves
+        for staff_id in [
+            "carved_cedar_wand_staff",
+            "runed_oak_mage_staff",
+            "ironbark_archmage_greatstaff",
+        ] {
+            let out = craft_recipe(&mut profs, &woodworker, &mut inv, staff_id).unwrap();
+            assert_eq!(out.profession, ProfessionKind::Woodworking);
+            assert_eq!(out.output_category, ItemCategory::CasterWeapon);
+        }
+
+        // Player House, Castle & Clan/Guild Hall Furniture/Fixtures/Decor
+        for furniture_id in [
+            "oak_dining_table",
+            "sovereign_castle_throne",
+            "guild_hall_weapon_rack",
+            "apothecary_alchemy_bench",
+            "estate_hearth_frame",
+            "clan_banner_standard",
+        ] {
+            let out = craft_recipe(&mut profs, &woodworker, &mut inv, furniture_id).unwrap();
+            assert_eq!(out.profession, ProfessionKind::Woodworking);
+            assert_eq!(out.output_category, ItemCategory::CastleAndHallFurniture);
+        }
+        let bookshelf =
+            craft_recipe(&mut profs, &woodworker, &mut inv, "lore_bookshelf_10page").unwrap();
+        assert_eq!(bookshelf.profession, ProfessionKind::Woodworking);
+        assert_eq!(bookshelf.output_category, ItemCategory::LoreFurniture);
     }
 }

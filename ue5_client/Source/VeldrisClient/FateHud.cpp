@@ -101,14 +101,14 @@ void AFateHud::InitializeCachedLabels()
 	CachedHelpLines.Add(TEXT("WOW CONTROLS  ([H] Hide | [K] Keybinds | [L] 4 Paths)"));
 	CachedHelpLines.Add(TEXT("W/S Move & Backpedal | A/D Turn (Strafe w/ RMB) | Q/E Strafe"));
 	CachedHelpLines.Add(TEXT("LMB Orbit Camera | RMB Steer | LMB+RMB Run | NumLock/MMB Auto-Run"));
-	CachedHelpLines.Add(TEXT("Space Jump | Scroll/V 1st-3rd | 1-6 or Click Cast | F1-F6 Bars"));
-	CachedHelpLines.Add(TEXT("F Interact NPC (or Click !/?) | 1-3 Dialogue | L 4 Lv.1-60 Paths"));
-	CachedHelpLines.Add(TEXT("F7-F11 Perf/Quality/FPS/VSync | B 46 Books ([ / ]  , / .)"));
+	CachedHelpLines.Add(TEXT("Space Jump | Scroll/V 1st-3rd | 1-6 or Click Cast | PgUp/PgDn Bars"));
+	CachedHelpLines.Add(TEXT("F Interact/Close NPC | 1-3 Dialogue | L 4 Lv.1-60 Paths"));
+	CachedHelpLines.Add(TEXT("Ins/Del Quality | Home Auto-Opt | End FPS Cap | B 46 Books ([ / ] , / .)"));
 
 	CachedKeybindsTitle = TEXT("WORLD OF VELDRIS - WOW KEYBINDS REFERENCE  ([K] Close)");
 	CachedKeybindsLeftHeader = TEXT("MOVEMENT, CAMERA & NPC DIALOGUE");
 	CachedKeybindsRightHeader = TEXT("ACTION BARS, GRAPHICS & ARCHIVE");
-	CachedKeybindsFooter = TEXT("Tip: Press [F] or click any floating Gold ! / Purple ! NPC marker for SWTOR 3-Choice Dialogue; press [L] for all 4 Lv.1-60 Paths.");
+	CachedKeybindsFooter = TEXT("Tip: Press [F] or click any floating ! / ? NPC marker for SWTOR 3-Choice Dialogue; press [F]/[Tab]/[Backspace] or click [X] to close.");
 
 	CachedKeybindsLeftLines.Reset();
 	CachedKeybindsLeftLines.Reserve(11);
@@ -121,22 +121,22 @@ void AFateHud::InitializeCachedLabels()
 	CachedKeybindsLeftLines.Add(TEXT("NumLock / MMB   : Toggle Auto-Run"));
 	CachedKeybindsLeftLines.Add(TEXT("Space / Shift   : Jump / Sprint"));
 	CachedKeybindsLeftLines.Add(TEXT("Scroll / V      : Smooth Zoom / 1st-3rd Toggle"));
-	CachedKeybindsLeftLines.Add(TEXT("F / Click !/?   : Interact NPC (SWTOR Wheel)"));
-	CachedKeybindsLeftLines.Add(TEXT("1-3 / Esc       : Dialogue Choice / Close Modal"));
+	CachedKeybindsLeftLines.Add(TEXT("F / Click !/?   : Interact or Close NPC Dialogue"));
+	CachedKeybindsLeftLines.Add(TEXT("1-3 / Tab / [X] : Dialogue Choice / Close Panel"));
 
 	CachedKeybindsRightLines.Reset();
 	CachedKeybindsRightLines.Reserve(11);
 	CachedKeybindsRightLines.Add(TEXT("1 - 6 / Click   : Cast Bar 1 Skill (1.2s GCD)"));
-	CachedKeybindsRightLines.Add(TEXT("F1 - F6         : Show 1 to 6 Action Bars"));
-	CachedKeybindsRightLines.Add(TEXT("F7 / F8         : Step Graphics Quality (- / +)"));
-	CachedKeybindsRightLines.Add(TEXT("F9              : Auto-Optimize GPU / TSR / Lumen"));
-	CachedKeybindsRightLines.Add(TEXT("F10             : Cycle FPS Cap (60/120/Uncapped)"));
-	CachedKeybindsRightLines.Add(TEXT("F11             : Toggle VSync ON / OFF"));
+	CachedKeybindsRightLines.Add(TEXT("PageUp / PageDn : Add / Remove Action Bars (1-6)"));
+	CachedKeybindsRightLines.Add(TEXT("Insert / Delete : Step Graphics Quality (+ / -)"));
+	CachedKeybindsRightLines.Add(TEXT("Home            : Auto-Optimize GPU / TSR / Lumen"));
+	CachedKeybindsRightLines.Add(TEXT("End             : Cycle FPS Cap (60/120/Uncapped)"));
+	CachedKeybindsRightLines.Add(TEXT("F10             : Toggle VSync ON / OFF"));
 	CachedKeybindsRightLines.Add(TEXT("L               : Toggle 4 Lv. 1-60 Leveling Paths"));
 	CachedKeybindsRightLines.Add(TEXT("B               : Open / Close 46 Lore Books"));
 	CachedKeybindsRightLines.Add(TEXT("[ / ]  &  , / . : Switch Lore Book / Turn Pages"));
 	CachedKeybindsRightLines.Add(TEXT("H / K           : Toggle Controls Strip / Keybinds"));
-	CachedKeybindsRightLines.Add(TEXT("Esc             : Close Dialogue or Active Overlay"));
+	CachedKeybindsRightLines.Add(TEXT("Tab / Backspace : Close Dialogue or Active Overlay"));
 
 	for (int32 BarIdx = 0; BarIdx < MaxSkillBars; ++BarIdx)
 	{
@@ -265,6 +265,10 @@ void AFateHud::ToggleLoreBookReader()
 		EnsureLoreBooksLoaded();
 		bKeybindsOverlayVisible = false;
 		bLevelingPathsOverlayVisible = false;
+		if (UForgeQuestNpcSubsystem* QuestSub = GetQuestNpcSubsystem())
+		{
+			QuestSub->CloseActiveDialogue();
+		}
 	}
 
 	bBookReaderOpen = !bBookReaderOpen;
@@ -344,6 +348,10 @@ void AFateHud::ToggleKeybindsOverlay()
 	{
 		bBookReaderOpen = false;
 		bLevelingPathsOverlayVisible = false;
+		if (UForgeQuestNpcSubsystem* QuestSub = GetQuestNpcSubsystem())
+		{
+			QuestSub->CloseActiveDialogue();
+		}
 	}
 }
 
@@ -354,6 +362,10 @@ void AFateHud::ToggleLevelingPathsOverlay()
 	{
 		bBookReaderOpen = false;
 		bKeybindsOverlayVisible = false;
+		if (UForgeQuestNpcSubsystem* QuestSub = GetQuestNpcSubsystem())
+		{
+			QuestSub->CloseActiveDialogue();
+		}
 		RefreshQuestAndProgressionCache(false);
 	}
 }
@@ -502,49 +514,34 @@ void AFateHud::ProcessHudHotkeys()
 		return;
 	}
 
-	if (PC->WasInputKeyJustPressed(EKeys::F1))
+	// PIE-safe HUD controls (zero collision with UE 5.9 F1-F5 viewmode, F8 eject, F9 screenshot, F11 fullscreen)
+	if (PC->WasInputKeyJustPressed(EKeys::PageUp))
 	{
-		SetVisibleSkillBars(1);
+		SetVisibleSkillBars(FMath::Clamp(VisibleSkillBarCount + 1, 1, MaxSkillBars));
 	}
-	else if (PC->WasInputKeyJustPressed(EKeys::F2))
+	else if (PC->WasInputKeyJustPressed(EKeys::PageDown))
 	{
-		SetVisibleSkillBars(2);
-	}
-	else if (PC->WasInputKeyJustPressed(EKeys::F3))
-	{
-		SetVisibleSkillBars(3);
-	}
-	else if (PC->WasInputKeyJustPressed(EKeys::F4))
-	{
-		SetVisibleSkillBars(4);
-	}
-	else if (PC->WasInputKeyJustPressed(EKeys::F5))
-	{
-		SetVisibleSkillBars(5);
-	}
-	else if (PC->WasInputKeyJustPressed(EKeys::F6))
-	{
-		SetVisibleSkillBars(6);
+		SetVisibleSkillBars(FMath::Clamp(VisibleSkillBarCount - 1, 1, MaxSkillBars));
 	}
 
-	if (PC->WasInputKeyJustPressed(EKeys::F7))
+	if (PC->WasInputKeyJustPressed(EKeys::Delete))
 	{
 		StepGraphicsQuality(-1);
 	}
-	else if (PC->WasInputKeyJustPressed(EKeys::F8))
+	else if (PC->WasInputKeyJustPressed(EKeys::Insert))
 	{
 		StepGraphicsQuality(1);
 	}
 
-	if (PC->WasInputKeyJustPressed(EKeys::F9))
+	if (PC->WasInputKeyJustPressed(EKeys::Home))
 	{
 		RunAutoOptimizeGraphics();
 	}
-	else if (PC->WasInputKeyJustPressed(EKeys::F10))
+	else if (PC->WasInputKeyJustPressed(EKeys::End))
 	{
 		CycleFrameRateLimit();
 	}
-	else if (PC->WasInputKeyJustPressed(EKeys::F11))
+	else if (PC->WasInputKeyJustPressed(EKeys::F10))
 	{
 		ToggleVSync();
 	}
@@ -591,13 +588,20 @@ void AFateHud::ProcessHudHotkeys()
 	}
 
 	UForgeQuestNpcSubsystem* QuestSub = GetQuestNpcSubsystem();
-	const bool bDialogueOpen = (QuestSub != nullptr && QuestSub->IsDialogueOpen());
+	bool bDialogueOpen = (QuestSub != nullptr && QuestSub->IsDialogueOpen());
 
-	if (PC->WasInputKeyJustPressed(EKeys::Escape))
+	// PIE-safe close keys (Tab / Backspace / Esc) so players are NEVER trapped in dialogue in PIE
+	const bool bClosePressed =
+		PC->WasInputKeyJustPressed(EKeys::Tab) ||
+		PC->WasInputKeyJustPressed(EKeys::BackSpace) ||
+		PC->WasInputKeyJustPressed(EKeys::Escape);
+
+	if (bClosePressed)
 	{
 		if (bDialogueOpen && QuestSub)
 		{
 			QuestSub->CloseActiveDialogue();
+			bDialogueOpen = false;
 		}
 		else if (bLevelingPathsOverlayVisible)
 		{
@@ -615,9 +619,32 @@ void AFateHud::ProcessHudHotkeys()
 
 	if (!bBookReaderOpen && PC->WasInputKeyJustPressed(EKeys::F))
 	{
-		if (!bDialogueOpen)
+		if (bDialogueOpen && QuestSub)
+		{
+			QuestSub->CloseActiveDialogue();
+			bDialogueOpen = false;
+		}
+		else
 		{
 			InteractWithNearestQuestNpc();
+			bDialogueOpen = (QuestSub != nullptr && QuestSub->IsDialogueOpen());
+		}
+	}
+
+	// Auto-close SWTOR dialogue if player walks > 900 cm away from the active NPC
+	if (bDialogueOpen && QuestSub)
+	{
+		const FForgeSwtorDialogue ActiveDlg = QuestSub->GetActiveDialogue();
+		const TArray<FForgeQuestNpcInfo> Tracked = QuestSub->GetTrackedNpcs(GetPlayerWorldLocation());
+		for (const FForgeQuestNpcInfo& Npc : Tracked)
+		{
+			if (Npc.NpcId == ActiveDlg.NpcId && Npc.DistanceToPlayerCm > 900.0f)
+			{
+				QuestSub->CloseActiveDialogue();
+				bDialogueOpen = false;
+				ShowStatusToast(TEXT("Walked out of conversation range."));
+				break;
+			}
 		}
 	}
 
@@ -638,7 +665,7 @@ void AFateHud::ProcessHudHotkeys()
 			SelectSwtorDialogueChoice(ActiveDialogue.Choices[2].ChoiceIndex);
 		}
 	}
-	else if (!bBookReaderOpen)
+	else if (!bBookReaderOpen && !bKeybindsOverlayVisible && !bLevelingPathsOverlayVisible)
 	{
 		// Bar 1 WoW hotkeys 1-6 (disabled while Lore Book modal or SWTOR dialogue is open)
 		if (PC->WasInputKeyJustPressed(EKeys::One))
@@ -943,7 +970,7 @@ void AFateHud::UpdateSkillBarInteraction()
 	APlayerController* PC = GetOwningPlayerController();
 	const UForgeQuestNpcSubsystem* QuestSub = GetQuestNpcSubsystem();
 	const bool bDialogueOpen = (QuestSub != nullptr && QuestSub->IsDialogueOpen());
-	if (!PC || bBookReaderOpen || bDialogueOpen)
+	if (!PC || bBookReaderOpen || bDialogueOpen || bKeybindsOverlayVisible || bLevelingPathsOverlayVisible)
 	{
 		HoveredBarIndex = INDEX_NONE;
 		HoveredSlotIndex = INDEX_NONE;
@@ -985,14 +1012,16 @@ void AFateHud::UpdateSkillBarInteraction()
 			}
 		}
 
-		if (bLeftClickJustPressed && HoveredBarIndex != INDEX_NONE && HoveredSlotIndex != INDEX_NONE)
+		if (bLeftClickJustPressed && !bConsumedLeftClickThisFrame && HoveredBarIndex != INDEX_NONE && HoveredSlotIndex != INDEX_NONE)
 		{
+			bConsumedLeftClickThisFrame = true;
 			TriggerSkillSlotCast(HoveredBarIndex, HoveredSlotIndex);
 		}
 	}
-	else if (bWasCursorVisibleLastFrame && bLeftClickJustPressed && PrevHoveredBar != INDEX_NONE && PrevHoveredSlot != INDEX_NONE)
+	else if (bWasCursorVisibleLastFrame && bLeftClickJustPressed && !bConsumedLeftClickThisFrame && PrevHoveredBar != INDEX_NONE && PrevHoveredSlot != INDEX_NONE)
 	{
 		// Cursor was visible and hovered over this slot right as LMB was pressed (even if character Tick hid cursor on LMB-down)
+		bConsumedLeftClickThisFrame = true;
 		TriggerSkillSlotCast(PrevHoveredBar, PrevHoveredSlot);
 	}
 
@@ -1026,10 +1055,39 @@ void AFateHud::UpdateQuestHudInteraction()
 
 	HoveredNpcId.Reset();
 	HoveredDialogueChoiceIndex = INDEX_NONE;
+	bHoveredModalClose = false;
 
 	float MouseX = 0.0f;
 	float MouseY = 0.0f;
 	const bool bHasMousePos = bCursorVisibleNow && PC->GetMousePosition(MouseX, MouseY);
+
+	// Check clickable [X] Close button on active SWTOR dialogue or modal overlays first
+	if (bHasMousePos && ActiveModalCloseRect.Contains(MouseX, MouseY))
+	{
+		bHoveredModalClose = true;
+		if (bLeftClickJustPressed && !bConsumedLeftClickThisFrame)
+		{
+			bConsumedLeftClickThisFrame = true;
+			if (bDialogueOpen)
+			{
+				QuestSub->CloseActiveDialogue();
+			}
+			else if (bLevelingPathsOverlayVisible)
+			{
+				bLevelingPathsOverlayVisible = false;
+			}
+			else if (bKeybindsOverlayVisible)
+			{
+				bKeybindsOverlayVisible = false;
+			}
+			else if (bBookReaderOpen)
+			{
+				bBookReaderOpen = false;
+			}
+			bWasQuestCursorVisibleLastFrame = bCursorVisibleNow;
+			return;
+		}
+	}
 
 	if (bDialogueOpen)
 	{
@@ -1045,14 +1103,16 @@ void AFateHud::UpdateQuestHudInteraction()
 			}
 		}
 
-		if (bLeftClickJustPressed && !bIsCameraDragging)
+		if (bLeftClickJustPressed && !bConsumedLeftClickThisFrame && !bIsCameraDragging)
 		{
 			if (HoveredDialogueChoiceIndex != INDEX_NONE)
 			{
+				bConsumedLeftClickThisFrame = true;
 				SelectSwtorDialogueChoice(HoveredDialogueChoiceIndex);
 			}
 			else if (bWasQuestCursorVisibleLastFrame && PrevHoveredDialogueChoice != INDEX_NONE)
 			{
+				bConsumedLeftClickThisFrame = true;
 				SelectSwtorDialogueChoice(PrevHoveredDialogueChoice);
 			}
 		}
@@ -1062,8 +1122,10 @@ void AFateHud::UpdateQuestHudInteraction()
 		const FProjectedNpcBadge* ClickedBadge = nullptr;
 		if (bHasMousePos)
 		{
-			for (const FProjectedNpcBadge& Badge : ProjectedNpcBadges)
+			// Iterate in reverse (closest NPC badge first, matching painter's-algorithm top layer)
+			for (int32 BadgeIdx = ProjectedNpcBadges.Num() - 1; BadgeIdx >= 0; --BadgeIdx)
 			{
+				const FProjectedNpcBadge& Badge = ProjectedNpcBadges[BadgeIdx];
 				if (Badge.HitRect.Contains(MouseX, MouseY))
 				{
 					HoveredNpcId = Badge.NpcId;
@@ -1084,8 +1146,9 @@ void AFateHud::UpdateQuestHudInteraction()
 			}
 		}
 
-		if (bLeftClickJustPressed && !bIsCameraDragging && ClickedBadge != nullptr)
+		if (bLeftClickJustPressed && !bConsumedLeftClickThisFrame && !bIsCameraDragging && ClickedBadge != nullptr)
 		{
+			bConsumedLeftClickThisFrame = true;
 			if (ClickedBadge->bIsInRange)
 			{
 				FForgeSwtorDialogue OpenedDialogue;
@@ -1147,8 +1210,14 @@ void AFateHud::DrawHUD()
 		return;
 	}
 
+	bConsumedLeftClickThisFrame = false;
+	ActiveModalCloseRect = FSkillSlotRect{};
+
 	UpdateSkillSlotLayout(ViewW, ViewH);
 	UpdateSkillBarInteraction();
+
+	const UForgeQuestNpcSubsystem* ActiveQuestSub = GetQuestNpcSubsystem();
+	const bool bDialogueActiveNow = (ActiveQuestSub != nullptr && ActiveQuestSub->IsDialogueOpen() && !bBookReaderOpen);
 
 	// 1. 3D-Projected Floating WoW ! / ? Quest Markers Above NPCs (behind 2D chrome)
 	if (!bBookReaderOpen)
@@ -1167,24 +1236,24 @@ void AFateHud::DrawHUD()
 	DrawHelpOverlay(SmallFont, ViewW, HelpBottomY);
 	DrawActiveQuestTracker(SmallFont, ViewW, HelpBottomY + 10.0f);
 
-	DrawSkillBars(SmallFont, ViewH);
-
-	float XpBarTopY = ViewH - 120.0f;
-	DrawExperienceBar(SmallFont, ViewW, ViewH, XpBarTopY);
-
-	// 3. SWTOR 3-Choice Dialogue Wheel (above XP & Skill Bars when talking to an NPC)
-	DialogueChoiceHitboxes.Reset();
-	if (!bBookReaderOpen)
+	// Hide skill bars during SWTOR dialogue so 4-6 bars never overlap the wheel at 720p
+	if (!bDialogueActiveNow)
 	{
-		const UForgeQuestNpcSubsystem* QuestSub = GetQuestNpcSubsystem();
-		if (QuestSub && QuestSub->IsDialogueOpen())
-		{
-			DrawSwtorDialogueWheel(MediumFont, SmallFont, ViewW, ViewH, XpBarTopY - 12.0f);
-		}
+		DrawSkillBars(SmallFont, ViewH);
 	}
 
-	// Process mouse hover & LMB clicks on NPC quest markers and SWTOR dialogue wheel choices
-	UpdateQuestHudInteraction();
+	float XpBarTopY = bDialogueActiveNow ? (ViewH - 36.0f) : (ViewH - 120.0f);
+	if (!bDialogueActiveNow)
+	{
+		DrawExperienceBar(SmallFont, ViewW, ViewH, XpBarTopY);
+	}
+
+	// 3. SWTOR 3-Choice Dialogue Wheel (cleanly anchored when talking to an NPC)
+	DialogueChoiceHitboxes.Reset();
+	if (bDialogueActiveNow)
+	{
+		DrawSwtorDialogueWheel(MediumFont, SmallFont, ViewW, ViewH, XpBarTopY - 12.0f);
+	}
 
 	// 4. Modal Overlays ([L] 4 Lv.1-60 Paths, [K] Keybinds, [B] 46 Lore Books)
 	if (bLevelingPathsOverlayVisible && !bBookReaderOpen)
@@ -1202,6 +1271,30 @@ void AFateHud::DrawHUD()
 		DrawLoreBookOverlay(MediumFont, SmallFont, ViewW, ViewH);
 	}
 
+	// Process mouse hover & LMB clicks on [X] close buttons, NPC quest markers, and SWTOR dialogue wheel choices
+	UpdateQuestHudInteraction();
+
+	// Push HUD hover & modal blocking state back to AForgePlayerCharacter so HUD clicks never hijack camera drag
+	if (APlayerController* PC = GetOwningPlayerController())
+	{
+		if (AForgePlayerCharacter* ForgeChar = Cast<AForgePlayerCharacter>(PC->GetPawn()))
+		{
+			const bool bAnyModalOpen =
+				bBookReaderOpen ||
+				bKeybindsOverlayVisible ||
+				bLevelingPathsOverlayVisible ||
+				(ActiveQuestSub != nullptr && ActiveQuestSub->IsDialogueOpen());
+			const bool bPointerOverHud =
+				bAnyModalOpen ||
+				bHoveredModalClose ||
+				(HoveredBarIndex != INDEX_NONE) ||
+				!HoveredNpcId.IsEmpty() ||
+				(HoveredDialogueChoiceIndex != INDEX_NONE);
+			ForgeChar->SetHudModalBlocking(bAnyModalOpen);
+			ForgeChar->SetHudPointerHovering(bPointerOverHud);
+		}
+	}
+
 	DrawStatusToast(MediumFont, ViewW);
 }
 
@@ -1217,7 +1310,7 @@ void AFateHud::DrawWorldNpcQuestMarkers(UFont* MediumFont, UFont* SmallFont, flo
 
 	const bool bDialogueOpen = QuestSub->IsDialogueOpen();
 	const FVector PlayerLoc = GetPlayerWorldLocation();
-	const TArray<FForgeQuestNpcInfo> TrackedNpcs = QuestSub->GetTrackedNpcs(PlayerLoc);
+	TArray<FForgeQuestNpcInfo> TrackedNpcs = QuestSub->GetTrackedNpcs(PlayerLoc);
 	if (TrackedNpcs.Num() <= 0)
 	{
 		return;
@@ -1236,6 +1329,15 @@ void AFateHud::DrawWorldNpcQuestMarkers(UFont* MediumFont, UFont* SmallFont, flo
 		}
 	}
 
+	// Painter's algorithm: draw farthest NPCs first so closer NPC markers naturally layer in front
+	if (bHasCameraView && TrackedNpcs.Num() > 1)
+	{
+		TrackedNpcs.Sort([&CameraLoc](const FForgeQuestNpcInfo& A, const FForgeQuestNpcInfo& B)
+		{
+			return FVector::DistSquared(A.WorldLocation, CameraLoc) > FVector::DistSquared(B.WorldLocation, CameraLoc);
+		});
+	}
+
 	const UWorld* World = GetWorld();
 	const double NowSec = World ? World->GetTimeSeconds() : FPlatformTime::Seconds();
 
@@ -1244,8 +1346,9 @@ void AFateHud::DrawWorldNpcQuestMarkers(UFont* MediumFont, UFont* SmallFont, flo
 	for (int32 Idx = 0; Idx < TrackedNpcs.Num(); ++Idx)
 	{
 		const FForgeQuestNpcInfo& Npc = TrackedNpcs[Idx];
-		const FVector HeadWorldPos = Npc.WorldLocation + FVector(0.0, 0.0, 225.0);
+		const FVector HeadWorldPos = Npc.WorldLocation + FVector(0.0, 0.0, 222.0);
 
+		float DistFromCameraCm = Npc.DistanceToPlayerCm;
 		if (bHasCameraView)
 		{
 			const FVector ToNpc = HeadWorldPos - CameraLoc;
@@ -1253,7 +1356,16 @@ void AFateHud::DrawWorldNpcQuestMarkers(UFont* MediumFont, UFont* SmallFont, flo
 			{
 				continue;
 			}
+			DistFromCameraCm = static_cast<float>(ToNpc.Size());
 		}
+
+		// Smoothly fade out distant nameplates/markers past 55m so horizons stay clean and immersive
+		if (DistFromCameraCm > 6200.0f)
+		{
+			continue;
+		}
+		const float DistAlpha = FMath::Clamp(1.0f - ((DistFromCameraCm - 4200.0f) / 2000.0f), 0.0f, 1.0f);
+		const float DistScale = FMath::Clamp(1.04f - ((DistFromCameraCm - 600.0f) / 8500.0f), 0.72f, 1.04f);
 
 		const FVector Projected = Canvas->Project(HeadWorldPos);
 		if (Projected.Z <= 0.0)
@@ -1270,135 +1382,130 @@ void AFateHud::DrawWorldNpcQuestMarkers(UFont* MediumFont, UFont* SmallFont, flo
 
 		const bool bIsHovered = (!bDialogueOpen && !HoveredNpcId.IsEmpty() && HoveredNpcId == Npc.NpcId);
 		const float BobOffsetY = (Npc.Marker != EForgeQuestMarker::None)
-			? (FMath::Sin(static_cast<float>(NowSec * 3.1) + (static_cast<float>(Idx) * 1.4f)) * 4.0f)
+			? (FMath::Sin(static_cast<float>(NowSec * 2.6) + (static_cast<float>(Idx) * 1.4f)) * 3.5f)
 			: 0.0f;
 
-		// Compute Name & Title Plate dimensions
+		auto WithAlpha = [DistAlpha](FLinearColor Color, float ExtraAlpha = 1.0f) -> FLinearColor
+		{
+			Color.A *= (DistAlpha * ExtraAlpha);
+			return Color;
+		};
+
+		const FLinearColor SoftShadow = WithAlpha(FLinearColor(0.02f, 0.02f, 0.03f, 0.88f));
+
+		// Compute borderless floating Name & Title metrics
+		const float NameScale = 0.94f * DistScale;
+		const float TitleScale = 0.78f * DistScale;
 		const FString TitleBracketed = FString::Printf(TEXT("<%s>"), *Npc.NpcTitle);
+
 		float NameW = 0.0f;
 		float NameH = 0.0f;
-		GetTextSize(Npc.NpcName, NameW, NameH, SmallFont, 0.96f);
+		GetTextSize(Npc.NpcName, NameW, NameH, SmallFont, NameScale);
 
 		float TitleW = 0.0f;
 		float TitleH = 0.0f;
-		GetTextSize(TitleBracketed, TitleW, TitleH, SmallFont, 0.80f);
+		GetTextSize(TitleBracketed, TitleW, TitleH, SmallFont, TitleScale);
 
-		const float PlateW = FMath::Max(148.0f, FMath::Max(NameW, TitleW) + 22.0f);
-		const float PlateH = 34.0f;
-		const float PlateX = FMath::FloorToFloat(ScreenX - (PlateW * 0.5f));
-		const float PlateY = FMath::FloorToFloat(ScreenY - PlateH);
+		const float LabelW = FMath::Max(NameW, TitleW);
+		const float LabelH = NameH + TitleH + 2.0f;
+		const float PlateY = FMath::FloorToFloat(ScreenY - LabelH);
 
 		float TopMostY = PlateY;
-		float BottomMostY = PlateY + PlateH;
+		float BottomMostY = PlateY + LabelH;
 
-		// Glowing WoW ! / ? Crest Badge directly above the NPC nameplate
+		// Borderless, organic floating WoW-style ! / ? quest glyph (zero boxes, zero heavy borders)
 		if (Npc.Marker != EForgeQuestMarker::None)
 		{
 			FString SymbolText = TEXT("!");
 			FLinearColor SymbolColor = FateHudPalette::QuestGoldBang;
-			FLinearColor HaloColor(0.95f, 0.74f, 0.14f, 0.28f);
-			FLinearColor CrestFill(0.14f, 0.10f, 0.03f, 0.92f);
 
 			switch (Npc.Marker)
 			{
 			case EForgeQuestMarker::AvailableGoldBang:
 				SymbolText = TEXT("!");
 				SymbolColor = FateHudPalette::QuestGoldBang;
-				HaloColor = FLinearColor(0.96f, 0.76f, 0.14f, 0.30f);
-				CrestFill = FLinearColor(0.15f, 0.10f, 0.02f, 0.92f);
 				break;
 			case EForgeQuestMarker::ClassBranchPurpleBang:
 				SymbolText = TEXT("!");
 				SymbolColor = FateHudPalette::QuestPurpleBang;
-				HaloColor = FLinearColor(0.64f, 0.26f, 0.95f, 0.32f);
-				CrestFill = FLinearColor(0.12f, 0.05f, 0.18f, 0.92f);
 				break;
 			case EForgeQuestMarker::InProgressSilverQuestion:
 				SymbolText = TEXT("?");
 				SymbolColor = FateHudPalette::QuestSilverQuestion;
-				HaloColor = FLinearColor(0.64f, 0.70f, 0.80f, 0.24f);
-				CrestFill = FLinearColor(0.08f, 0.10f, 0.14f, 0.90f);
 				break;
 			case EForgeQuestMarker::ReadyToTurnInGoldQuestion:
 				SymbolText = TEXT("?");
 				SymbolColor = FateHudPalette::QuestGoldQuestion;
-				HaloColor = FLinearColor(1.00f, 0.82f, 0.20f, 0.36f);
-				CrestFill = FLinearColor(0.18f, 0.12f, 0.03f, 0.94f);
 				break;
 			default:
 				break;
 			}
 
-			const float CrestW = 36.0f;
-			const float CrestH = 38.0f;
-			const float CrestX = FMath::FloorToFloat(ScreenX - (CrestW * 0.5f));
-			const float CrestY = FMath::FloorToFloat(PlateY - CrestH - 6.0f + BobOffsetY);
-			TopMostY = FMath::Min(TopMostY, CrestY - 4.0f);
+			if (bIsHovered)
+			{
+				SymbolColor = FMath::Lerp(SymbolColor, FLinearColor::White, 0.28f);
+			}
 
-			// Soft medieval outer glow halo
-			DrawRect(HaloColor, CrestX - 4.0f, CrestY - 4.0f, CrestW + 8.0f, CrestH + 8.0f);
-
-			const FLinearColor CrestBorder = bIsHovered ? FateHudPalette::HoverGoldBorder : SymbolColor;
-			DrawFramedBox(CrestX, CrestY, CrestW, CrestH, CrestFill, CrestBorder, bIsHovered ? 2.5f : 2.0f);
-
-			const float SymbolScale = 1.75f;
+			const float SymbolScale = (bIsHovered ? 2.10f : 1.92f) * DistScale;
 			float SymW = 0.0f;
 			float SymH = 0.0f;
 			GetTextSize(SymbolText, SymW, SymH, MediumFont, SymbolScale);
-			const float SymX = CrestX + ((CrestW - SymW) * 0.5f);
-			const float SymY = CrestY + ((CrestH - SymH) * 0.5f) - 1.0f;
 
-			// Crisp shadow + luminous ! / ? glyph
-			DrawText(SymbolText, FateHudPalette::DropShadow, SymX + 1.5f, SymY + 1.5f, MediumFont, SymbolScale, false);
-			DrawText(SymbolText, SymbolColor, SymX, SymY, MediumFont, SymbolScale, false);
+			const float SymX = FMath::FloorToFloat(ScreenX - (SymW * 0.5f));
+			const float SymY = FMath::FloorToFloat(PlateY - SymH - 4.0f + BobOffsetY);
+			TopMostY = FMath::Min(TopMostY, SymY - 2.0f);
+
+			// Crisp, featherweight outline shadow so the pure glyph reads cleanly against sky or forest without any box
+			const FLinearColor GlyphOutline = WithAlpha(FLinearColor(0.02f, 0.02f, 0.03f, 0.85f));
+			DrawText(SymbolText, GlyphOutline, SymX - 1.2f, SymY, MediumFont, SymbolScale, false);
+			DrawText(SymbolText, GlyphOutline, SymX + 1.2f, SymY, MediumFont, SymbolScale, false);
+			DrawText(SymbolText, GlyphOutline, SymX, SymY - 1.2f, MediumFont, SymbolScale, false);
+			DrawText(SymbolText, GlyphOutline, SymX, SymY + 1.4f, MediumFont, SymbolScale, false);
+			DrawText(SymbolText, WithAlpha(SymbolColor), SymX, SymY, MediumFont, SymbolScale, false);
 		}
 
-		// NPC Medieval Name & Title Plate
-		const FLinearColor PlateBorder = bIsHovered
-			? FateHudPalette::HoverGoldBorder
-			: (Npc.bIsInRange ? FateHudPalette::GoldBorder : FateHudPalette::SubtleBorder);
-		DrawFramedBox(PlateX, PlateY, PlateW, PlateH, FateHudPalette::PanelBg, PlateBorder, bIsHovered ? 2.0f : 1.5f);
+		// Seamless borderless floating NPC Name & Title (clean shadowed typography, no dark box frame)
+		const FLinearColor NameColor = WithAlpha(bIsHovered ? FLinearColor(1.00f, 0.94f, 0.68f, 1.0f) : FateHudPalette::TitleGold);
+		const FLinearColor TitleColor = WithAlpha(bIsHovered ? FateHudPalette::TitleGold : FateHudPalette::ParchmentText, 0.90f);
 
-		const float NameX = PlateX + ((PlateW - NameW) * 0.5f);
-		DrawText(Npc.NpcName, FateHudPalette::DropShadow, NameX + 1.0f, PlateY + 4.0f, SmallFont, 0.96f, false);
-		DrawText(Npc.NpcName, FateHudPalette::TitleGold, NameX, PlateY + 3.0f, SmallFont, 0.96f, false);
+		const float NameX = FMath::FloorToFloat(ScreenX - (NameW * 0.5f));
+		DrawText(Npc.NpcName, SoftShadow, NameX + 1.2f, PlateY + 1.2f, SmallFont, NameScale, false);
+		DrawText(Npc.NpcName, NameColor, NameX, PlateY, SmallFont, NameScale, false);
 
-		const float TitleX = PlateX + ((PlateW - TitleW) * 0.5f);
-		DrawText(TitleBracketed, FateHudPalette::ParchmentText, TitleX, PlateY + 19.0f, SmallFont, 0.80f, false);
+		const float TitleX = FMath::FloorToFloat(ScreenX - (TitleW * 0.5f));
+		const float TitleY = PlateY + NameH + 1.0f;
+		DrawText(TitleBracketed, SoftShadow, TitleX + 1.0f, TitleY + 1.0f, SmallFont, TitleScale, false);
+		DrawText(TitleBracketed, TitleColor, TitleX, TitleY, SmallFont, TitleScale, false);
 
-		// Crisp "[F] or Click to Talk" Prompt Pill when player is within interaction range
+		// Subtle, borderless "[F] Talk" prompt only when standing within interaction range
 		if (Npc.bIsInRange && !bDialogueOpen)
 		{
-			const FString TalkPrompt = TEXT("[F] or Click to Talk");
+			const FString TalkPrompt = TEXT("[F] Talk");
+			const float PromptScale = 0.82f * DistScale;
 			float PromptW = 0.0f;
 			float PromptH = 0.0f;
-			GetTextSize(TalkPrompt, PromptW, PromptH, SmallFont, 0.88f);
+			GetTextSize(TalkPrompt, PromptW, PromptH, SmallFont, PromptScale);
 
-			const float PillW = FMath::Max(PlateW, PromptW + 20.0f);
-			const float PillH = 22.0f;
-			const float PillX = FMath::FloorToFloat(ScreenX - (PillW * 0.5f));
-			const float PillY = PlateY + PlateH + 3.0f;
-			BottomMostY = PillY + PillH;
+			const float PromptX = FMath::FloorToFloat(ScreenX - (PromptW * 0.5f));
+			const float PromptY = TitleY + TitleH + 3.0f;
+			BottomMostY = PromptY + PromptH;
 
-			const FLinearColor PillFill = bIsHovered
-				? FLinearColor(0.24f, 0.18f, 0.06f, 0.95f)
-				: FLinearColor(0.11f, 0.09f, 0.04f, 0.92f);
-			DrawFramedBox(PillX, PillY, PillW, PillH, PillFill, FateHudPalette::HoverGoldBorder, 1.5f);
-
-			const float PromptX = PillX + ((PillW - PromptW) * 0.5f);
-			DrawText(TalkPrompt, FateHudPalette::TitleGold, PromptX, PillY + 4.0f, SmallFont, 0.88f, false);
+			const FLinearColor PromptCol = WithAlpha(bIsHovered ? FateHudPalette::HoverGoldBorder : FateHudPalette::ParchmentText, 0.95f);
+			DrawText(TalkPrompt, SoftShadow, PromptX + 1.0f, PromptY + 1.0f, SmallFont, PromptScale, false);
+			DrawText(TalkPrompt, PromptCol, PromptX, PromptY, SmallFont, PromptScale, false);
 		}
 
-		// Record combined clickable bounding box for LMB NPC interaction
+		// Record combined clickable bounding box for seamless LMB NPC interaction
 		FProjectedNpcBadge BadgeRecord;
 		BadgeRecord.NpcId = Npc.NpcId;
 		BadgeRecord.NpcName = Npc.NpcName;
 		BadgeRecord.DistanceMeters = Npc.DistanceToPlayerCm * 0.01f;
 		BadgeRecord.bIsInRange = Npc.bIsInRange;
-		BadgeRecord.HitRect.X = PlateX - 6.0f;
+		const float HitW = FMath::Max(88.0f, LabelW + 18.0f);
+		BadgeRecord.HitRect.X = ScreenX - (HitW * 0.5f);
 		BadgeRecord.HitRect.Y = TopMostY;
-		BadgeRecord.HitRect.W = PlateW + 12.0f;
-		BadgeRecord.HitRect.H = FMath::Max(36.0f, BottomMostY - TopMostY);
+		BadgeRecord.HitRect.W = HitW;
+		BadgeRecord.HitRect.H = FMath::Max(40.0f, BottomMostY - TopMostY + 4.0f);
 		ProjectedNpcBadges.Add(MoveTemp(BadgeRecord));
 	}
 }
@@ -1411,7 +1518,7 @@ void AFateHud::DrawActiveQuestTracker(UFont* SmallFont, float ViewW, float Start
 
 	const int32 SummaryCount = CachedActiveQuestSummaries.Num();
 	const int32 DisplayRows = FMath::Clamp(SummaryCount, 1, 4);
-	const float RowH = 34.0f;
+	const float RowH = 48.0f;
 	const float HeaderH = 24.0f;
 	const float BoxH = HeaderH + 12.0f + (DisplayRows * RowH);
 
@@ -1442,7 +1549,7 @@ void AFateHud::DrawActiveQuestTracker(UFont* SmallFont, float ViewW, float Start
 	for (int32 Idx = 0; Idx < DisplayRows; ++Idx)
 	{
 		const FString& SummaryLine = CachedActiveQuestSummaries[Idx];
-		const bool bReadyToTurnIn = SummaryLine.Contains(TEXT("Gold ?")) || SummaryLine.Contains(TEXT("Turn In")) || SummaryLine.Contains(TEXT("return to"));
+		const bool bReadyToTurnIn = SummaryLine.StartsWith(TEXT("[GOLD ?]")) || SummaryLine.Contains(TEXT("Gold ?")) || SummaryLine.Contains(TEXT("Turn In"));
 		const FLinearColor AccentCol = bReadyToTurnIn ? FateHudPalette::QuestGoldQuestion : FateHudPalette::QuestSilverQuestion;
 		const FLinearColor TextCol = bReadyToTurnIn ? FateHudPalette::TitleGold : FateHudPalette::ParchmentText;
 
@@ -1537,22 +1644,27 @@ void AFateHud::DrawSwtorDialogueWheel(UFont* MediumFont, UFont* SmallFont, float
 	DrawFramedBox(PanelX, PanelY, PanelW, PanelH, FLinearColor(0.04f, 0.04f, 0.07f, 0.94f), FateHudPalette::GoldBorder, 2.0f);
 	DrawRect(FLinearColor(0.76f, 0.60f, 0.25f, 0.28f), PanelX + 2.0f, PanelY + 2.0f, PanelW - 4.0f, 32.0f);
 
-	// Header: NPC Name & Title on left, [Esc] Close hint on right
+	// Header: NPC Name & Title on left, clickable [X] Close button on right (PIE-safe!)
 	const FString SpeakerHeader = FString::Printf(TEXT("%s  --  %s"), *ActiveDialogue.NpcName, *ActiveDialogue.NpcTitle);
 	DrawText(SpeakerHeader, FateHudPalette::TitleGold, PanelX + 16.0f, PanelY + 8.0f, MediumFont, 0.95f, false);
 
-	static const FString CloseHint(TEXT("[Esc] Close"));
-	float RightW = 0.0f;
-	float RightH = 0.0f;
-	GetTextSize(CloseHint, RightW, RightH, SmallFont, 0.88f);
-	DrawText(
-		CloseHint,
-		FateHudPalette::MutedText,
-		PanelX + PanelW - RightW - 14.0f,
-		PanelY + 11.0f,
-		SmallFont,
-		0.88f,
-		false);
+	const float CloseBtnW = 92.0f;
+	const float CloseBtnH = 24.0f;
+	const float CloseBtnX = PanelX + PanelW - CloseBtnW - 8.0f;
+	const float CloseBtnY = PanelY + 6.0f;
+	ActiveModalCloseRect.X = CloseBtnX;
+	ActiveModalCloseRect.Y = CloseBtnY;
+	ActiveModalCloseRect.W = CloseBtnW;
+	ActiveModalCloseRect.H = CloseBtnH;
+	DrawFramedBox(
+		CloseBtnX,
+		CloseBtnY,
+		CloseBtnW,
+		CloseBtnH,
+		bHoveredModalClose ? FLinearColor(0.42f, 0.14f, 0.12f, 0.96f) : FLinearColor(0.16f, 0.08f, 0.08f, 0.92f),
+		bHoveredModalClose ? FateHudPalette::HoverGoldBorder : FateHudPalette::GoldBorder,
+		1.5f);
+	DrawText(TEXT("[X] Close"), FateHudPalette::TitleGold, CloseBtnX + 14.0f, CloseBtnY + 5.0f, SmallFont, 0.88f, false);
 
 	// Active Quest Subtitle & NPC Spoken Dialogue Strip
 	const float SpeechX = PanelX + 14.0f;
@@ -1648,12 +1760,12 @@ void AFateHud::DrawSwtorDialogueWheel(UFont* MediumFont, UFont* SmallFont, float
 		DialogueChoiceHitboxes.Add(Hitbox);
 	}
 
-	// Bottom spoken-reply preview / instruction strip
-	const float FooterY = PanelY + PanelH - 26.0f;
-	DrawRect(FateHudPalette::TelemetryStripBg, PanelX + 4.0f, FooterY - 2.0f, PanelW - 8.0f, 24.0f);
-	static const FString DefaultFooterText(TEXT("Hover a wedge to preview your spoken line, or press [1] / [2] / [3] or Left-Click to answer."));
+	// Bottom spoken-reply preview / instruction strip (wrapped safely inside panel width)
+	const float FooterY = PanelY + PanelH - 30.0f;
+	DrawRect(FateHudPalette::TelemetryStripBg, PanelX + 4.0f, FooterY - 2.0f, PanelW - 8.0f, 28.0f);
+	static const FString DefaultFooterText(TEXT("Hover a wedge to preview your line | [1][2][3] or Click to answer | [F]/[Tab]/[X] Close"));
 	const FString& FooterText = HoveredReplyPreview.IsEmpty() ? DefaultFooterText : HoveredReplyPreview;
-	DrawText(FooterText, FateHudPalette::MutedText, PanelX + 16.0f, FooterY + 4.0f, SmallFont, 0.84f, false);
+	DrawWrappedText(FooterText, SmallFont, 0.82f, FateHudPalette::MutedText, PanelX + 14.0f, FooterY + 2.0f, PanelW - 28.0f, 26.0f, 1.0f);
 }
 
 void AFateHud::DrawLevelingPathsOverlay(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH)
@@ -1667,13 +1779,31 @@ void AFateHud::DrawLevelingPathsOverlay(UFont* MediumFont, UFont* SmallFont, flo
 	DrawRect(FLinearColor(0.76f, 0.60f, 0.25f, 0.28f), PanelX + 2.0f, PanelY + 2.0f, PanelW - 4.0f, 32.0f);
 
 	DrawText(
-		TEXT("WORLD OF VELDRIS - 4 COMPLETE LEVEL 1-60 LEVELING PATHS  ([L] or [Esc] Close)"),
+		TEXT("WORLD OF VELDRIS - 4 COMPLETE LEVEL 1-60 LEVELING PATHS"),
 		FateHudPalette::TitleGold,
 		PanelX + 16.0f,
 		PanelY + 8.0f,
 		MediumFont,
 		0.95f,
 		false);
+
+	const float CloseBtnW = 92.0f;
+	const float CloseBtnH = 24.0f;
+	const float CloseBtnX = PanelX + PanelW - CloseBtnW - 8.0f;
+	const float CloseBtnY = PanelY + 6.0f;
+	ActiveModalCloseRect.X = CloseBtnX;
+	ActiveModalCloseRect.Y = CloseBtnY;
+	ActiveModalCloseRect.W = CloseBtnW;
+	ActiveModalCloseRect.H = CloseBtnH;
+	DrawFramedBox(
+		CloseBtnX,
+		CloseBtnY,
+		CloseBtnW,
+		CloseBtnH,
+		bHoveredModalClose ? FLinearColor(0.42f, 0.14f, 0.12f, 0.96f) : FLinearColor(0.16f, 0.08f, 0.08f, 0.92f),
+		bHoveredModalClose ? FateHudPalette::HoverGoldBorder : FateHudPalette::GoldBorder,
+		1.5f);
+	DrawText(TEXT("[X] Close"), FateHudPalette::TitleGold, CloseBtnX + 14.0f, CloseBtnY + 5.0f, SmallFont, 0.88f, false);
 
 	DrawText(
 		TEXT("Every path can carry your hero all the way from Level 1 to Level 60 -- solo, grouped, or mixed freely with zero pay-to-win."),
@@ -2292,65 +2422,84 @@ void AFateHud::DrawWrappedText(
 	GetTextSize(TEXT("Ag"), SampleW, LineH, InFont, Scale);
 	const float StepY = FMath::Max(12.0f, LineH) + LineSpacing;
 
-	FString Normalized = InText;
-	Normalized.ReplaceInline(TEXT("\r\n"), TEXT("\n"));
-	Normalized.ReplaceInline(TEXT("\r"), TEXT("\n"));
+	// Bounded cache keyed by (Font, Scale, RoundedWidth, Text) to eliminate per-frame string splitting
+	const FString CacheKey = FString::Printf(
+		TEXT("%p|%d|%d|%s"),
+		InFont,
+		FMath::RoundToInt(Scale * 100.0f),
+		FMath::RoundToInt(MaxWidth),
+		*InText);
 
-	TArray<FString> Paragraphs;
-	Normalized.ParseIntoArray(Paragraphs, TEXT("\n"), false);
+	TArray<FString>* CachedLines = WrappedTextCache.Find(CacheKey);
+	if (!CachedLines)
+	{
+		if (WrappedTextCache.Num() >= 256)
+		{
+			WrappedTextCache.Reset();
+		}
+
+		TArray<FString> ComputedLines;
+		FString Normalized = InText;
+		Normalized.ReplaceInline(TEXT("\r\n"), TEXT("\n"));
+		Normalized.ReplaceInline(TEXT("\r"), TEXT("\n"));
+
+		TArray<FString> Paragraphs;
+		Normalized.ParseIntoArray(Paragraphs, TEXT("\n"), false);
+
+		for (const FString& Paragraph : Paragraphs)
+		{
+			if (Paragraph.IsEmpty())
+			{
+				ComputedLines.Add(FString());
+				continue;
+			}
+
+			TArray<FString> Words;
+			Paragraph.ParseIntoArrayWS(Words);
+
+			FString CurrentLine;
+			for (const FString& Word : Words)
+			{
+				const FString Candidate = CurrentLine.IsEmpty() ? Word : (CurrentLine + TEXT(" ") + Word);
+				float CandW = 0.0f;
+				float CandH = 0.0f;
+				GetTextSize(Candidate, CandW, CandH, InFont, Scale);
+
+				if (CandW <= MaxWidth || CurrentLine.IsEmpty())
+				{
+					CurrentLine = Candidate;
+				}
+				else
+				{
+					ComputedLines.Add(CurrentLine);
+					CurrentLine = Word;
+				}
+			}
+
+			if (!CurrentLine.IsEmpty())
+			{
+				ComputedLines.Add(CurrentLine);
+			}
+		}
+
+		CachedLines = &WrappedTextCache.Add(CacheKey, MoveTemp(ComputedLines));
+	}
 
 	float CursorY = Y;
 	const float LimitY = Y + MaxHeight;
-
-	for (const FString& Paragraph : Paragraphs)
+	for (const FString& Line : *CachedLines)
 	{
 		if (CursorY + LineH > LimitY)
 		{
 			break;
 		}
-
-		if (Paragraph.IsEmpty())
+		if (Line.IsEmpty())
 		{
 			CursorY += StepY * 0.7f;
 			continue;
 		}
-
-		TArray<FString> Words;
-		Paragraph.ParseIntoArrayWS(Words);
-
-		FString CurrentLine;
-		for (const FString& Word : Words)
-		{
-			const FString Candidate = CurrentLine.IsEmpty() ? Word : (CurrentLine + TEXT(" ") + Word);
-			float CandW = 0.0f;
-			float CandH = 0.0f;
-			GetTextSize(Candidate, CandW, CandH, InFont, Scale);
-
-			if (CandW <= MaxWidth || CurrentLine.IsEmpty())
-			{
-				CurrentLine = Candidate;
-			}
-			else
-			{
-				if (CursorY + LineH > LimitY)
-				{
-					return;
-				}
-				DrawText(CurrentLine, TextColor, X, CursorY, InFont, Scale, false);
-				CursorY += StepY;
-				CurrentLine = Word;
-			}
-		}
-
-		if (!CurrentLine.IsEmpty())
-		{
-			if (CursorY + LineH > LimitY)
-			{
-				return;
-			}
-			DrawText(CurrentLine, TextColor, X, CursorY, InFont, Scale, false);
-			CursorY += StepY;
-		}
+		DrawText(Line, TextColor, X, CursorY, InFont, Scale, false);
+		CursorY += StepY;
 	}
 }
 

@@ -242,9 +242,20 @@ impl GameRating {
 
     /// Applies one completed match against `opponent_elo`, returning `(elo_before, elo_after, k_used)`.
     pub fn apply_match(&mut self, opponent_elo: i32, outcome: MatchOutcome) -> (i32, i32, u32) {
+        self.apply_team_match(self.elo, opponent_elo, outcome)
+    }
+
+    /// Applies one team match using `own_team_avg` vs `opponent_team_avg` for expected win probability,
+    /// preventing mixed-skill premade ELO distortion while preserving each player's adaptive K-factor.
+    pub fn apply_team_match(
+        &mut self,
+        own_team_avg: i32,
+        opponent_team_avg: i32,
+        outcome: MatchOutcome,
+    ) -> (i32, i32, u32) {
         let elo_before = self.elo;
         let k = adaptive_k_factor(elo_before, self.games_played);
-        let expected = expected_score(elo_before, opponent_elo);
+        let expected = expected_score(own_team_avg, opponent_team_avg);
         let raw_delta = (k * (outcome.score() - expected)).round() as i32;
         let elo_after = (elo_before + raw_delta).max(MIN_ELO);
 
@@ -581,7 +592,7 @@ impl TavernEloRegistry {
             let (before, after, k) = self
                 .get_or_create_mut(pid)?
                 .rating_mut(game)
-                .apply_match(team_b_avg, outcome_for_a);
+                .apply_team_match(team_a_avg, team_b_avg, outcome_for_a);
             team_a_updates.push(build_delta_report(pid, game, before, after, k));
         }
 
@@ -590,7 +601,7 @@ impl TavernEloRegistry {
             let (before, after, k) = self
                 .get_or_create_mut(pid)?
                 .rating_mut(game)
-                .apply_match(team_a_avg, outcome_for_a.inverse());
+                .apply_team_match(team_b_avg, team_a_avg, outcome_for_a.inverse());
             team_b_updates.push(build_delta_report(pid, game, before, after, k));
         }
 
@@ -764,13 +775,15 @@ impl TieredMatchmaker {
         for start in 0..=(queue.len() - group_size) {
             let window = &queue[start..start + group_size];
             let spread = window[group_size - 1].elo - window[0].elo;
-            let min_allowed = window
+            // Use the widest expanded tolerance in the candidate window so long-waiting
+            // high-ELO veterans are never starved by a newly-arrived player's initial ±150 cap.
+            let max_allowed = window
                 .iter()
                 .map(|p| Self::allowed_elo_window(p.waited_seconds))
-                .min()
+                .max()
                 .unwrap_or(INITIAL_MATCHMAKING_WINDOW);
 
-            if spread <= min_allowed {
+            if spread <= max_allowed {
                 let total_wait: u64 = window.iter().map(|p| p.waited_seconds as u64).sum();
                 let replace = match best {
                     None => true,

@@ -11,10 +11,12 @@ members = [
     "crates/world_store",
     "crates/classes_olympiad",
     "crates/crafting_sim",
+    "crates/gear_raid_sim",
     "crates/quest_sim",
     "crates/sim_kernel",
     "crates/agent_bus",
     "crates/net_mmo",
+    "crates/qa_sim",
     "crates/renderer_3d",
     "crates/client_app",
 ]

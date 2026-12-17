@@ -5,11 +5,25 @@
 //!   - AI Agent Bus: tcp://127.0.0.1:7777 (live inspection, telemetry & multi-agent pub/sub)
 
 use agent_bus::AgentBusHub;
+use net_mmo::unified::{UnifiedRealmServer, UnifiedServerConfig};
 use net_mmo::{serve_mmo_gateway, MultiZoneCluster};
 use sim_kernel::SimWorld;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use world_schema::WorldManifest;
+use world_store::RealmDomainConfig;
+
+const WAL_DIR_ENV_VAR: &str = "VELDRIS_WAL_DIR";
+const DEFAULT_WAL_DIR: &str = "data/realm_wal";
+
+fn resolve_wal_dir() -> PathBuf {
+    std::env::var(WAL_DIR_ENV_VAR)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_WAL_DIR))
+}
 
 fn find_manifest() -> Option<PathBuf> {
     let mut roots = Vec::new();
@@ -44,6 +58,32 @@ async fn main() -> std::io::Result<()> {
         net_proto::codec::PROTOCOL_MAGIC_VERSION
     );
 
+    // Boot real disk-WAL-backed UnifiedRealmServer BEFORE admitting live TCP sessions.
+    let wal_dir = resolve_wal_dir();
+    let mut unified_cfg = UnifiedServerConfig {
+        domain_config: RealmDomainConfig::strict_custody(),
+        ..UnifiedServerConfig::default()
+    };
+    if let Ok(secret) = std::env::var(net_proto::AUTH_SECRET_ENV_VAR) {
+        if !secret.trim().is_empty() {
+            unified_cfg.auth_signing_secret = secret.into_bytes();
+        }
+    }
+
+    let unified_realm = UnifiedRealmServer::boot(&wal_dir, unified_cfg)
+        .await
+        .map_err(|e| std::io::Error::other(format!("UnifiedRealmServer boot failed: {e}")))?;
+    let wal_metrics = unified_realm.wal().metrics();
+    let recovery = unified_realm.recovery_summary();
+    log::info!(
+        "UnifiedRealmServer online (WAL dir='{}', recovered_wal_seq={}, wal_records_replayed={}, restored_players={}, aborted_intents={})",
+        unified_realm.wal_dir().display(),
+        wal_metrics.last_persisted_seq,
+        recovery.wal_records_replayed,
+        recovery.restored_players,
+        recovery.aborted_intents.len(),
+    );
+
     let mut world = SimWorld::new();
     if let Some(path) = find_manifest() {
         if let Ok(raw) = std::fs::read_to_string(&path) {
@@ -68,5 +108,10 @@ async fn main() -> std::io::Result<()> {
     });
 
     let cluster = Arc::new(Mutex::new(MultiZoneCluster::new(shared_world, 75.0)));
-    serve_mmo_gateway(cluster, "127.0.0.1:8000").await
+    let gateway_result = serve_mmo_gateway(cluster, "127.0.0.1:8000").await;
+
+    if let Err(e) = unified_realm.shutdown().await {
+        log::error!("UnifiedRealmServer clean WAL shutdown failed: {}", e);
+    }
+    gateway_result
 }

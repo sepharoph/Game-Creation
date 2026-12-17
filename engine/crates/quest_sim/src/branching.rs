@@ -217,7 +217,9 @@ impl RoleBranchingState {
         }
     }
 
-    /// Validates whether the player can currently commit their one-time Lv. 15–25 role choice.
+    /// Validates whether the player can currently commit their one-time Lv. 15+ role choice.
+    /// Players who level past the recommended Lv. 15–25 window (Lv. 26+) remain eligible
+    /// so over-leveling NEVER permanently soft-locks class transfer.
     pub fn can_choose_role(&self, player_level: u32) -> Result<(), BranchingError> {
         if let Some(existing) = &self.decision {
             return Err(BranchingError::AlreadyBranched {
@@ -229,12 +231,6 @@ impl RoleBranchingState {
             return Err(BranchingError::LevelTooLow {
                 level: player_level,
                 min_level: ROLE_BRANCH_MIN_LEVEL,
-            });
-        }
-        if player_level > ROLE_BRANCH_MAX_LEVEL {
-            return Err(BranchingError::WindowClosed {
-                level: player_level,
-                max_level: ROLE_BRANCH_MAX_LEVEL,
             });
         }
         Ok(())

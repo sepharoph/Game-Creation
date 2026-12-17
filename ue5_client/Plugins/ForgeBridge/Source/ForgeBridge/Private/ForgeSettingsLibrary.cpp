@@ -391,14 +391,29 @@ int32 UForgeSettingsLibrary::SetVisibleSkillBarCount(int32 BarCount)
 	return Clamped;
 }
 
+namespace ForgeSettingsInternal
+{
+	static bool bHasCachedPrefs = false;
+	static FString CachedPrefsPath;
+	static FForgeUserPrefs CachedPrefs;
+}
+
 FForgeUserPrefs UForgeSettingsLibrary::LoadForgeUserPrefs()
 {
-	FForgeUserPrefs Prefs;
 	const FString FilePath = GetUserPrefsFilePath();
+	if (ForgeSettingsInternal::bHasCachedPrefs && ForgeSettingsInternal::CachedPrefsPath == FilePath)
+	{
+		return ForgeSettingsInternal::CachedPrefs;
+	}
+
+	FForgeUserPrefs Prefs;
 
 	FString JsonText;
 	if (!FPaths::FileExists(FilePath) || !FFileHelper::LoadFileToString(JsonText, *FilePath))
 	{
+		ForgeSettingsInternal::CachedPrefs = Prefs;
+		ForgeSettingsInternal::CachedPrefsPath = FilePath;
+		ForgeSettingsInternal::bHasCachedPrefs = true;
 		return Prefs;
 	}
 
@@ -434,12 +449,18 @@ FForgeUserPrefs UForgeSettingsLibrary::LoadForgeUserPrefs()
 		Prefs.FrameRateLimit = FMath::Max(0.0f, static_cast<float>(FrameRateLimitNum));
 	}
 
+	ForgeSettingsInternal::CachedPrefs = Prefs;
+	ForgeSettingsInternal::CachedPrefsPath = FilePath;
+	ForgeSettingsInternal::bHasCachedPrefs = true;
 	return Prefs;
 }
 
 bool UForgeSettingsLibrary::SaveForgeUserPrefs(const FForgeUserPrefs& Prefs)
 {
 	const FString FilePath = GetUserPrefsFilePath();
+	ForgeSettingsInternal::CachedPrefs = Prefs;
+	ForgeSettingsInternal::CachedPrefsPath = FilePath;
+	ForgeSettingsInternal::bHasCachedPrefs = true;
 	IFileManager::Get().MakeDirectory(*FPaths::GetPath(FilePath), true);
 
 	TSharedRef<FJsonObject> RootObj = MakeShared<FJsonObject>();

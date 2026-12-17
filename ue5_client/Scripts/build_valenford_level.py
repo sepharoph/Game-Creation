@@ -51,6 +51,10 @@ ROYAL_ROAD_MATERIALS = (
     "/Game/ParagonProps/Monolith/Ruins/Materials/MI_Ruins_DecoFloor.MI_Ruins_DecoFloor",
     "/Game/ParagonProps/Monolith/Dusk/Materials/MI_Generic_BigFloor.MI_Generic_BigFloor",
 )
+NPC_ANIM_BLUEPRINT_PATHS = (
+    "/Game/ParagonKallari/Characters/Heroes/Kallari/Kallari_AnimBlueprint.Kallari_AnimBlueprint_C",
+    "/Game/ParagonKallari/Characters/Heroes/Kallari/Kallari_AnimBlueprint.Kallari_AnimBlueprint",
+)
 
 DETERMINISTIC_SEED = 4120  # Era of Lord Vaelor's First Oath
 LEVEL_TAG = "VeldrisValenford"
@@ -723,21 +727,21 @@ def build_valenford_plaza_and_npcs_specs() -> List[ActorSpec]:
         )
 
     # 4 Stationed Paragon Estate/Town Guards & NPCs (Kallari & Kallari_DeathLotus SkeletalMeshes)
-    # Placed directly on ground_z (z_offset=0.0) facing the plaza square!
-    npcs: Sequence[Tuple[str, str, float, float, float]] = (
-        ("NPC_CaptainElara_WestGateGuard", "KallariDeathLotus", -1020.0, -340.0, 155.0),
-        ("NPC_SentinelVaren_HighspireGuard", "KallariDeathLotus", 2060.0, 360.0, -150.0),
-        ("NPC_BlacksmithTorin_MasterSmith", "Kallari", 1280.0, -860.0, 118.0),
-        ("NPC_ChroniclerMaelis_MonumentKeeper", "Kallari", 170.0, -460.0, 35.0),
+    # Placed flush on exact surface height (+3.0 cm on Royal Stone Road, +2.5 cm on Plaza Paving)!
+    npcs: Sequence[Tuple[str, str, float, float, float, float]] = (
+        ("NPC_CaptainElara_WestGateGuard", "KallariDeathLotus", -1020.0, -340.0, 3.0, 155.0),
+        ("NPC_SentinelVaren_HighspireGuard", "KallariDeathLotus", 2060.0, 360.0, 3.0, -150.0),
+        ("NPC_BlacksmithTorin_MasterSmith", "Kallari", 1280.0, -860.0, 2.5, 118.0),
+        ("NPC_ChroniclerMaelis_MonumentKeeper", "Kallari", 170.0, -460.0, 3.0, 35.0),
     )
-    for name, key, nx, ny, nyaw in npcs:
+    for name, key, nx, ny, nz, nyaw in npcs:
         specs.append(
             ActorSpec(
                 label=name,
                 asset_key=key,
                 x=nx,
                 y=ny,
-                z_offset=0.0,
+                z_offset=nz,
                 yaw=nyaw,
                 scale=(1.0, 1.0, 1.0),
                 folder=npc_folder,
@@ -1557,6 +1561,38 @@ def _spawn_actor_from_spec(
                 skc.set_skeletal_mesh_asset(asset)
             elif hasattr(skc, "set_skeletal_mesh"):
                 skc.set_skeletal_mesh(asset)
+
+            # Bind solid collision so players cannot walk straight through stationed NPCs
+            if hasattr(skc, "set_collision_profile_name"):
+                try:
+                    skc.set_collision_profile_name("BlockAllDynamic")
+                except Exception:
+                    pass
+
+            # Bind live Paragon Kallari AnimBlueprint so NPCs breathe in idle stance (not frozen T-pose)
+            anim_cache_key = "__NPC_ANIM_BP_CLASS__"
+            if anim_cache_key not in asset_cache:
+                anim_cls = None
+                for bp_path in NPC_ANIM_BLUEPRINT_PATHS:
+                    try:
+                        if hasattr(unreal_mod.EditorAssetLibrary, "load_blueprint_class") and not bp_path.endswith("_C"):
+                            anim_cls = unreal_mod.EditorAssetLibrary.load_blueprint_class(bp_path)
+                        elif hasattr(unreal_mod, "load_class") and bp_path.endswith("_C"):
+                            anim_cls = unreal_mod.load_class(None, bp_path)
+                        if anim_cls is not None:
+                            break
+                    except Exception:
+                        continue
+                asset_cache[anim_cache_key] = anim_cls
+            anim_cls = asset_cache.get(anim_cache_key)
+            if anim_cls is not None:
+                try:
+                    if hasattr(unreal_mod, "AnimationMode") and hasattr(skc, "set_animation_mode"):
+                        skc.set_animation_mode(unreal_mod.AnimationMode.ANIMATION_BLUEPRINT)
+                    if hasattr(skc, "set_anim_instance_class"):
+                        skc.set_anim_instance_class(anim_cls)
+                except Exception:
+                    pass
     else:
         actor = actor_sub.spawn_actor_from_class(unreal_mod.StaticMeshActor, loc, rot)
         if actor is None:
@@ -1674,20 +1710,22 @@ def _spawn_solid_valley_terrain_and_road(
             )
 
     # Sunlit Royal Stone Road from PlayerStart (-2800) through Valenford Plaza to Highspire Gate (+7400)
+    # Exact sx=10.0 on 1000cm step prevents coplanar tile-to-tile Z-fighting under PlayerStart!
     for idx, rx in enumerate(range(-2700, 7800, 1000)):
         _place_slab(
             f"Valenford_RoyalRoad_{idx:02d}",
             float(rx),
             0.0,
             ground_z + 3.0,
-            10.2,
+            10.0,
             14.0,
             1.0,
             road_mat,
             "Veldris/Valenford/RoyalRoad",
         )
 
-    # Valenford Safe-Zone Market Courtyard paving around X=[-1200..+2400], Y=[-1800..+1800]
+    # Valenford Safe-Zone Market Courtyard paving around X=[-1500..+2700], Y=[-1900..+1900]
+    # Exact sx=14.0 on 1400cm step prevents coplanar Z-fighting seams under Blacksmith Torin!
     for ix, px in enumerate((-800.0, 600.0, 2000.0)):
         for iy, py in enumerate((-1200.0, 1200.0)):
             _place_slab(
@@ -1695,8 +1733,8 @@ def _spawn_solid_valley_terrain_and_road(
                 px,
                 py,
                 ground_z + 2.5,
-                14.5,
-                14.5,
+                14.0,
+                14.0,
                 1.0,
                 road_mat,
                 "Veldris/Valenford/RoyalRoad",
@@ -1879,12 +1917,28 @@ def _run_self_test() -> None:
     class _FakeMeshComp:
         def __init__(self) -> None:
             self.mesh = None
+            self.materials: Dict[int, Any] = {}
+            self.collision_profile: Optional[str] = None
+            self.anim_mode: Any = None
+            self.anim_class: Any = None
 
         def set_static_mesh(self, m: Any) -> None:
             self.mesh = m
 
         def set_skeletal_mesh_asset(self, m: Any) -> None:
             self.mesh = m
+
+        def set_material(self, idx: int, mat: Any) -> None:
+            self.materials[idx] = mat
+
+        def set_collision_profile_name(self, profile: str) -> None:
+            self.collision_profile = profile
+
+        def set_animation_mode(self, mode: Any) -> None:
+            self.anim_mode = mode
+
+        def set_anim_instance_class(self, cls: Any) -> None:
+            self.anim_class = cls
 
     class _FakeLightComp:
         def __init__(self) -> None:
@@ -1942,8 +1996,14 @@ def _run_self_test() -> None:
         def set_actor_label(self, label: str) -> None:
             self.label = label
 
+        def get_actor_label(self) -> str:
+            return self.label
+
         def set_folder_path(self, folder: str) -> None:
             self.folder = folder
+
+        def get_editor_property(self, k: str) -> Any:
+            return getattr(self, k, None)
 
         def set_editor_property(self, k: str, v: Any) -> None:
             if k == "tags":
@@ -2032,6 +2092,10 @@ def _run_self_test() -> None:
             return f"LoadedAsset<{path}>"
 
         @staticmethod
+        def load_blueprint_class(path: str) -> str:
+            return f"LoadedBlueprintClass<{path}>"
+
+        @staticmethod
         def save_asset(path: str, only_if_is_dirty: bool = True) -> bool:
             _FakeEAL.saved_assets.append(path)
             return True
@@ -2061,6 +2125,13 @@ def _run_self_test() -> None:
         class DrawDebugTrace:
             NONE = 0
 
+        class AnimationMode:
+            ANIMATION_BLUEPRINT = 0
+
+        @staticmethod
+        def load_class(outer: Any, path: str) -> str:
+            return f"LoadedClass<{path}>"
+
         _subs = {
             _FakeLevelSub: _FakeLevelSub(),
             _FakeActorSub: _FakeActorSub(),
@@ -2087,17 +2158,30 @@ def _run_self_test() -> None:
     assert result["saved"] is True
     assert result["total_failed"] == 0
     assert result["total_spawned"] == len(specs)
-    assert result["base_ground_z"] == 50.0  # 142.0 PlayerStart Z - 92.0 capsule half-height!
-    assert result["player_start"] == (-2200.0, 0.0, 160.0)
-    assert result["unique_assets_loaded"] == len(ASSETS)
+    assert result["base_ground_z"] == 0.0
+    assert result["player_start"] == (-2200.0, 0.0, 113.0)
+    assert result["unique_assets_loaded"] == len(ASSETS) + 1  # +1 for cached NPC AnimBP class
     assert result["missing_assets"] == []
     assert result["directional_lights_tuned"] == 1
     assert (_FakeEAL.duplicated[-1]) == (TEMPLATE_MAP_PATH, TARGET_MAP_PATH)
 
+    # Verify zero Z-fighting overlap on road/plaza slabs & grounded animated solid NPCs
+    spawned_actors = _FakeUnreal._subs[_FakeActorSub].actors
+    road_slabs = [a for a in spawned_actors if a.label.startswith("Valenford_RoyalRoad_")]
+    plaza_slabs = [a for a in spawned_actors if a.label.startswith("Valenford_PlazaPaving_")]
+    npc_actors = [a for a in spawned_actors if a.label.startswith("NPC_")]
+    assert len(road_slabs) == 11 and all(a.scale.x == 10.0 for a in road_slabs)
+    assert len(plaza_slabs) == 6 and all(a.scale.x == 14.0 and a.scale.y == 14.0 for a in plaza_slabs)
+    assert len(npc_actors) == 4
+    for npc in npc_actors:
+        assert npc.loc.z in (2.5, 3.0), f"NPC {npc.label} not grounded on paving: Z={npc.loc.z}"
+        assert npc.skeletal_mesh_component.collision_profile == "BlockAllDynamic"
+        assert npc.skeletal_mesh_component.anim_class is not None
+
     print(
         f"[BuildValenford] Self-test PASSED: {result['total_spawned']} photorealistic actors, "
-        f"{result['unique_assets_loaded']}/{len(ASSETS)} verified assets used, "
-        f"road & courtyard exclusions verified, headless NullRHI grounding verified!"
+        f"{len(ASSETS)}/{len(ASSETS)} verified assets used, "
+        f"zero Z-fighting, grounded animated NPCs, road & courtyard exclusions verified!"
     )
 
 

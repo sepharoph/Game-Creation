@@ -406,15 +406,34 @@ impl PlayerSkinLocker {
         newly_unlocked
     }
 
-    /// Evaluates peak ELO across both 5v5 Lane Battle and 6v6 Medieval Skirmish from `ratings`.
+    /// Evaluates `peak_elo` for `game` requiring at least `games_played >= 1` so brand-new
+    /// 0-game profiles at the default `5000` starting ELO cannot claim free skins without playing.
+    pub fn evaluate_elo_unlocks_with_games(
+        &mut self,
+        game: TavernGameKind,
+        peak_elo: i32,
+        games_played: u32,
+    ) -> Vec<RatingSkinDef> {
+        if games_played == 0 {
+            return Vec::new();
+        }
+        self.evaluate_elo_unlocks(game, peak_elo)
+    }
+
+    /// Evaluates peak ELO across both 5v5 Lane Battle and 6v6 Medieval Skirmish from `ratings`
+    /// (requires at least 1 completed match in a mode before unlocking that mode's ELO skins).
     pub fn evaluate_from_ratings(&mut self, ratings: &PlayerTavernRatings) -> Vec<RatingSkinDef> {
-        let mut unlocked = self.evaluate_elo_unlocks(
+        let lane = ratings.rating(TavernGameKind::LaneBattle5v5);
+        let skirmish = ratings.rating(TavernGameKind::MedievalSkirmish6v6);
+        let mut unlocked = self.evaluate_elo_unlocks_with_games(
             TavernGameKind::LaneBattle5v5,
-            ratings.rating(TavernGameKind::LaneBattle5v5).peak_elo,
+            lane.peak_elo,
+            lane.games_played,
         );
-        unlocked.extend(self.evaluate_elo_unlocks(
+        unlocked.extend(self.evaluate_elo_unlocks_with_games(
             TavernGameKind::MedievalSkirmish6v6,
-            ratings.rating(TavernGameKind::MedievalSkirmish6v6).peak_elo,
+            skirmish.peak_elo,
+            skirmish.games_played,
         ));
         unlocked
     }

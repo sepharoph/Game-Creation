@@ -294,6 +294,13 @@ pub fn dequantize_vec3_cm_i32(cm: [i32; 3]) -> [f32; 3] {
     ]
 }
 
+/// Validate that a 3D world position has finite components within the wire protocol's
+/// representable centimeter bounds (`±21,474,836.47 m`, identical to `CompactBinary`).
+#[inline]
+pub fn validate_position_bounds(pos: [f32; 3]) -> Result<(), ProtoError> {
+    quantize_vec3_cm_i32(pos).map(|_| ())
+}
+
 /// Quantize a relative meter offset to `i16` centimeters (`±327.67 m` range).
 #[inline]
 pub fn quantize_delta_cm_i16(axis: &'static str, delta_meters: f32) -> Result<i16, ProtoError> {

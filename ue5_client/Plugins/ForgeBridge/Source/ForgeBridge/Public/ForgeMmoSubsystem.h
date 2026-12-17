@@ -303,6 +303,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|MMO|Messages")
 	bool SendMoveInputFromUnreal(const FVector& UnrealLocationCm, float UnrealYawDegrees);
 
+	/** Convenience helper converting Unreal cm (Z-up) and degrees to Rust meters (Y-up) and radians with explicit sprint flag. */
+	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|MMO|Messages")
+	bool SendMoveInputFromUnrealWithSprint(const FVector& UnrealLocationCm, float UnrealYawDegrees, bool bIsSprinting);
+
 	/** Send a binary Jump packet (`0x02`) in Rust meters (falls back to MoveInput in JsonNdjson mode). */
 	UFUNCTION(BlueprintCallable, Category = "ForgeBridge|MMO|Messages")
 	bool SendJump(const FVector& RustPositionMeters, float YawRadians);
@@ -403,7 +407,7 @@ private:
 	uint32 MoveSequenceCounter = 0;
 	uint32 PingNonceCounter = 0;
 	uint64 LastTimestampMs = 0;
-	FVector LastSentRustPositionMeters = FVector(0.0, 0.9, 8.0);
+	FVector LastSentRustPositionMeters = FVector::ZeroVector;
 	float LastSentYawRadians = 0.0f;
 
 	int64 TotalBytesSent = 0;

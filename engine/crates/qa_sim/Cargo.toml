@@ -1,0 +1,24 @@
+[package]
+name = "qa_sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+world_schema = { path = "../world_schema" }
+sim_kernel = { path = "../sim_kernel" }
+net_proto = { path = "../net_proto" }
+world_store = { path = "../world_store" }
+net_mmo = { path = "../net_mmo" }
+housing_sim = { path = "../housing_sim" }
+siege_sim = { path = "../siege_sim" }
+tavern_games = { path = "../tavern_games" }
+crafting_sim = { path = "../crafting_sim" }
+gear_raid_sim = { path = "../gear_raid_sim" }
+classes_olympiad = { path = "../classes_olympiad" }
+quest_sim = { path = "../quest_sim" }
+audio_engine = { path = "../audio_engine" }
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

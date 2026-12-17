@@ -60,6 +60,7 @@ AForgePlayerCharacter::AForgePlayerCharacter()
 	CameraBoom->SetUsingAbsoluteRotation(true);
 	CameraBoom->TargetArmLength = DefaultThirdPersonArmLength;
 	CameraBoom->SocketOffset = ThirdPersonSocketOffset;
+	CameraBoom->TargetOffset = ThirdPersonTargetOffset;
 	CameraBoom->bUsePawnControlRotation = false;
 	CameraBoom->bEnableCameraLag = true;
 	CameraBoom->CameraLagSpeed = 12.0f;
@@ -98,6 +99,7 @@ void AForgePlayerCharacter::BeginPlay()
 		CameraBoom->bUsePawnControlRotation = false;
 		CameraBoom->TargetArmLength = bIsFirstPerson ? 0.0f : DesiredArmLength;
 		CameraBoom->SocketOffset = bIsFirstPerson ? FirstPersonSocketOffset : ThirdPersonSocketOffset;
+		CameraBoom->TargetOffset = bIsFirstPerson ? FirstPersonTargetOffset : ThirdPersonTargetOffset;
 	}
 
 	if (FollowCamera)
@@ -197,8 +199,11 @@ void AForgePlayerCharacter::TryAssignFallbackSkeletalMesh()
 
 		if (USkeletalMesh* LoadedMesh = LoadObject<USkeletalMesh>(nullptr, *CandidatePath.ToString()))
 		{
+			const float GroundedMeshZ = GetCapsuleComponent()
+				? -GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight()
+				: -96.0f;
 			MeshComp->SetSkeletalMeshAsset(LoadedMesh);
-			MeshComp->SetRelativeLocation(FVector(0.0f, 0.0f, -88.0f));
+			MeshComp->SetRelativeLocation(FVector(0.0f, 0.0f, GroundedMeshZ));
 			MeshComp->SetRelativeRotation(FRotator(0.0f, -90.0f, 0.0f));
 
 			if (LongPackageName.StartsWith(TEXT("/Game/ParagonKallari/")))
@@ -239,8 +244,11 @@ void AForgePlayerCharacter::Tick(float DeltaTime)
 		const float TargetLen = bIsFirstPerson ? 0.0f : DesiredArmLength;
 		CameraBoom->TargetArmLength = FMath::FInterpTo(CameraBoom->TargetArmLength, TargetLen, DeltaTime, ZoomInterpSpeed);
 
-		const FVector TargetOffset = bIsFirstPerson ? FirstPersonSocketOffset : ThirdPersonSocketOffset;
-		CameraBoom->SocketOffset = FMath::VInterpTo(CameraBoom->SocketOffset, TargetOffset, DeltaTime, ZoomInterpSpeed);
+		const FVector DesiredSocketOffset = bIsFirstPerson ? FirstPersonSocketOffset : ThirdPersonSocketOffset;
+		CameraBoom->SocketOffset = FMath::VInterpTo(CameraBoom->SocketOffset, DesiredSocketOffset, DeltaTime, ZoomInterpSpeed);
+
+		const FVector DesiredTargetOffset = bIsFirstPerson ? FirstPersonTargetOffset : ThirdPersonTargetOffset;
+		CameraBoom->TargetOffset = FMath::VInterpTo(CameraBoom->TargetOffset, DesiredTargetOffset, DeltaTime, ZoomInterpSpeed);
 	}
 
 	// Throttled authoritative movement sync to the Rust MMO server.
@@ -381,6 +389,11 @@ void AForgePlayerCharacter::HandleStrafe(const FInputActionValue& Value)
 
 void AForgePlayerCharacter::HandleJumpPressed()
 {
+	if (bHudModalBlocking)
+	{
+		return;
+	}
+
 	const bool bCouldJump = CanJump();
 	Jump();
 
@@ -390,7 +403,15 @@ void AForgePlayerCharacter::HandleJumpPressed()
 		{
 			if (Mmo->IsConnected() && Mmo->HasJoined())
 			{
-				Mmo->SendJumpFromUnreal(GetActorLocation(), static_cast<float>(GetActorRotation().Yaw));
+				const FVector JumpLoc = GetActorLocation();
+				const float JumpYaw = static_cast<float>(GetActorRotation().Yaw);
+				Mmo->SendJumpFromUnreal(JumpLoc, JumpYaw);
+
+				// Reset movement sync clock & anchor so same-frame Tick never sends a dt=0 SpeedHack MoveInput
+				TimeSinceLastMmoSync = 0.0f;
+				LastSyncedLocation = JumpLoc;
+				LastSyncedYaw = JumpYaw;
+				bHasSyncedMmoMovement = true;
 			}
 		}
 	}
@@ -487,6 +508,26 @@ void AForgePlayerCharacter::SyncCameraAndControllerRotation()
 	}
 }
 
+void AForgePlayerCharacter::SetHudModalBlocking(bool bBlocking)
+{
+	bHudModalBlocking = bBlocking;
+	if (bHudModalBlocking)
+	{
+		bIsMouseCameraDragging = false;
+		bLeftMouseHeld = false;
+		bRightMouseHeld = false;
+		bHasSavedCursorPosition = false;
+		bAutoRunEnabled = false;
+		MouseDragAccumulatedDelta = 0.0f;
+		MouseHoldDuration = 0.0f;
+
+		if (APlayerController* PC = Cast<APlayerController>(Controller))
+		{
+			PC->bShowMouseCursor = true;
+		}
+	}
+}
+
 void AForgePlayerCharacter::UpdateWowControls(float DeltaTime)
 {
 	APlayerController* PC = Cast<APlayerController>(Controller);
@@ -498,13 +539,47 @@ void AForgePlayerCharacter::UpdateWowControls(float DeltaTime)
 	// Clear single-frame drag-release latch from the previous tick.
 	bWasDraggingWhenReleasedThisFrame = false;
 
+	if (bHudModalBlocking)
+	{
+		bIsMouseCameraDragging = false;
+		bLeftMouseHeld = false;
+		bRightMouseHeld = false;
+		bHasSavedCursorPosition = false;
+		bSuppressMouseDragUntilRelease =
+			PC->IsInputKeyDown(EKeys::LeftMouseButton) || PC->IsInputKeyDown(EKeys::RightMouseButton);
+		if (!PC->bShowMouseCursor)
+		{
+			PC->bShowMouseCursor = true;
+		}
+		EnhancedLookDeltaX = 0.0f;
+		EnhancedLookDeltaY = 0.0f;
+		bHasEnhancedLookThisFrame = false;
+		SyncCameraAndControllerRotation();
+		return;
+	}
+
 	const bool bWasLeftMouseHeld = bLeftMouseHeld;
 	const bool bWasRightMouseHeld = bRightMouseHeld;
 	const bool bWasAnyMouseHeld = bWasLeftMouseHeld || bWasRightMouseHeld;
 	const bool bWasDragging = bIsMouseCameraDragging;
 
-	bLeftMouseHeld = PC->IsInputKeyDown(EKeys::LeftMouseButton);
-	bRightMouseHeld = PC->IsInputKeyDown(EKeys::RightMouseButton);
+	const bool bRawLeftDown = PC->IsInputKeyDown(EKeys::LeftMouseButton);
+	const bool bRawRightDown = PC->IsInputKeyDown(EKeys::RightMouseButton);
+	const bool bRawAnyDown = bRawLeftDown || bRawRightDown;
+
+	if (!bRawAnyDown)
+	{
+		bSuppressMouseDragUntilRelease = false;
+	}
+	else if (!bWasAnyMouseHeld && bHudPointerHovering && bRawLeftDown && !bRawRightDown)
+	{
+		// Pointer pressed over an interactive HUD element (skill bar, NPC badge, button):
+		// suppress camera drag and keep cursor visible so HUD click fires cleanly.
+		bSuppressMouseDragUntilRelease = true;
+	}
+
+	bLeftMouseHeld = bRawLeftDown && !bSuppressMouseDragUntilRelease;
+	bRightMouseHeld = bRawRightDown && !bSuppressMouseDragUntilRelease;
 	const bool bAnyMouseHeld = bLeftMouseHeld || bRightMouseHeld;
 
 	constexpr float MouseDragThreshold = 1.5f;
@@ -881,5 +956,5 @@ bool AForgePlayerCharacter::SyncMovementToMmoServer(bool bForceSend)
 	LastSyncedLocation = CurrentLoc;
 	LastSyncedYaw = CurrentYaw;
 	bHasSyncedMmoMovement = true;
-	return Mmo->SendMoveInputFromUnreal(CurrentLoc, CurrentYaw);
+	return Mmo->SendMoveInputFromUnrealWithSprint(CurrentLoc, CurrentYaw, IsSprinting());
 }

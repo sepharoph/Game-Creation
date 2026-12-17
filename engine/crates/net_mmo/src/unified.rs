@@ -23,11 +23,15 @@
 //!   - `crafting_sim` + `tavern_games` (`Cardsmith` crafting directly into `CardCollection`),
 //!   - `classes_olympiad` (9-race / 50-class transfers & Top 10% `SovereignChatChannel`).
 
-use crate::{ZONE_BORDER_X, ZONE_REDRIDGE_MINE, ZONE_VALENFORD_TOWN};
+use crate::{
+    proto_pvp_from_schema, proto_uniform_from_schema, SKILL_GCD_MS, ZONE_BORDER_X,
+    ZONE_REDRIDGE_MINE, ZONE_VALENFORD_TOWN,
+};
 use classes_olympiad::{
     CharacterProgression, ClassError, ClassId, ClassSpec, Race, RealmStandingEntry, RoleNarrowing,
     SovereignBroadcast, SovereignChatChannel, SovereignChatError,
 };
+use core_ecs::{EntityId, SpatialPosition};
 use crafting_sim::{
     craft_card, CardCraftOutcome, CardsmithError, CharacterProfessions, CraftingInventory,
     EquippedLoadout, PlayableRace, ProfessionKind,
@@ -37,24 +41,25 @@ use net_proto::{
     decode_client_cmd, filter_entity_for_viewer, AuthoritativeEntitySnapshot,
     CanonicalClientCommand, CanonicalServerEvent, MoveSample, MovementConfig, MovementRejection,
     MovementValidator, NegotiatedSession, PackedEntityState, ProfessionUniform as ProtoUniform,
-    PvpFlagState as ProtoPvpFlag, SessionAuthValidator, SessionError, TokenBucketRateLimiter,
-    ViewerPermissions, WireCodec,
+    PvpFlagState as ProtoPvpFlag, SessionAuthValidator, SessionError,
+    StarterSkill as ProtoStarterSkill, TokenBucketRateLimiter, ViewerPermissions, WireCodec,
 };
 use quest_sim::{
     veldris_living_town_quests, BranchingError, LivingTownQuest, PlaystyleRole, QuestError,
     QuestLog, QuestResolutionStyle, RoleBranchDecision, RoleBranchingState, StageAdvanceOutcome,
     TownLivingState,
 };
-use sim_kernel::SimWorld;
-use std::collections::HashMap;
+use sim_kernel::{CharacterSheet, SimWorld};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use tavern_games::CardCollection;
 use thiserror::Error;
-use world_schema::{BaseArchetype, ZoneKind, ZoneVolume};
+use world_schema::{BaseArchetype, StarterSkill, ZoneKind, ZoneVolume};
 use world_store::{
-    BorderHysteresisDecision, DomainError, FrozenPlayerSnapshot, GuardTier, HandoffCoordinator,
-    HandoffError, HandoffRecoverySummary, HandoffState, PersistMutation, PlayerStatsSnapshot,
-    PublicGuardView, RealmDomainConfig, RealmDomainHub, WalError, WriteAheadStore, ZoneId,
+    compute_patron_castle_tax, BorderHysteresisDecision, DomainError, FrozenPlayerSnapshot,
+    GuardTier, HandoffCoordinator, HandoffError, HandoffRecoverySummary, HandoffState,
+    PersistMutation, PlayerStatsSnapshot, PublicGuardView, RealmDomainConfig, RealmDomainHub,
+    WalError, WriteAheadStore, ZoneId,
 };
 
 /// Errors produced by [`UnifiedRealmServer`] across ingress, zone authority, domain actors, and living-world modules.
@@ -154,6 +159,18 @@ fn guard_tier_level(tier: GuardTier) -> u8 {
     }
 }
 
+#[inline]
+fn clamp_wire_text(mut text: String) -> String {
+    if text.len() > 256 {
+        let mut end = 256;
+        while !text.is_char_boundary(end) && end > 0 {
+            end -= 1;
+        }
+        text.truncate(end);
+    }
+    text
+}
+
 /// End-to-end authoritative Veldris realm server uniting ingress security, single canonical
 /// JSON/Binary wire framing, in-zone movement anti-cheat & crash-safe handoffs, 4 independent
 /// WAL-backed domain actors, living-town quests, Cardsmith -> CardCollection crafting,
@@ -167,6 +184,11 @@ pub struct UnifiedRealmServer {
     auth: SessionAuthValidator,
     config: UnifiedServerConfig,
     sim: SimWorld,
+    sim_entities: HashMap<u64, EntityId>,
+    sim_to_wire_entity: HashMap<EntityId, u64>,
+    last_skill_cast_ms: HashMap<u64, u64>,
+    wire_auction_listings: HashMap<u64, (String, u32, u32)>,
+    default_auction_castle: String,
     movement_validator: MovementValidator,
     connections: HashMap<u64, ClientConnection>,
     account_to_player: HashMap<u64, (String, u64)>,
@@ -177,6 +199,9 @@ pub struct UnifiedRealmServer {
     sovereign_chat: SovereignChatChannel,
     next_connection_id: u64,
     next_entity_id: u64,
+    next_handoff_seq: u64,
+    next_auction_listing_num: u64,
+    next_economy_op_seq: u64,
     zone_commands_processed: u64,
 }
 
@@ -220,6 +245,11 @@ impl UnifiedRealmServer {
             auth,
             config,
             sim,
+            sim_entities: HashMap::new(),
+            sim_to_wire_entity: HashMap::new(),
+            last_skill_cast_ms: HashMap::new(),
+            wire_auction_listings: HashMap::new(),
+            default_auction_castle: "highspire_citadel".to_string(),
             movement_validator,
             connections: HashMap::new(),
             account_to_player: HashMap::new(),
@@ -230,6 +260,9 @@ impl UnifiedRealmServer {
             sovereign_chat: SovereignChatChannel::default(),
             next_connection_id: 1,
             next_entity_id: 1_000,
+            next_handoff_seq: 0,
+            next_auction_listing_num: 1,
+            next_economy_op_seq: 1,
             zone_commands_processed: 0,
         })
     }
@@ -328,11 +361,13 @@ impl UnifiedRealmServer {
         let entity_id = self.next_entity_id;
         self.next_entity_id += 1;
 
-        self.sim.spawn_player(
+        let sim_entity = self.sim.spawn_player(
             player_id.clone(),
             archetype,
             Vec3::new(spawn_pos[0], spawn_pos[1], spawn_pos[2]),
         );
+        self.sim_entities.insert(entity_id, sim_entity);
+        self.sim_to_wire_entity.insert(sim_entity, entity_id);
         self.movement_validator
             .register_player(entity_id, spawn_pos, now_ms);
 
@@ -377,6 +412,11 @@ impl UnifiedRealmServer {
         Ok(entity_id)
     }
 
+    /// Look up the real `SimWorld` [`EntityId`] backing wire `entity_id`.
+    pub fn sim_entity_for_wire_id(&self, wire_entity_id: u64) -> Option<EntityId> {
+        self.sim_entities.get(&wire_entity_id).copied()
+    }
+
     /// Access a player's living-world profile.
     pub fn player_profile(&self, player_id: &str) -> Option<&PlayerRealmProfile> {
         self.player_profiles.get(player_id)
@@ -405,8 +445,17 @@ impl UnifiedRealmServer {
         let guard_key = guard_key.into();
 
         self.domains
-            .register_estate(estate_key.clone(), owner_id)
+            .register_estate(estate_key.clone(), owner_id.clone())
             .await?;
+        if let Some(owner_profile) = self.player_profiles.get(&owner_id) {
+            self.domains
+                .set_estate_viewer_access(
+                    estate_key.clone(),
+                    Some(owner_profile.entity_id),
+                    BTreeSet::new(),
+                )
+                .await?;
+        }
         let public_view = self
             .domains
             .hire_estate_guard(estate_key.clone(), guard_key.clone(), tier)
@@ -442,13 +491,21 @@ impl UnifiedRealmServer {
     }
 
     /// Engage a specific estate guard in active combat on `conn_id`, revealing its true tier
-    /// both in `HousingEstatesActor` and in the connection's `ViewerPermissions`.
+    /// strictly for that viewer in both `HousingEstatesActor` (`trigger_guard_combat_for_viewer`)
+    /// and the connection's `ViewerPermissions`.
     pub async fn engage_estate_guard_in_combat(
         &mut self,
         conn_id: u64,
         estate_id_num: u64,
         guard_entity_id: u64,
     ) -> Result<PublicGuardView, UnifiedError> {
+        let viewer_id = self
+            .connections
+            .get(&conn_id)
+            .ok_or(UnifiedError::ConnectionNotFound(conn_id))?
+            .viewer_perms
+            .viewer_id;
+
         let (estate_key, guard_key) = self
             .estate_guards
             .get(&estate_id_num)
@@ -461,7 +518,7 @@ impl UnifiedRealmServer {
 
         let revealed = self
             .domains
-            .reveal_guard_in_combat(estate_key, guard_key)
+            .trigger_guard_combat_for_viewer(estate_key, guard_key, viewer_id)
             .await?;
 
         let conn = self
@@ -565,7 +622,8 @@ impl UnifiedRealmServer {
                     timestamp_ms,
                     is_sprinting,
                     false,
-                )?
+                )
+                .await?
             }
             CanonicalClientCommand::Jump {
                 timestamp_ms,
@@ -581,19 +639,34 @@ impl UnifiedRealmServer {
                     timestamp_ms,
                     false,
                     true,
-                )?
+                )
+                .await?
             }
             CanonicalClientCommand::InspectEstateGuards { estate_id } => {
-                let guards = self
-                    .estate_guards
-                    .get(&estate_id)
-                    .map(|entries| {
-                        entries
-                            .iter()
-                            .map(|entry| filter_entity_for_viewer(&entry.snapshot, &viewer_perms))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let entries = self.estate_guards.get(&estate_id).cloned().unwrap_or_default();
+                let mut guards = Vec::with_capacity(entries.len());
+                for entry in entries {
+                    let domain_view = self
+                        .domains
+                        .guard_snapshot_for_viewer(
+                            entry.estate_key.clone(),
+                            entry.guard_key.clone(),
+                            viewer_perms.viewer_id,
+                        )
+                        .await?;
+                    let mut effective_perms = viewer_perms.clone();
+                    if domain_view.revealed_tier.is_some() {
+                        effective_perms
+                            .active_combat_entities
+                            .insert(entry.snapshot.entity_id);
+                    } else {
+                        effective_perms
+                            .active_combat_entities
+                            .remove(&entry.snapshot.entity_id);
+                        effective_perms.owned_or_co_owned_estates.remove(&estate_id);
+                    }
+                    guards.push(filter_entity_for_viewer(&entry.snapshot, &effective_perms));
+                }
                 CanonicalServerEvent::EstateGuardView { estate_id, guards }
             }
             CanonicalClientCommand::Ping {
@@ -607,40 +680,37 @@ impl UnifiedRealmServer {
             CanonicalClientCommand::CastSkill {
                 skill,
                 target_entity,
-                ..
-            } => CanonicalServerEvent::CombatEvent {
-                attacker_id: entity_id.unwrap_or(0),
-                target_id: target_entity.unwrap_or(0),
-                skill,
-                damage: 25.0,
-                target_hp_byte: 200,
-                lethal_kill: false,
-                attacker_pvp: ProtoPvpFlag::Flagged,
-            },
+                aim_yaw,
+            } => {
+                self.handle_wire_cast_skill(entity_id, skill, target_entity, aim_yaw, now_ms)?
+            }
             CanonicalClientCommand::ListAuction {
                 item_id,
                 quantity,
                 buyout_copper,
                 ..
-            } => CanonicalServerEvent::AuctionReceipt {
-                listing_id: u64::from(item_id),
-                item_id,
-                quantity,
-                total_copper: buyout_copper,
-                accepted: true,
-                note: "routed_to_economy_actor".to_string(),
-            },
+            } => {
+                self.handle_wire_list_auction(
+                    conn_id,
+                    player_id.as_deref(),
+                    item_id,
+                    quantity,
+                    buyout_copper,
+                )
+                .await?
+            }
             CanonicalClientCommand::BuyAuction {
                 listing_id,
                 max_copper,
-            } => CanonicalServerEvent::AuctionReceipt {
-                listing_id,
-                item_id: 0,
-                quantity: 1,
-                total_copper: max_copper,
-                accepted: true,
-                note: "routed_to_economy_actor".to_string(),
-            },
+            } => {
+                self.handle_wire_buy_auction(
+                    conn_id,
+                    player_id.as_deref(),
+                    listing_id,
+                    max_copper,
+                )
+                .await?
+            }
             CanonicalClientCommand::Handshake { .. } => {
                 return Err(UnifiedError::Session(
                     SessionError::HandshakeAlreadyCompleted,
@@ -658,8 +728,303 @@ impl UnifiedRealmServer {
         Ok((event, encoded))
     }
 
+    fn handle_wire_cast_skill(
+        &mut self,
+        attacker_wire_id: Option<u64>,
+        skill: ProtoStarterSkill,
+        target_entity: Option<u64>,
+        aim_yaw: f32,
+        now_ms: u64,
+    ) -> Result<CanonicalServerEvent, UnifiedError> {
+        let attacker_wire_id = attacker_wire_id
+            .ok_or_else(|| UnifiedError::PlayerNotFound("<unmapped>".to_string()))?;
+        let Some(&sim_attacker) = self.sim_entities.get(&attacker_wire_id) else {
+            return Ok(CanonicalServerEvent::ErrorNotice {
+                code: 404,
+                message: format!("attacker entity {attacker_wire_id} not found"),
+            });
+        };
+
+        // Strictly reject self-targeting!
+        if target_entity == Some(attacker_wire_id) {
+            return Ok(CanonicalServerEvent::ErrorNotice {
+                code: 400,
+                message: "cannot target self with combat skill".to_string(),
+            });
+        }
+
+        // Enforce authoritative 1.2s server-side global cooldown (SKILL_GCD_MS).
+        if let Some(&last_cast_ms) = self.last_skill_cast_ms.get(&attacker_wire_id) {
+            let elapsed = now_ms.saturating_sub(last_cast_ms);
+            if elapsed < SKILL_GCD_MS {
+                return Ok(CanonicalServerEvent::ErrorNotice {
+                    code: 429,
+                    message: format!(
+                        "skill on global cooldown ({}ms remaining)",
+                        SKILL_GCD_MS - elapsed
+                    ),
+                });
+            }
+        }
+
+        if aim_yaw.is_finite() {
+            if let Some(sp) = self.sim.ecs.get_mut::<SpatialPosition>(sim_attacker) {
+                sp.yaw = aim_yaw;
+            }
+        }
+
+        let sim_target = match target_entity {
+            Some(target_wire_id) => match self.sim_entities.get(&target_wire_id).copied() {
+                Some(e) => e,
+                None => {
+                    return Ok(CanonicalServerEvent::ErrorNotice {
+                        code: 404,
+                        message: format!("target entity {target_wire_id} not found"),
+                    });
+                }
+            },
+            None => {
+                let Some(a_pos) = self
+                    .sim
+                    .ecs
+                    .get::<SpatialPosition>(sim_attacker)
+                    .map(|sp| sp.pos)
+                else {
+                    return Ok(CanonicalServerEvent::ErrorNotice {
+                        code: 404,
+                        message: "attacker spatial state missing".to_string(),
+                    });
+                };
+                let mut best: Option<(EntityId, f32)> = None;
+                for (e, _) in self.sim.ecs.iter_component::<CharacterSheet>() {
+                    if e == sim_attacker {
+                        continue;
+                    }
+                    if let Some(sp) = self.sim.ecs.get::<SpatialPosition>(e) {
+                        let d_sq = a_pos.distance_squared(sp.pos);
+                        if best.map(|(_, bd)| d_sq < bd).unwrap_or(true) {
+                            best = Some((e, d_sq));
+                        }
+                    }
+                }
+                match best {
+                    Some((e, _)) => e,
+                    None => {
+                        return Ok(CanonicalServerEvent::ErrorNotice {
+                            code: 404,
+                            message: "no other players in world to target".to_string(),
+                        });
+                    }
+                }
+            }
+        };
+
+        if sim_target == sim_attacker {
+            return Ok(CanonicalServerEvent::ErrorNotice {
+                code: 400,
+                message: "cannot target self with combat skill".to_string(),
+            });
+        }
+
+        let schema_skill = match skill {
+            ProtoStarterSkill::FighterStrike => StarterSkill::FighterStrike,
+            ProtoStarterSkill::MageBolt => StarterSkill::MageBolt,
+        };
+
+        match self
+            .sim
+            .cast_starter_skill(sim_attacker, sim_target, schema_skill, false)
+        {
+            Ok(outcome) => {
+                self.last_skill_cast_ms.insert(attacker_wire_id, now_ms);
+                let max_hp = self
+                    .sim
+                    .ecs
+                    .get::<CharacterSheet>(outcome.target)
+                    .map(|s| s.stats.derive(s.level).max_hp.max(1.0))
+                    .unwrap_or(100.0);
+                let target_hp_byte = PackedEntityState::hp_byte_from_fraction(
+                    (outcome.target_hp_remaining / max_hp).clamp(0.0, 1.0),
+                );
+                let target_wire_id = self
+                    .sim_to_wire_entity
+                    .get(&outcome.target)
+                    .copied()
+                    .unwrap_or(outcome.target.id);
+                Ok(CanonicalServerEvent::CombatEvent {
+                    attacker_id: attacker_wire_id,
+                    target_id: target_wire_id,
+                    skill,
+                    damage: outcome.damage,
+                    target_hp_byte,
+                    lethal_kill: outcome.lethal_kill,
+                    attacker_pvp: proto_pvp_from_schema(outcome.attacker_pvp_state),
+                })
+            }
+            Err(sim_err) => Ok(CanonicalServerEvent::ErrorNotice {
+                code: 403,
+                message: clamp_wire_text(sim_err.to_string()),
+            }),
+        }
+    }
+
+    async fn handle_wire_list_auction(
+        &mut self,
+        conn_id: u64,
+        player_id: Option<&str>,
+        item_id: u32,
+        quantity: u32,
+        buyout_copper: u64,
+    ) -> Result<CanonicalServerEvent, UnifiedError> {
+        let seller_id = player_id
+            .ok_or_else(|| UnifiedError::PlayerNotFound("<unmapped>".to_string()))?;
+        if quantity == 0 || buyout_copper == 0 {
+            return Ok(CanonicalServerEvent::AuctionReceipt {
+                listing_id: 0,
+                item_id,
+                quantity,
+                total_copper: buyout_copper,
+                accepted: false,
+                note: "quantity and buyout_copper must be > 0".to_string(),
+            });
+        }
+
+        let listing_num = self.next_auction_listing_num;
+        self.next_auction_listing_num = self.next_auction_listing_num.saturating_add(1);
+        let op_seq = self.next_economy_op_seq;
+        self.next_economy_op_seq = self.next_economy_op_seq.saturating_add(1);
+
+        let listing_key = format!("auc_{listing_num}");
+        let item_key = format!("item_{item_id}");
+        let op_id = format!("wire_list_{conn_id}_{op_seq}");
+        let castle_id = self.default_auction_castle.clone();
+
+        match self
+            .domains
+            .list_item(
+                seller_id,
+                op_id,
+                listing_key.clone(),
+                item_key,
+                buyout_copper,
+                castle_id,
+            )
+            .await
+        {
+            Ok(receipt) => {
+                self.wire_auction_listings
+                    .insert(listing_num, (listing_key, item_id, quantity));
+                Ok(CanonicalServerEvent::AuctionReceipt {
+                    listing_id: listing_num,
+                    item_id,
+                    quantity,
+                    total_copper: receipt.price_gold,
+                    accepted: true,
+                    note: clamp_wire_text(format!(
+                        "listed:{}:wal_seq={}",
+                        receipt.listing_id, receipt.wal_seq
+                    )),
+                })
+            }
+            Err(err) => Ok(CanonicalServerEvent::AuctionReceipt {
+                listing_id: 0,
+                item_id,
+                quantity,
+                total_copper: buyout_copper,
+                accepted: false,
+                note: clamp_wire_text(err.to_string()),
+            }),
+        }
+    }
+
+    async fn handle_wire_buy_auction(
+        &mut self,
+        conn_id: u64,
+        player_id: Option<&str>,
+        listing_id: u64,
+        max_copper: u64,
+    ) -> Result<CanonicalServerEvent, UnifiedError> {
+        let buyer_id = player_id
+            .ok_or_else(|| UnifiedError::PlayerNotFound("<unmapped>".to_string()))?;
+        let (listing_key, item_id, quantity) = self
+            .wire_auction_listings
+            .get(&listing_id)
+            .cloned()
+            .unwrap_or_else(|| (format!("auc_{listing_id}"), 0, 1));
+
+        // Check active listing & patron-taxed total against buyer's `max_copper` cap before settling.
+        let Some(listing) = self.domains.query_listing(&listing_key).await? else {
+            return Ok(CanonicalServerEvent::AuctionReceipt {
+                listing_id,
+                item_id,
+                quantity,
+                total_copper: 0,
+                accepted: false,
+                note: clamp_wire_text(format!("auction listing '{listing_key}' not found")),
+            });
+        };
+        if !listing.active {
+            return Ok(CanonicalServerEvent::AuctionReceipt {
+                listing_id,
+                item_id,
+                quantity,
+                total_copper: listing.price_gold,
+                accepted: false,
+                note: format!("auction listing '{listing_key}' is already closed"),
+            });
+        }
+        let tax_rate = self
+            .domains
+            .query_castle_beneficiary(&listing.castle_id)
+            .await?
+            .map_or(0, |c| c.tax_rate_percent);
+        let (_, total_patron_paid) = compute_patron_castle_tax(listing.price_gold, tax_rate);
+        if total_patron_paid > max_copper {
+            return Ok(CanonicalServerEvent::AuctionReceipt {
+                listing_id,
+                item_id,
+                quantity,
+                total_copper: total_patron_paid,
+                accepted: false,
+                note: format!(
+                    "total price {total_patron_paid} exceeds max_copper {max_copper}"
+                ),
+            });
+        }
+
+        let op_seq = self.next_economy_op_seq;
+        self.next_economy_op_seq = self.next_economy_op_seq.saturating_add(1);
+        let op_id = format!("wire_buy_{conn_id}_{op_seq}");
+
+        match self
+            .domains
+            .settle_auction(buyer_id, op_id, listing_key)
+            .await
+        {
+            Ok(receipt) => Ok(CanonicalServerEvent::AuctionReceipt {
+                listing_id,
+                item_id,
+                quantity,
+                total_copper: receipt.total_patron_paid,
+                accepted: true,
+                note: clamp_wire_text(format!(
+                    "settled:{}:tax={}:wal_seq={}",
+                    receipt.listing_id, receipt.castle_tax_gold, receipt.wal_seq
+                )),
+            }),
+            Err(err) => Ok(CanonicalServerEvent::AuctionReceipt {
+                listing_id,
+                item_id,
+                quantity,
+                total_copper: total_patron_paid,
+                accepted: false,
+                note: clamp_wire_text(err.to_string()),
+            }),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn handle_zone_move(
+    async fn handle_zone_move(
         &mut self,
         player_id: Option<&str>,
         entity_id: Option<u64>,
@@ -699,6 +1064,9 @@ impl UnifiedRealmServer {
         self.handoff.validate_zone_command(player_id, zone, epoch)?;
 
         // Run authoritative MovementValidator strictly INSIDE zone authority!
+        if !yaw.is_finite() {
+            return Err(UnifiedError::Movement(MovementRejection::NonFinitePosition));
+        }
         if let Err(rej) = self.movement_validator.validate_move(
             entity_id,
             MoveSample {
@@ -711,9 +1079,18 @@ impl UnifiedRealmServer {
             return Err(UnifiedError::Movement(rej));
         }
 
-        // Evaluate ±5 m border hysteresis between Zone 0 (Valenford) and Zone 1 (Redridge).
+        // Sync accepted authoritative position into SimWorld ECS entity.
+        if let Some(&sim_entity) = self.sim_entities.get(&entity_id) {
+            if let Some(sp) = self.sim.ecs.get_mut::<SpatialPosition>(sim_entity) {
+                sp.pos = Vec3::from_array(position);
+                sp.yaw = yaw;
+            }
+        }
+
+        // Evaluate ±5 m border hysteresis between Zone 0 (Valenford) and Zone 1 (Redridge)
+        // and initiate durable WAL-backed Freeze-then-Intent -> Commit handoff when triggered!
         let signed_border_dist = position[0] - ZONE_BORDER_X;
-        let _border_decision = self.handoff.evaluate_player_border(
+        let border_decision = self.handoff.evaluate_player_border(
             player_id,
             ZONE_VALENFORD_TOWN,
             ZONE_REDRIDGE_MINE,
@@ -721,36 +1098,118 @@ impl UnifiedRealmServer {
             timestamp_ms,
         )?;
 
-        // Record non-blocking Class A position checkpoint to WAL.
         let level = self
             .player_profiles
             .get(player_id)
             .map_or(1, |p| p.level);
+        let mut effective_zone = zone;
+        if let BorderHysteresisDecision::TriggerHandoff {
+            from_zone,
+            to_zone,
+        } = border_decision
+        {
+            self.next_handoff_seq = self.next_handoff_seq.saturating_add(1);
+            let transfer_id = format!("auto_handoff_{player_id}_{}", self.next_handoff_seq);
+            let frozen = FrozenPlayerSnapshot::new(
+                player_id.to_string(),
+                from_zone,
+                epoch,
+                position,
+                yaw,
+                level,
+                0,
+                0,
+                PlayerStatsSnapshot::default(),
+            );
+            match self
+                .handoff
+                .begin_transfer_intent(
+                    transfer_id.clone(),
+                    player_id,
+                    from_zone,
+                    to_zone,
+                    epoch,
+                    frozen,
+                    timestamp_ms,
+                    &self.wal,
+                )
+                .await
+            {
+                Ok(_) => match self
+                    .handoff
+                    .commit_transfer(&transfer_id, timestamp_ms, &self.wal)
+                    .await
+                {
+                    Ok(_) => {
+                        effective_zone = to_zone;
+                        self.movement_validator.grant_zone_handoff(
+                            entity_id,
+                            position,
+                            6.0,
+                            timestamp_ms.saturating_add(2_000),
+                        );
+                    }
+                    Err(commit_err) => {
+                        let _ = self
+                            .handoff
+                            .abort_transfer(
+                                &transfer_id,
+                                format!("commit_failed: {commit_err}"),
+                                &self.wal,
+                            )
+                            .await;
+                        return Err(UnifiedError::Handoff(commit_err));
+                    }
+                },
+                Err(HandoffError::DestinationStagingPoolFull { .. })
+                | Err(HandoffError::CooldownActive { .. }) => {
+                    // Backpressure/cooldown: player stays Active in origin zone without freezing.
+                }
+                Err(e) => return Err(UnifiedError::Handoff(e)),
+            }
+        }
+
+        // Record non-blocking Class A position checkpoint to WAL.
         let _ = self.wal.try_record(PersistMutation::PlayerProgress {
             player_id: player_id.to_string(),
             stats: PlayerStatsSnapshot::default(),
             karma: 0,
             level,
             gold: 0,
-            zone,
+            zone: effective_zone,
         });
+
+        let (pvp_flag, uniform, hp_byte) = self
+            .sim_entities
+            .get(&entity_id)
+            .and_then(|&sim_e| self.sim.ecs.get::<CharacterSheet>(sim_e))
+            .map(|sheet| {
+                let max_hp = sheet.stats.derive(sheet.level).max_hp.max(1.0);
+                let hp_frac = (sheet.hp / max_hp).clamp(0.0, 1.0);
+                (
+                    proto_pvp_from_schema(sheet.pvp_state),
+                    proto_uniform_from_schema(sheet.uniform),
+                    PackedEntityState::hp_byte_from_fraction(hp_frac),
+                )
+            })
+            .unwrap_or((ProtoPvpFlag::Neutral, ProtoUniform::CombatArmor, 255));
 
         Ok(CanonicalServerEvent::WorldDelta {
             tick: self.sim.tick_count,
             world_hour: self.sim.world_hour,
-            zone_id: zone,
+            zone_id: effective_zone,
             anchor_pos: position,
             entities: vec![net_proto::CompactEntityDelta {
                 entity_id,
                 position,
                 yaw,
                 state: PackedEntityState {
-                    pvp_flag: ProtoPvpFlag::Neutral,
-                    uniform: ProtoUniform::CombatArmor,
+                    pvp_flag,
+                    uniform,
                     is_jumping,
-                    hp_byte: 255,
+                    hp_byte,
                 },
-                zone_id: zone,
+                zone_id: effective_zone,
             }],
         })
     }
@@ -1421,9 +1880,11 @@ mod tests {
         assert_eq!(start_rating.elo, TAVERN_STARTING_ELO);
         assert!(start_rating.unlocked_skins.is_empty());
 
-        // Win Tavern matches up the 5000-start ladder until ELO >= 5500 unlocks "silver_crest_cardback".
-        let mut unlocked_skin = false;
-        for m in 0..90u32 {
+        // Win Tavern matches up the 5000-start ladder:
+        // "silver_crest_cardback" unlocks at 5,000 and "gilded_veldris_cloak" unlocks at 5,400!
+        let mut unlocked_silver = false;
+        let mut unlocked_gilded = false;
+        for m in 0..120u32 {
             let rep = server
                 .domains()
                 .record_tavern_match("alice", format!("tavern_rival_{m:03}"))
@@ -1434,19 +1895,33 @@ mod tests {
                 .iter()
                 .any(|s| s == "silver_crest_cardback")
             {
-                unlocked_skin = true;
+                unlocked_silver = true;
+            }
+            if rep
+                .newly_unlocked_winner_skins
+                .iter()
+                .any(|s| s == "gilded_veldris_cloak")
+            {
+                unlocked_gilded = true;
                 break;
             }
         }
         assert!(
-            unlocked_skin,
-            "5000-start Tavern ELO climbing past 5500 must unlock 'silver_crest_cardback'"
+            unlocked_silver,
+            "5000-start Tavern ELO must unlock 'silver_crest_cardback' at 5,000"
+        );
+        assert!(
+            unlocked_gilded,
+            "5000-start Tavern ELO climbing past 5,400 must unlock 'gilded_veldris_cloak'"
         );
         let alice_elo_before_restart = server.domains().query_tavern_rating("alice").await.unwrap();
-        assert!(alice_elo_before_restart.elo >= 5_500);
+        assert!(alice_elo_before_restart.elo >= 5_400);
         assert!(alice_elo_before_restart
             .unlocked_skins
             .contains("silver_crest_cardback"));
+        assert!(alice_elo_before_restart
+            .unlocked_skins
+            .contains("gilded_veldris_cloak"));
 
         // Cardsmith crafts a Common card directly into Bob's `tavern_games::CardCollection`!
         let before_copies = server
@@ -1588,7 +2063,7 @@ mod tests {
         assert_eq!(rebooted.domains().query_balance("alice").await.unwrap(), 900);
         assert_eq!(rebooted.domains().query_balance("bob").await.unwrap(), 1_000);
 
-        // 3. Recovered Tavern ELO & unlocked cosmetic rating skin!
+        // 3. Recovered Tavern ELO & unlocked cosmetic rating skins!
         let recovered_elo = rebooted
             .domains()
             .query_tavern_rating("alice")
@@ -1598,7 +2073,345 @@ mod tests {
         assert!(recovered_elo
             .unlocked_skins
             .contains("silver_crest_cardback"));
+        assert!(recovered_elo
+            .unlocked_skins
+            .contains("gilded_veldris_cloak"));
 
         rebooted.shutdown().await.expect("final shutdown");
+    }
+
+    #[tokio::test]
+    async fn unified_wire_cast_skill_gcd_self_target_real_auctions_border_handoff_and_per_viewer_guard_isolation()
+    {
+        let wal_dir = TempRealmDir::new("wire_real_wiring");
+        let cfg = UnifiedServerConfig::default();
+        let mut server = UnifiedRealmServer::boot(&wal_dir.path, cfg)
+            .await
+            .expect("boot UnifiedRealmServer");
+
+        // Spawn Alice & Bob near border and Charlie (independent scout).
+        let alice_eid = server
+            .spawn_realm_player(
+                101,
+                "alice",
+                Race::HighElf,
+                PlayableRace::HighElf,
+                BaseArchetype::Fighter,
+                ZONE_VALENFORD_TOWN,
+                [24.0, 0.9, 0.0],
+                1_000,
+            )
+            .expect("spawn alice");
+        let bob_eid = server
+            .spawn_realm_player(
+                202,
+                "bob",
+                Race::Human,
+                PlayableRace::Human,
+                BaseArchetype::Mage,
+                ZONE_REDRIDGE_MINE,
+                [34.0, 0.9, 0.0],
+                1_000,
+            )
+            .expect("spawn bob");
+        let _charlie_eid = server
+            .spawn_realm_player(
+                303,
+                "charlie",
+                Race::Human,
+                PlayableRace::Human,
+                BaseArchetype::Fighter,
+                ZONE_VALENFORD_TOWN,
+                [10.0, 0.9, 0.0],
+                1_000,
+            )
+            .expect("spawn charlie");
+
+        // Real SimWorld EntityId mapping is retained.
+        assert!(server.sim_entity_for_wire_id(alice_eid).is_some());
+        assert!(server.sim_entity_for_wire_id(bob_eid).is_some());
+
+        // Authenticate Alice, Bob, and Charlie on CompactBinary connections.
+        let auth_conn = |srv: &mut UnifiedRealmServer, acct: u64, sess: u64| {
+            let conn = srv.open_connection();
+            let tok = srv.mint_session_token(acct, sess);
+            let hs = encode_client_cmd(
+                WireCodec::CompactBinary,
+                &CanonicalClientCommand::Handshake {
+                    protocol_version: PROTOCOL_VERSION,
+                    preferred_codec: WireCodec::CompactBinary,
+                    session_token: tok,
+                },
+            )
+            .unwrap();
+            (conn, hs)
+        };
+        let (alice_conn, alice_hs) = auth_conn(&mut server, 101, 1);
+        server
+            .handle_wire_frame(alice_conn, WireCodec::CompactBinary, &alice_hs, 1_000)
+            .await
+            .unwrap();
+        let (bob_conn, bob_hs) = auth_conn(&mut server, 202, 2);
+        server
+            .handle_wire_frame(bob_conn, WireCodec::CompactBinary, &bob_hs, 1_000)
+            .await
+            .unwrap();
+        let (charlie_conn, charlie_hs) = auth_conn(&mut server, 303, 3);
+        server
+            .handle_wire_frame(charlie_conn, WireCodec::CompactBinary, &charlie_hs, 1_000)
+            .await
+            .unwrap();
+
+        // 1. Walk Alice across ZONE_BORDER_X + 5.0 (x = 31.5) via handle_wire_frame -> triggers real
+        //    WAL-backed HandoffCoordinator transition Zone 0 -> Zone 1 (epoch 0 -> 1)!
+        let step1 = encode_client_cmd(
+            WireCodec::CompactBinary,
+            &CanonicalClientCommand::Move {
+                seq: 1,
+                timestamp_ms: 2_000,
+                position: [31.5, 0.9, 0.0], // 7.5 m in 1.0 s while sprinting (valid)
+                yaw: 0.0,
+                is_sprinting: true,
+            },
+        )
+        .unwrap();
+        let (ev_handoff, _) = server
+            .handle_wire_frame(alice_conn, WireCodec::CompactBinary, &step1, 2_000)
+            .await
+            .expect("legitimate border crossing triggers real handoff");
+        assert!(matches!(
+            ev_handoff,
+            CanonicalServerEvent::WorldDelta {
+                zone_id: ZONE_REDRIDGE_MINE,
+                ..
+            }
+        ));
+        assert_eq!(
+            server.handoff().authoritative_route("alice"),
+            Some((ZONE_REDRIDGE_MINE, 1))
+        );
+
+        // 2. Real CastSkill: reject self-target, succeed on Bob (within 5m melee), enforce 1.2s GCD!
+        let self_cast = encode_client_cmd(
+            WireCodec::CompactBinary,
+            &CanonicalClientCommand::CastSkill {
+                skill: ProtoStarterSkill::FighterStrike,
+                target_entity: Some(alice_eid),
+                aim_yaw: 0.0,
+            },
+        )
+        .unwrap();
+        let (self_ev, _) = server
+            .handle_wire_frame(alice_conn, WireCodec::CompactBinary, &self_cast, 2_100)
+            .await
+            .unwrap();
+        assert!(matches!(
+            self_ev,
+            CanonicalServerEvent::ErrorNotice { code: 400, .. }
+        ));
+
+        let real_cast = encode_client_cmd(
+            WireCodec::CompactBinary,
+            &CanonicalClientCommand::CastSkill {
+                skill: ProtoStarterSkill::FighterStrike,
+                target_entity: Some(bob_eid),
+                aim_yaw: 0.0,
+            },
+        )
+        .unwrap();
+        let (hit_ev, _) = server
+            .handle_wire_frame(alice_conn, WireCodec::CompactBinary, &real_cast, 2_200)
+            .await
+            .unwrap();
+        assert!(matches!(
+            hit_ev,
+            CanonicalServerEvent::CombatEvent {
+                attacker_id,
+                target_id,
+                damage,
+                target_hp_byte,
+                ..
+            } if attacker_id == alice_eid && target_id == bob_eid && damage > 0.0 && target_hp_byte < 255
+        ));
+
+        // Immediate second cast 300ms later MUST be blocked by 1.2s GCD!
+        let (gcd_ev, _) = server
+            .handle_wire_frame(alice_conn, WireCodec::CompactBinary, &real_cast, 2_500)
+            .await
+            .unwrap();
+        assert!(matches!(
+            gcd_ev,
+            CanonicalServerEvent::ErrorNotice { code: 429, .. }
+        ));
+
+        // Cast after 1,250ms succeeds!
+        let (hit2_ev, _) = server
+            .handle_wire_frame(alice_conn, WireCodec::CompactBinary, &real_cast, 3_450)
+            .await
+            .unwrap();
+        assert!(matches!(hit2_ev, CanonicalServerEvent::CombatEvent { .. }));
+
+        // 3. Real ListAuction & BuyAuction wired to domains.economy (with real custody & castle tax)!
+        server
+            .domains()
+            .register_guild("iron_crown", "Iron Crown")
+            .await
+            .unwrap();
+        server
+            .domains()
+            .register_castle("highspire_citadel", Some("iron_crown".into()), 10)
+            .await
+            .unwrap();
+        server
+            .domains()
+            .credit_gold("alice", "seed_alice_wire", 1_500)
+            .await
+            .unwrap();
+        server
+            .domains()
+            .register_item("bob", "seed_bob_item_42", "item_42", "Runed Greatsword")
+            .await
+            .unwrap();
+
+        let list_cmd = encode_client_cmd(
+            WireCodec::CompactBinary,
+            &CanonicalClientCommand::ListAuction {
+                item_id: 42,
+                quantity: 1,
+                buyout_copper: 500,
+                duration_hours: 24,
+            },
+        )
+        .unwrap();
+        let (list_ev, _) = server
+            .handle_wire_frame(bob_conn, WireCodec::CompactBinary, &list_cmd, 3_500)
+            .await
+            .unwrap();
+        let listing_id = match list_ev {
+            CanonicalServerEvent::AuctionReceipt {
+                listing_id,
+                accepted: true,
+                total_copper: 500,
+                ..
+            } => listing_id,
+            other => panic!("expected accepted ListAuction receipt, got {other:?}"),
+        };
+
+        // Buy with max_copper too low (500 + 10% tax = 550 > 510) -> rejected cleanly!
+        let low_buy = encode_client_cmd(
+            WireCodec::CompactBinary,
+            &CanonicalClientCommand::BuyAuction {
+                listing_id,
+                max_copper: 510,
+            },
+        )
+        .unwrap();
+        let (low_buy_ev, _) = server
+            .handle_wire_frame(alice_conn, WireCodec::CompactBinary, &low_buy, 3_600)
+            .await
+            .unwrap();
+        assert!(matches!(
+            low_buy_ev,
+            CanonicalServerEvent::AuctionReceipt {
+                accepted: false,
+                total_copper: 550,
+                ..
+            }
+        ));
+
+        // Buy with sufficient max_copper (600 >= 550) -> settles atomically in EconomyActor!
+        let real_buy = encode_client_cmd(
+            WireCodec::CompactBinary,
+            &CanonicalClientCommand::BuyAuction {
+                listing_id,
+                max_copper: 600,
+            },
+        )
+        .unwrap();
+        let (buy_ev, _) = server
+            .handle_wire_frame(alice_conn, WireCodec::CompactBinary, &real_buy, 3_700)
+            .await
+            .unwrap();
+        assert!(matches!(
+            buy_ev,
+            CanonicalServerEvent::AuctionReceipt {
+                accepted: true,
+                total_copper: 550,
+                ..
+            }
+        ));
+        assert_eq!(server.domains().query_balance("alice").await.unwrap(), 950);
+        assert_eq!(server.domains().query_balance("bob").await.unwrap(), 500);
+        assert_eq!(
+            server
+                .domains()
+                .query_balance("guild_treasury:iron_crown")
+                .await
+                .unwrap(),
+            50
+        );
+        assert_eq!(
+            server
+                .domains()
+                .query_item_custody("item_42")
+                .await
+                .unwrap()
+                .unwrap()
+                .owner,
+            ItemCustodyOwner::Player("alice".to_string())
+        );
+
+        // 4. Per-viewer hidden guard isolation: Alice engages guard -> revealed for Alice,
+        //    but Charlie inspecting the same estate STILL sees REDACTED_GUARD_LABEL!
+        let estate_num = 601u64;
+        let guard_eid = 77_001u64;
+        server
+            .register_estate_with_guard(
+                estate_num,
+                "bob_citadel_manor",
+                "bob",
+                guard_eid,
+                "shadow_sentinel",
+                GuardTier::ShadowBaneElite,
+                [15.0, 0.9, 0.0],
+            )
+            .await
+            .unwrap();
+        server
+            .engage_estate_guard_in_combat(alice_conn, estate_num, guard_eid)
+            .await
+            .unwrap();
+
+        let inspect_cmd = encode_client_cmd(
+            WireCodec::CompactBinary,
+            &CanonicalClientCommand::InspectEstateGuards {
+                estate_id: estate_num,
+            },
+        )
+        .unwrap();
+        let (alice_view, _) = server
+            .handle_wire_frame(alice_conn, WireCodec::CompactBinary, &inspect_cmd, 3_800)
+            .await
+            .unwrap();
+        assert!(matches!(
+            alice_view,
+            CanonicalServerEvent::EstateGuardView { ref guards, .. }
+            if guards.len() == 1 && guards[0].hidden_guard_tier == Some(4)
+        ));
+
+        let (charlie_view, charlie_raw) = server
+            .handle_wire_frame(charlie_conn, WireCodec::CompactBinary, &inspect_cmd, 3_800)
+            .await
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&charlie_raw).contains("ShadowBaneElite"));
+        assert!(matches!(
+            charlie_view,
+            CanonicalServerEvent::EstateGuardView { ref guards, .. }
+            if guards.len() == 1
+                && guards[0].display_label == REDACTED_GUARD_LABEL
+                && guards[0].hidden_guard_tier.is_none()
+        ));
+
+        server.shutdown().await.expect("clean shutdown");
     }
 }

@@ -1,12 +1,21 @@
 //! Veldris Crafting Recipes, Inventory & Atomic Recipe Execution.
 //!
-//! Covers all four core universal crafting pipelines:
-//! 1. **Blacksmithing** — heavy plate armor, swords, axes, and siege hinges.
-//! 2. **Lumberjack Carpentry / Timberwork** — House Timber Beams, Guild Hall Pillars,
-//!    10-Page Lore Bookshelves, Longbows, Mage Staves, and Siege Battering Rams.
-//! 3. **Skinning → Leatherworking** — cured hides, ranger armor, saddlebags, greatbow grips.
-//! 4. **Cloth → Weaving** — linen cloth, mage robes, bard cloaks, and guild banners.
+//! Covers all universal crafting pipelines across Veldris's 13 professions:
+//! 1. **Blacksmithing** — heavy plate armor, metal shields, metal siege components, and
+//!    **Metal Weapons ONLY** (1H/2H Swords, Polearms, Axes, Maces, Daggers — ZERO Bows
+//!    and ZERO Wooden Staves).
+//! 2. **Lumberjack Structural Milling** — House Timber Beams, Guild Hall Pillars, and Siege
+//!    Battering Rams.
+//! 3. **Woodworking** — Bows, Crossbows, 1-Handed Staves, 2-Handed Staves, and Furniture /
+//!    Fixtures / Decor for Player Houses, Castles, and Clan/Guild Halls.
+//! 4. **Skinning → Leatherworking** — cured hides, ranger armor, saddlebags, greatbow grips.
+//! 5. **Cloth → Weaving** — linen cloth, mage robes, bard cloaks, and guild banners.
+//! 6. **Hunting + Fishing + Gardening → Cooking** — Meals & high-tier Guild Banquets linked to
+//!    `FoodOrElixirBuff` (`MealBuff`).
+//! 7. **Gardening + Fishing Oils → Apothecary** — Potions, Elixirs, Antidotes & Salves linked
+//!    to `FoodOrElixirBuff` (`ElixirBuff`).
 
+use crate::buffs::{consumable_buff_for_item, FoodOrElixirBuff};
 use crate::professions::{
     CharacterProfessions, EquippedLoadout, ProfessionError, ProfessionKind, SkillUpReport,
     UniformRequirement,
@@ -15,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
 
-/// Broad functional category for crafted items (housing, siege, combat, lore, utility).
+/// Broad functional category for crafted items (housing, castles, siege, combat, consumables, lore).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ItemCategory {
     Material,
@@ -23,14 +32,18 @@ pub enum ItemCategory {
     MediumArmor,
     ClothArmor,
     MeleeWeapon,
+    Shield,
     RangedWeapon,
     CasterWeapon,
     HousingStructure,
     LoreFurniture,
+    CastleAndHallFurniture,
     SiegeComponent,
     SiegeEngine,
     UtilityGear,
     GuildBanner,
+    ConsumableMeal,
+    ConsumableElixir,
 }
 
 /// A required material and quantity for a crafting recipe.
@@ -62,6 +75,13 @@ pub struct CraftingRecipe {
     pub output_category: ItemCategory,
     pub xp_reward: u64,
     pub description: String,
+}
+
+impl CraftingRecipe {
+    /// Returns the linked `FoodOrElixirBuff` if this recipe outputs a Cooking meal or Apothecary elixir.
+    pub fn linked_buff(&self) -> Option<FoodOrElixirBuff> {
+        consumable_buff_for_item(&self.output_item_id)
+    }
 }
 
 /// Simple deterministic item stack container used by crafting & gathering pipelines.
@@ -152,6 +172,13 @@ pub struct CraftOutcome {
     pub skill_up: SkillUpReport,
 }
 
+impl CraftOutcome {
+    /// Returns the linked `FoodOrElixirBuff` when this craft produced a Cooking meal or Apothecary elixir.
+    pub fn linked_buff(&self) -> Option<FoodOrElixirBuff> {
+        consumable_buff_for_item(&self.output_item_id)
+    }
+}
+
 /// Collection of Veldris crafting recipes indexed by recipe ID.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecipeBook {
@@ -181,8 +208,8 @@ impl RecipeBook {
             .collect()
     }
 
-    /// Builds the canonical Veldris recipe catalog covering Blacksmithing, Lumberjack
-    /// Carpentry/Timberwork, Leatherworking, and Weaving.
+    /// Builds the canonical Veldris recipe catalog covering Blacksmithing, Lumberjack,
+    /// Woodworking, Leatherworking, Weaving, Cooking, and Apothecary.
     pub fn veldris_default() -> Self {
         let mut book = Self::new();
         for recipe in default_veldris_recipes() {
@@ -206,8 +233,22 @@ impl RecipeBook {
 pub fn default_veldris_recipes() -> Vec<CraftingRecipe> {
     vec![
         // =====================================================================
-        // BLACKSMITHING (Mining -> Blacksmithing)
+        // BLACKSMITHING (Named Mines -> Heavy Plate, Shields & METAL WEAPONS ONLY)
+        // Strict rule: ZERO Bows and ZERO Wooden Staves!
         // =====================================================================
+        CraftingRecipe {
+            id: "smelt_copper_ingot".into(),
+            display_name: "Smelt Copper Ingot".into(),
+            profession: ProfessionKind::Blacksmithing,
+            required_skill: 1,
+            ingredients: vec![Ingredient::new("copper_ore", 2), Ingredient::new("coal", 1)],
+            output_item_id: "copper_ingot".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::Material,
+            xp_reward: 35,
+            description: "Refine raw Ironhollow Quarry copper ore into a bright forge ingot."
+                .into(),
+        },
         CraftingRecipe {
             id: "smelt_iron_ingot".into(),
             display_name: "Smelt Iron Ingot".into(),
@@ -219,6 +260,66 @@ pub fn default_veldris_recipes() -> Vec<CraftingRecipe> {
             output_category: ItemCategory::Material,
             xp_reward: 45,
             description: "Refine raw iron ore and coal into a workable forge ingot.".into(),
+        },
+        CraftingRecipe {
+            id: "smelt_silver_ingot".into(),
+            display_name: "Smelt Silver Ingot".into(),
+            profession: ProfessionKind::Blacksmithing,
+            required_skill: 20,
+            ingredients: vec![Ingredient::new("silver_ore", 2), Ingredient::new("coal", 1)],
+            output_item_id: "silver_ingot".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::Material,
+            xp_reward: 75,
+            description: "Smelt Silvervein Deep ore into gleaming silver bars for fine blades."
+                .into(),
+        },
+        CraftingRecipe {
+            id: "smelt_obsidian_alloy".into(),
+            display_name: "Smelt Obsidian Alloy".into(),
+            profession: ProfessionKind::Blacksmithing,
+            required_skill: 35,
+            ingredients: vec![
+                Ingredient::new("obsidian_ore", 2),
+                Ingredient::new("iron_ingot", 1),
+            ],
+            output_item_id: "obsidian_ingot".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::Material,
+            xp_reward: 105,
+            description: "Temper volcanic Obsidian Hollow ore with forged iron into black steel."
+                .into(),
+        },
+        CraftingRecipe {
+            id: "smelt_mithril_ingot".into(),
+            display_name: "Smelt Mithril Ingot".into(),
+            profession: ProfessionKind::Blacksmithing,
+            required_skill: 55,
+            ingredients: vec![
+                Ingredient::new("mithril_ore", 2),
+                Ingredient::new("coal", 2),
+            ],
+            output_item_id: "mithril_ingot".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::Material,
+            xp_reward: 155,
+            description: "Refine Mithril Abyss and Sunstone Delve ore into featherlight mithril."
+                .into(),
+        },
+        CraftingRecipe {
+            id: "smelt_runesteel_ingot".into(),
+            display_name: "Smelt Runesteel Ingot".into(),
+            profession: ProfessionKind::Blacksmithing,
+            required_skill: 75,
+            ingredients: vec![
+                Ingredient::new("runesteel_ore", 2),
+                Ingredient::new("obsidian_ingot", 1),
+            ],
+            output_item_id: "runesteel_ingot".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::Material,
+            xp_reward: 215,
+            description: "Fold Runesteel Caldera ore into masterwork siege-grade runesteel.".into(),
         },
         CraftingRecipe {
             id: "forged_iron_longsword".into(),
@@ -233,7 +334,7 @@ pub fn default_veldris_recipes() -> Vec<CraftingRecipe> {
             output_quantity: 1,
             output_category: ItemCategory::MeleeWeapon,
             xp_reward: 70,
-            description: "Balanced double-edged medieval blade prized by Alderwatch footmen."
+            description: "Balanced 1H double-edged medieval blade prized by Alderwatch footmen."
                 .into(),
         },
         CraftingRecipe {
@@ -283,6 +384,22 @@ pub fn default_veldris_recipes() -> Vec<CraftingRecipe> {
             description: "Full fluted steel-iron chestplate lined with cured beast leather.".into(),
         },
         CraftingRecipe {
+            id: "silver_stiletto_dagger".into(),
+            display_name: "Silvervein Stiletto Dagger".into(),
+            profession: ProfessionKind::Blacksmithing,
+            required_skill: 22,
+            ingredients: vec![
+                Ingredient::new("silver_ingot", 2),
+                Ingredient::new("leather_strip", 1),
+            ],
+            output_item_id: "silver_stiletto_dagger".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::MeleeWeapon,
+            xp_reward: 120,
+            description: "Needle-pointed silver dagger balanced for quick strikes and parries."
+                .into(),
+        },
+        CraftingRecipe {
             id: "veldris_steel_greatsword".into(),
             display_name: "Veldris Steel Greatsword".into(),
             profession: ProfessionKind::Blacksmithing,
@@ -299,8 +416,74 @@ pub fn default_veldris_recipes() -> Vec<CraftingRecipe> {
             description: "Two-handed siegebreaker greatsword wrapped in a heavy leather grip."
                 .into(),
         },
+        CraftingRecipe {
+            id: "obsidian_war_mace".into(),
+            display_name: "Obsidian Flanged War Mace".into(),
+            profession: ProfessionKind::Blacksmithing,
+            required_skill: 40,
+            ingredients: vec![
+                Ingredient::new("obsidian_ingot", 4),
+                Ingredient::new("leather_strip", 2),
+            ],
+            output_item_id: "obsidian_war_mace".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::MeleeWeapon,
+            xp_reward: 195,
+            description: "Armor-crushing flanged mace forged from Obsidian Hollow black alloy."
+                .into(),
+        },
+        CraftingRecipe {
+            id: "mithril_war_halberd".into(),
+            display_name: "Mithril Sovereign Halberd".into(),
+            profession: ProfessionKind::Blacksmithing,
+            required_skill: 60,
+            ingredients: vec![
+                Ingredient::new("mithril_ingot", 4),
+                Ingredient::new("iron_ingot", 2),
+            ],
+            output_item_id: "mithril_war_halberd".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::MeleeWeapon,
+            xp_reward: 240,
+            description: "Long-reach metal polearm forged for anti-cavalry fortress defenders."
+                .into(),
+        },
+        CraftingRecipe {
+            id: "runesteel_kite_shield".into(),
+            display_name: "Runesteel Bastion Kite Shield".into(),
+            profession: ProfessionKind::Blacksmithing,
+            required_skill: 75,
+            ingredients: vec![
+                Ingredient::new("runesteel_ingot", 4),
+                Ingredient::new("cured_leather", 2),
+            ],
+            output_item_id: "runesteel_kite_shield".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::Shield,
+            xp_reward: 280,
+            description: "Towering runesteel kite shield engineered to hold castle breaches."
+                .into(),
+        },
+        CraftingRecipe {
+            id: "runesteel_sovereign_plate".into(),
+            display_name: "Runesteel Sovereign Plate Armor".into(),
+            profession: ProfessionKind::Blacksmithing,
+            required_skill: 85,
+            ingredients: vec![
+                Ingredient::new("runesteel_ingot", 6),
+                Ingredient::new("mithril_ingot", 2),
+                Ingredient::new("cured_leather", 3),
+            ],
+            output_item_id: "runesteel_sovereign_plate".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::HeavyArmor,
+            xp_reward: 340,
+            description: "Masterwork articulated plate armor forged from Runesteel Caldera ore."
+                .into(),
+        },
         // =====================================================================
-        // LUMBERJACK CARPENTRY / TIMBERWORK (Lumberjack -> Housing / Bows / Siege)
+        // LUMBERJACK STRUCTURAL TIMBER & SIEGE MILLING
+        // (Bows, Staves & Furniture belong strictly to Woodworking!)
         // =====================================================================
         CraftingRecipe {
             id: "house_timber_beams".into(),
@@ -314,51 +497,6 @@ pub fn default_veldris_recipes() -> Vec<CraftingRecipe> {
             xp_reward: 60,
             description: "Load-bearing oak beams milled for open-world player houses and estates."
                 .into(),
-        },
-        CraftingRecipe {
-            id: "yew_longbow".into(),
-            display_name: "Veldris War Longbow".into(),
-            profession: ProfessionKind::Lumberjack,
-            required_skill: 5,
-            ingredients: vec![
-                Ingredient::new("oak_log", 2),
-                Ingredient::new("flax_bowstring", 1),
-            ],
-            output_item_id: "yew_longbow".into(),
-            output_quantity: 1,
-            output_category: ItemCategory::RangedWeapon,
-            xp_reward: 80,
-            description: "High-draw wooden longbow suited for Crown Marksmen and rangers.".into(),
-        },
-        CraftingRecipe {
-            id: "runed_oak_mage_staff".into(),
-            display_name: "Runed Oak Mage Staff".into(),
-            profession: ProfessionKind::Lumberjack,
-            required_skill: 10,
-            ingredients: vec![
-                Ingredient::new("oak_log", 3),
-                Ingredient::new("arcane_crystal_shard", 1),
-            ],
-            output_item_id: "runed_oak_mage_staff".into(),
-            output_quantity: 1,
-            output_category: ItemCategory::CasterWeapon,
-            xp_reward: 100,
-            description: "Carved heartwood stave inlaid with an arcane focus crystal.".into(),
-        },
-        CraftingRecipe {
-            id: "lore_bookshelf_10page".into(),
-            display_name: "10-Page Lore Bookshelf".into(),
-            profession: ProfessionKind::Lumberjack,
-            required_skill: 12,
-            ingredients: vec![
-                Ingredient::new("pine_log", 4),
-                Ingredient::new("house_timber_beam", 2),
-            ],
-            output_item_id: "lore_bookshelf_10page".into(),
-            output_quantity: 1,
-            output_category: ItemCategory::LoreFurniture,
-            xp_reward: 115,
-            description: "Fine conifer-and-oak library shelf built to house Skyrim-style 10-page Veldris Lore Books.".into(),
         },
         CraftingRecipe {
             id: "guild_hall_pillars".into(),
@@ -389,6 +527,214 @@ pub fn default_veldris_recipes() -> Vec<CraftingRecipe> {
             output_category: ItemCategory::SiegeEngine,
             xp_reward: 210,
             description: "Iron-hinged timber battering ram built to shatter castle gates during bi-weekly sieges.".into(),
+        },
+        // =====================================================================
+        // WOODWORKING (Lumberjack Timber -> Bows, Crossbows, 1H/2H Staves &
+        //              Player House / Castle / Clan & Guild Hall Furniture!)
+        // =====================================================================
+        CraftingRecipe {
+            id: "yew_longbow".into(),
+            display_name: "Veldris War Longbow".into(),
+            profession: ProfessionKind::Woodworking,
+            required_skill: 5,
+            ingredients: vec![
+                Ingredient::new("oak_log", 2),
+                Ingredient::new("flax_bowstring", 1),
+            ],
+            output_item_id: "yew_longbow".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::RangedWeapon,
+            xp_reward: 80,
+            description: "High-draw wooden longbow carved by Veldris bowyers for Crown Marksmen."
+                .into(),
+        },
+        CraftingRecipe {
+            id: "heavy_oak_crossbow".into(),
+            display_name: "Heavy Oak Siege Crossbow".into(),
+            profession: ProfessionKind::Woodworking,
+            required_skill: 15,
+            ingredients: vec![
+                Ingredient::new("oak_log", 3),
+                Ingredient::new("flax_bowstring", 1),
+                Ingredient::new("iron_ingot", 1),
+            ],
+            output_item_id: "heavy_oak_crossbow".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::RangedWeapon,
+            xp_reward: 120,
+            description: "Crank-drawn oak crossbow built for battlements and keep defense.".into(),
+        },
+        CraftingRecipe {
+            id: "ironbark_warbow".into(),
+            display_name: "Ironbark Sovereign Warbow".into(),
+            profession: ProfessionKind::Woodworking,
+            required_skill: 45,
+            ingredients: vec![
+                Ingredient::new("ironbark_log", 3),
+                Ingredient::new("flax_bowstring", 2),
+                Ingredient::new("greatbow_grip", 1),
+            ],
+            output_item_id: "ironbark_warbow".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::RangedWeapon,
+            xp_reward: 210,
+            description: "Composite Ironbark greatbow prized by Warbow Ravagers across Veldris."
+                .into(),
+        },
+        CraftingRecipe {
+            id: "carved_cedar_wand_staff".into(),
+            display_name: "Carved Cedar 1H Focus Staff".into(),
+            profession: ProfessionKind::Woodworking,
+            required_skill: 8,
+            ingredients: vec![
+                Ingredient::new("cedar_log", 2),
+                Ingredient::new("arcane_crystal_shard", 1),
+            ],
+            output_item_id: "carved_cedar_wand_staff".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::CasterWeapon,
+            xp_reward: 90,
+            description: "Lightweight 1-Handed carved cedar scepter-staff paired with a spellbook or buckler.".into(),
+        },
+        CraftingRecipe {
+            id: "runed_oak_mage_staff".into(),
+            display_name: "Runed Oak 2H Mage Staff".into(),
+            profession: ProfessionKind::Woodworking,
+            required_skill: 10,
+            ingredients: vec![
+                Ingredient::new("oak_log", 3),
+                Ingredient::new("arcane_crystal_shard", 1),
+            ],
+            output_item_id: "runed_oak_mage_staff".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::CasterWeapon,
+            xp_reward: 100,
+            description: "Two-handed heartwood mage stave inlaid with an arcane focus crystal."
+                .into(),
+        },
+        CraftingRecipe {
+            id: "ironbark_archmage_greatstaff".into(),
+            display_name: "Ironbark 2H Archmage Greatstaff".into(),
+            profession: ProfessionKind::Woodworking,
+            required_skill: 55,
+            ingredients: vec![
+                Ingredient::new("ironbark_log", 4),
+                Ingredient::new("cedar_log", 2),
+                Ingredient::new("arcane_crystal_shard", 2),
+            ],
+            output_item_id: "ironbark_archmage_greatstaff".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::CasterWeapon,
+            xp_reward: 235,
+            description: "Towering 2-Handed Ironbark stave channeling high-tier elemental mastery."
+                .into(),
+        },
+        CraftingRecipe {
+            id: "oak_dining_table".into(),
+            display_name: "Oak Dining Table".into(),
+            profession: ProfessionKind::Woodworking,
+            required_skill: 1,
+            ingredients: vec![
+                Ingredient::new("oak_log", 4),
+                Ingredient::new("pine_log", 2),
+            ],
+            output_item_id: "oak_dining_table".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::CastleAndHallFurniture,
+            xp_reward: 70,
+            description: "Sturdy hand-planed oak banquet table for Player Houses and Guild Halls."
+                .into(),
+        },
+        CraftingRecipe {
+            id: "lore_bookshelf_10page".into(),
+            display_name: "10-Page Lore Bookshelf".into(),
+            profession: ProfessionKind::Woodworking,
+            required_skill: 12,
+            ingredients: vec![
+                Ingredient::new("pine_log", 4),
+                Ingredient::new("house_timber_beam", 2),
+            ],
+            output_item_id: "lore_bookshelf_10page".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::LoreFurniture,
+            xp_reward: 115,
+            description: "Fine conifer-and-oak library shelf built to house Skyrim-style 10-page Veldris Lore Books.".into(),
+        },
+        CraftingRecipe {
+            id: "guild_hall_weapon_rack".into(),
+            display_name: "Guild Hall Weapon Rack".into(),
+            profession: ProfessionKind::Woodworking,
+            required_skill: 16,
+            ingredients: vec![
+                Ingredient::new("oak_log", 3),
+                Ingredient::new("iron_ingot", 1),
+            ],
+            output_item_id: "guild_hall_weapon_rack".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::CastleAndHallFurniture,
+            xp_reward: 125,
+            description: "Iron-bracketed oak armory rack displaying swords, polearms, and warbows inside Guild Halls.".into(),
+        },
+        CraftingRecipe {
+            id: "apothecary_alchemy_bench".into(),
+            display_name: "Apothecary Alchemy Bench".into(),
+            profession: ProfessionKind::Woodworking,
+            required_skill: 22,
+            ingredients: vec![
+                Ingredient::new("cedar_log", 4),
+                Ingredient::new("house_timber_beam", 1),
+            ],
+            output_item_id: "apothecary_alchemy_bench".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::CastleAndHallFurniture,
+            xp_reward: 145,
+            description: "Aromatic cedar workstation fitted with vial cubbies for Player House and Guild Hall Apothecary rooms.".into(),
+        },
+        CraftingRecipe {
+            id: "estate_hearth_frame".into(),
+            display_name: "Estate Hearth Frame".into(),
+            profession: ProfessionKind::Woodworking,
+            required_skill: 26,
+            ingredients: vec![
+                Ingredient::new("oak_log", 4),
+                Ingredient::new("house_timber_beam", 2),
+            ],
+            output_item_id: "estate_hearth_frame".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::CastleAndHallFurniture,
+            xp_reward: 160,
+            description: "Carved mantle and hearth timber framing for warm Player House kitchens and halls.".into(),
+        },
+        CraftingRecipe {
+            id: "clan_banner_standard".into(),
+            display_name: "Clan Banner Standard".into(),
+            profession: ProfessionKind::Woodworking,
+            required_skill: 30,
+            ingredients: vec![
+                Ingredient::new("cedar_log", 3),
+                Ingredient::new("linen_cloth_bolt", 2),
+            ],
+            output_item_id: "clan_banner_standard".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::CastleAndHallFurniture,
+            xp_reward: 175,
+            description: "Ornamental freestanding timber standard displaying Clan heraldry in Castles and Guild Halls.".into(),
+        },
+        CraftingRecipe {
+            id: "sovereign_castle_throne".into(),
+            display_name: "Sovereign Castle Throne".into(),
+            profession: ProfessionKind::Woodworking,
+            required_skill: 50,
+            ingredients: vec![
+                Ingredient::new("ironbark_log", 5),
+                Ingredient::new("cedar_log", 3),
+                Ingredient::new("linen_cloth_bolt", 2),
+            ],
+            output_item_id: "sovereign_castle_throne".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::CastleAndHallFurniture,
+            xp_reward: 260,
+            description: "High-backed Ironbark sovereign seat carved for Castle Keep throne rooms and Guildmasters.".into(),
         },
         // =====================================================================
         // LEATHERWORKING (Skinning -> Leatherworking)
@@ -539,6 +885,170 @@ pub fn default_veldris_recipes() -> Vec<CraftingRecipe> {
             xp_reward: 150,
             description: "Heraldic war standard hoisted over claimed castles and Guild Halls."
                 .into(),
+        },
+        // =====================================================================
+        // COOKING (Hunting Meats + Fishing Meats + Gardening Veggies/Fruits ->
+        //          Meals & High-Tier Guild Banquets linked to FoodOrElixirBuff)
+        // =====================================================================
+        CraftingRecipe {
+            id: "cook_hearthside_venison_stew".into(),
+            display_name: "Hearthside Venison Stew".into(),
+            profession: ProfessionKind::Cooking,
+            required_skill: 1,
+            ingredients: vec![
+                Ingredient::new("venison_cut", 2),
+                Ingredient::new("valen_root", 2),
+            ],
+            output_item_id: "hearthside_venison_stew".into(),
+            output_quantity: 2,
+            output_category: ItemCategory::ConsumableMeal,
+            xp_reward: 55,
+            description: "Hearty slow-simmered venison and valen root stew granting a 30-min STR/CON Meal Buff.".into(),
+        },
+        CraftingRecipe {
+            id: "cook_pan_seared_river_trout".into(),
+            display_name: "Pan-Seared River Trout".into(),
+            profession: ProfessionKind::Cooking,
+            required_skill: 5,
+            ingredients: vec![
+                Ingredient::new("river_trout", 2),
+                Ingredient::new("honeyapple", 2),
+            ],
+            output_item_id: "pan_seared_river_trout".into(),
+            output_quantity: 2,
+            output_category: ItemCategory::ConsumableMeal,
+            xp_reward: 65,
+            description: "Glazed river trout with roasted honeyapples granting a 30-min INT/WIS Meal Buff.".into(),
+        },
+        CraftingRecipe {
+            id: "cook_spiced_boar_salmon_platter".into(),
+            display_name: "Spiced Boar & Salmon Platter".into(),
+            profession: ProfessionKind::Cooking,
+            required_skill: 20,
+            ingredients: vec![
+                Ingredient::new("wild_boar_loin", 2),
+                Ingredient::new("silver_salmon", 2),
+                Ingredient::new("frostberry", 2),
+            ],
+            output_item_id: "spiced_boar_salmon_platter".into(),
+            output_quantity: 2,
+            output_category: ItemCategory::ConsumableMeal,
+            xp_reward: 115,
+            description: "Land-and-lake feast glazed with crushed frostberries granting a 45-min melee Meal Buff.".into(),
+        },
+        CraftingRecipe {
+            id: "cook_highland_elk_storm_eel_roast".into(),
+            display_name: "Highland Elk & Storm Eel Roast".into(),
+            profession: ProfessionKind::Cooking,
+            required_skill: 40,
+            ingredients: vec![
+                Ingredient::new("highland_elk_haunch", 2),
+                Ingredient::new("storm_eel", 2),
+                Ingredient::new("suncrest_honeyapple", 1),
+            ],
+            output_item_id: "highland_elk_storm_eel_roast".into(),
+            output_quantity: 2,
+            output_category: ItemCategory::ConsumableMeal,
+            xp_reward: 170,
+            description: "Estate-glazed highland roast granting a 45-min spellcraft & focus Meal Buff.".into(),
+        },
+        CraftingRecipe {
+            id: "cook_sovereign_guild_war_banquet".into(),
+            display_name: "Sovereign Guild War Banquet".into(),
+            profession: ProfessionKind::Cooking,
+            required_skill: 70,
+            ingredients: vec![
+                Ingredient::new("drake_flank", 2),
+                Ingredient::new("abyssal_sturgeon", 2),
+                Ingredient::new("royal_valen_truffle", 2),
+                Ingredient::new("glacier_frostberry", 2),
+            ],
+            output_item_id: "sovereign_guild_war_banquet".into(),
+            output_quantity: 1,
+            output_category: ItemCategory::ConsumableMeal,
+            xp_reward: 290,
+            description: "High-tier 60-min Guild Banquet that persists through death during raids and castle sieges.".into(),
+        },
+        // =====================================================================
+        // APOTHECARY (Gardening Flowers/Herbs + Rare Fishing Oils ->
+        //             Potions, Elixirs, Antidotes & Salves linked to FoodOrElixirBuff)
+        // =====================================================================
+        CraftingRecipe {
+            id: "brew_sunleaf_vitality_salve".into(),
+            display_name: "Sunleaf Vitality Salve".into(),
+            profession: ProfessionKind::Apothecary,
+            required_skill: 1,
+            ingredients: vec![
+                Ingredient::new("sunleaf_herb", 2),
+                Ingredient::new("moonbloom_petal", 1),
+            ],
+            output_item_id: "sunleaf_vitality_salve".into(),
+            output_quantity: 2,
+            output_category: ItemCategory::ConsumableElixir,
+            xp_reward: 55,
+            description: "Restorative herbal salve granting a 30-min HP, armor, and regeneration Elixir Buff.".into(),
+        },
+        CraftingRecipe {
+            id: "brew_duskroot_venom_antidote".into(),
+            display_name: "Duskroot Venom Antidote".into(),
+            profession: ProfessionKind::Apothecary,
+            required_skill: 15,
+            ingredients: vec![
+                Ingredient::new("duskroot_blossom", 2),
+                Ingredient::new("sunleaf_herb", 2),
+            ],
+            output_item_id: "duskroot_venom_antidote".into(),
+            output_quantity: 2,
+            output_category: ItemCategory::ConsumableElixir,
+            xp_reward: 95,
+            description: "Purifying apothecary draught that cleanses poison and grants a 30-min Elixir Buff.".into(),
+        },
+        CraftingRecipe {
+            id: "brew_moonbloom_mana_elixir".into(),
+            display_name: "Moonbloom Mana Elixir".into(),
+            profession: ProfessionKind::Apothecary,
+            required_skill: 25,
+            ingredients: vec![
+                Ingredient::new("moonbloom_petal", 3),
+                Ingredient::new("luminous_fish_oil", 1),
+            ],
+            output_item_id: "moonbloom_mana_elixir".into(),
+            output_quantity: 2,
+            output_category: ItemCategory::ConsumableElixir,
+            xp_reward: 130,
+            description: "Distilled moonbloom petals suspended in rare luminous fish oil for a 45-min caster Elixir Buff.".into(),
+        },
+        CraftingRecipe {
+            id: "brew_luminous_warlord_draught".into(),
+            display_name: "Luminous Warlord's Draught".into(),
+            profession: ProfessionKind::Apothecary,
+            required_skill: 50,
+            ingredients: vec![
+                Ingredient::new("golden_sunleaf_cluster", 2),
+                Ingredient::new("shadow_duskroot_bulb", 2),
+                Ingredient::new("luminous_fish_oil", 2),
+            ],
+            output_item_id: "luminous_warlord_draught".into(),
+            output_quantity: 2,
+            output_category: ItemCategory::ConsumableElixir,
+            xp_reward: 215,
+            description: "Estate-cultivated martial elixir infused with luminous fish oil for a 60-min combat Elixir Buff.".into(),
+        },
+        CraftingRecipe {
+            id: "brew_astral_archmage_elixir".into(),
+            display_name: "Astral Archmage Elixir".into(),
+            profession: ProfessionKind::Apothecary,
+            required_skill: 65,
+            ingredients: vec![
+                Ingredient::new("astral_moonbloom_extract", 2),
+                Ingredient::new("luminous_fish_oil", 2),
+                Ingredient::new("duskroot_blossom", 2),
+            ],
+            output_item_id: "astral_archmage_elixir".into(),
+            output_quantity: 2,
+            output_category: ItemCategory::ConsumableElixir,
+            xp_reward: 260,
+            description: "High-tier 60-min arcane elixir distilled from cultivated astral moonbloom and luminous fish oil.".into(),
         },
     ]
 }

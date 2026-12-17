@@ -373,13 +373,13 @@ mod tests {
                 min_level: ROLE_BRANCH_MIN_LEVEL,
             })
         );
-        assert_eq!(
-            branch.confirm_recommended_role(26, &affinity),
-            Err(BranchingError::WindowClosed {
-                level: 26,
-                max_level: ROLE_BRANCH_MAX_LEVEL,
-            })
-        );
+
+        // Over-leveled Lv. 26+ characters MUST still be able to branch (zero permanent soft-lock!).
+        let mut late_branch = RoleBranchingState::new(StarterPath::BasicFighter);
+        let late_decision = late_branch.confirm_recommended_role(26, &affinity).unwrap();
+        assert_eq!(late_decision.chosen_role, PlaystyleRole::Tank);
+        assert_eq!(late_decision.decided_at_level, 26);
+        assert!(late_branch.is_class_transfer_unlocked());
 
         // Confirm organic recommendation at Lv. 15 -> locks Tank.
         let decision = branch.confirm_recommended_role(15, &affinity).unwrap();

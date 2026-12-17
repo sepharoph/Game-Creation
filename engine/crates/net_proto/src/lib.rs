@@ -27,11 +27,11 @@ pub use codec::{
     client_opcode, decode_world_delta_view, dequantize_cm_i32, dequantize_delta_cm_i16,
     dequantize_vec3_cm_i32, dequantize_world_hour_u16, dequantize_yaw_u16, extract_frame,
     quantize_cm_i32, quantize_delta_cm_i16, quantize_vec3_cm_i32, quantize_world_hour_u16,
-    quantize_yaw_u16, server_opcode, BinaryClientPacket, BinaryServerPacket, CompactEntityDelta,
-    EntityDeltaIter, FrameHeader, PackedEntityState, ProfessionUniform, ProtoError, PvpFlagState,
-    StarterSkill, WorldDeltaBatchView, CM_PER_METER, ENTITY_DELTA_RECORD_BYTES, FRAME_HEADER_LEN,
-    MAX_DELTA_METERS, MAX_FRAME_BYTES, MAX_PAYLOAD_BYTES, METERS_PER_CM, PROTOCOL_MAGIC_VERSION,
-    WORLD_DELTA_HEADER_BYTES,
+    quantize_yaw_u16, server_opcode, validate_position_bounds, BinaryClientPacket,
+    BinaryServerPacket, CompactEntityDelta, EntityDeltaIter, FrameHeader, PackedEntityState,
+    ProfessionUniform, ProtoError, PvpFlagState, StarterSkill, WorldDeltaBatchView, CM_PER_METER,
+    ENTITY_DELTA_RECORD_BYTES, FRAME_HEADER_LEN, MAX_DELTA_METERS, MAX_FRAME_BYTES,
+    MAX_PAYLOAD_BYTES, METERS_PER_CM, PROTOCOL_MAGIC_VERSION, WORLD_DELTA_HEADER_BYTES,
 };
 pub use replicator::{
     distance_band, filter_entity_for_viewer, is_movement_due_on_tick, stable_hash,
@@ -39,14 +39,15 @@ pub use replicator::{
     ReplicationTier, ScheduledMovementUpdate, TickTransmitPlan, TierCounts, ViewerPermissions,
     ViewerReplicator, VisibleEntityRecord, CLIENT_BURST_BYTES, CLIENT_BYTE_BUDGET_PER_SEC,
     DISTANCE_BAND_FAR_M, DISTANCE_BAND_MID_M, DISTANCE_BAND_NEAR_M, FAR_PERIOD_TICKS, FAR_SLOTS,
-    INCUMBENT_DISTANCE_MARGIN_M, MAX_ORDERED_EVENT_AGE_MS, MAX_REPLICATED_ACTORS, MID_PERIOD_TICKS,
-    MID_SLOTS, NEAR_PERIOD_TICKS, NEAR_SLOTS, REDACTED_GUARD_LABEL, SERVER_TICK_HZ,
+    INCUMBENT_DISTANCE_MARGIN_M, MAX_ORDERED_EVENT_AGE_MS, MAX_ORDERED_EVENT_BYTES,
+    MAX_REPLICATED_ACTORS, MID_PERIOD_TICKS, MID_SLOTS, NEAR_PERIOD_TICKS, NEAR_SLOTS,
+    REDACTED_GUARD_LABEL, SERVER_TICK_HZ,
 };
 pub use session::{
     canonical_client_opcode, canonical_server_opcode, decode_client_cmd, decode_server_event,
-    encode_client_cmd, encode_server_event, CanonicalClientCommand, CanonicalServerEvent,
-    NegotiatedSession, SessionAuthValidator, SessionError, ValidatedSession, WireCodec,
-    MAX_WIRE_STRING_BYTES, PROTOCOL_VERSION,
+    encode_client_cmd, encode_server_event, hmac_sha256, sha256, CanonicalClientCommand,
+    CanonicalServerEvent, NegotiatedSession, SessionAuthValidator, SessionError, ValidatedSession,
+    WireCodec, AUTH_SECRET_ENV_VAR, MAX_WIRE_STRING_BYTES, PROTOCOL_VERSION,
 };
 
 #[cfg(test)]
@@ -993,15 +994,31 @@ mod tests {
             })
             .collect();
 
+        // Tick 0: zero-latency initial baseline population replicates all 96 newly entered
+        // actors immediately (32 Near + 32 Mid + 32 Far) within the 4 KiB burst without shedding.
+        let init_out = replicator.step_tick(0, 9_950, viewer_pos, &perms, &candidates);
+        assert_eq!(init_out.active_counts.near, NEAR_SLOTS);
+        assert_eq!(init_out.active_counts.mid, MID_SLOTS);
+        assert_eq!(init_out.active_counts.far, FAR_SLOTS);
+        assert_eq!(init_out.entered_entities.len(), MAX_REPLICATED_ACTORS);
+        assert_eq!(init_out.due_movement_count, MAX_REPLICATED_ACTORS);
+        assert_eq!(
+            init_out.transmit_plan.sent_movements.len(),
+            MAX_REPLICATED_ACTORS
+        );
+        assert_eq!(init_out.transmit_plan.shed_far, 0);
+        assert_eq!(init_out.transmit_plan.shed_mid, 0);
+        assert_eq!(init_out.transmit_plan.shed_near, 0);
+
         let mut per_actor_sends: std::collections::HashMap<u64, u32> =
             std::collections::HashMap::new();
         let mut min_due = usize::MAX;
         let mut max_due = 0usize;
         let mut total_bytes_1s = 0usize;
 
-        // Simulate 20 ticks = 1 full second at 20 Hz (50 ms per tick)
-        for tick in 0..20u64 {
-            let now_ms = 10_000 + tick * 50;
+        // Simulate 20 steady-state ticks = 1 full second at 20 Hz (50 ms per tick)
+        for tick in 1..=20u64 {
+            let now_ms = 10_000 + (tick - 1) * 50;
             let out = replicator.step_tick(tick, now_ms, viewer_pos, &perms, &candidates);
 
             assert_eq!(out.active_counts.near, NEAR_SLOTS);
@@ -1809,5 +1826,539 @@ mod tests {
             encode_server_event(WireCodec::CompactBinary, &huge_notice),
             Err(SessionError::StringTooLong { .. })
         ));
+    }
+
+    // -----------------------------------------------------------------------
+    // Hardening Regression Tests (CRITICAL-R4, CRITICAL-R5, HIGH-R12,
+    // MEDIUM-R14, LOW-R17)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn movement_validator_bounds_server_clock_and_rejects_inflated_timestamps() {
+        let mut validator = MovementValidator::default();
+        let pid = 501;
+        validator.register_player_with_server_time(pid, [0.0, 0.0, 0.0], 1_000, 10_000);
+
+        // 1. Client inflates timestamp_ms by +60_000 ms to disguise a 500 m teleport -> rejected!
+        let tp500 = validator.validate_move_with_server_time(
+            pid,
+            MoveSample {
+                position: [500.0, 0.0, 0.0],
+                timestamp_ms: 61_000,
+                is_sprinting: true,
+                is_jumping: false,
+            },
+            10_100,
+        );
+        assert!(matches!(tp500, Err(MovementRejection::IllegalTeleport { .. })));
+        assert_eq!(validator.strikes(pid), 1);
+        assert_eq!(validator.last_accepted(pid), Some(([0.0, 0.0, 0.0], 1_000)));
+
+        // 2. Client inflates timestamp_ms by +60_000 ms to disguise a 20 m sub-step teleport
+        //    over only 50 ms of real server time -> rejected as TimestampInflation!
+        let tp20 = validator.validate_move_with_server_time(
+            pid,
+            MoveSample {
+                position: [20.0, 0.0, 0.0],
+                timestamp_ms: 61_000,
+                is_sprinting: true,
+                is_jumping: false,
+            },
+            10_050,
+        );
+        assert!(matches!(
+            tp20,
+            Err(MovementRejection::TimestampInflation { .. })
+        ));
+        assert_eq!(validator.strikes(pid), 2);
+        assert_eq!(validator.last_accepted(pid), Some(([0.0, 0.0, 0.0], 1_000)));
+
+        // 3. Even legacy `validate_move` (without server time) clamps dt and rejects +60_000 ms leaps!
+        let legacy_leap = validator.validate_move(
+            pid,
+            MoveSample {
+                position: [20.0, 0.0, 0.0],
+                timestamp_ms: 61_000,
+                is_sprinting: true,
+                is_jumping: false,
+            },
+        );
+        assert!(matches!(
+            legacy_leap,
+            Err(MovementRejection::TimestampInflation { .. })
+        ));
+        // And a 10s client dt (below leap cap) is clamped to max_dt_ms (1.0s), catching a 20 m move as SpeedHack!
+        let legacy_clamped = validator.validate_move(
+            pid,
+            MoveSample {
+                position: [20.0, 0.0, 0.0],
+                timestamp_ms: 11_000,
+                is_sprinting: true,
+                is_jumping: false,
+            },
+        );
+        assert!(matches!(
+            legacy_clamped,
+            Err(MovementRejection::SpeedHack { .. })
+        ));
+
+        // 4. Sustained 2x client time dilation (client claims +100ms every 50ms of server time)
+        //    drains the server clock-skew budget and triggers TimestampInflation!
+        let mut dilation_validator = MovementValidator::default();
+        let dpid = 502;
+        dilation_validator.register_player_with_server_time(dpid, [0.0, 0.0, 0.0], 1_000, 1_000);
+        let mut caught_dilation = false;
+        for step in 1..=10u64 {
+            let res = dilation_validator.validate_move_with_server_time(
+                dpid,
+                MoveSample {
+                    position: [step as f32 * 0.8, 0.0, 0.0],
+                    timestamp_ms: 1_000 + step * 100,
+                    is_sprinting: true,
+                    is_jumping: false,
+                },
+                1_000 + step * 50,
+            );
+            if matches!(res, Err(MovementRejection::TimestampInflation { .. })) {
+                caught_dilation = true;
+                break;
+            }
+        }
+        assert!(caught_dilation, "2x client time dilation must be caught");
+    }
+
+    #[test]
+    fn movement_validator_allows_ue59_speeds_and_26m_jump_while_blocking_flyhack_spam() {
+        let mut validator = MovementValidator::default();
+        let legit = 601;
+        validator.register_player_with_server_time(legit, [0.0, 0.0, 0.0], 1_000, 1_000);
+
+        // 1. Legitimate 6.5 m/s walk (10 frames x 100 ms = 6.5 m)
+        let mut x = 0.0_f32;
+        let mut t = 1_000_u64;
+        for _ in 0..10 {
+            t += 100;
+            x += 0.65;
+            validator
+                .validate_move_with_server_time(
+                    legit,
+                    MoveSample {
+                        position: [x, 0.0, 0.0],
+                        timestamp_ms: t,
+                        is_sprinting: false,
+                        is_jumping: false,
+                    },
+                    t,
+                )
+                .expect("6.5 m/s walk must pass with 0 strikes");
+        }
+
+        // 2. Legitimate UE 5.9 8.40 m/s sprint AND 10.5 m/s peak sprint
+        for speed_mps in [8.40_f32, 10.50_f32] {
+            for _ in 0..5 {
+                t += 100;
+                x += speed_mps * 0.1;
+                validator
+                    .validate_move_with_server_time(
+                        legit,
+                        MoveSample {
+                            position: [x, 0.0, 0.0],
+                            timestamp_ms: t,
+                            is_sprinting: true,
+                            is_jumping: false,
+                        },
+                        t,
+                    )
+                    .expect("legitimate sprint must pass with 0 strikes");
+            }
+        }
+
+        // 3. Legitimate single jump reaching 2.6 m peak and landing cleanly
+        let single_jump_y = [0.85_f32, 1.55, 2.10, 2.48, 2.60, 2.35, 1.80, 0.95, 0.0];
+        for (i, &y) in single_jump_y.iter().enumerate() {
+            t += 100;
+            x += 0.84;
+            let jumping = i < single_jump_y.len() - 1;
+            validator
+                .validate_move_with_server_time(
+                    legit,
+                    MoveSample {
+                        position: [x, y, 0.0],
+                        timestamp_ms: t,
+                        is_sprinting: true,
+                        is_jumping: jumping,
+                    },
+                    t,
+                )
+                .expect("2.6 m single jump must pass with 0 strikes");
+        }
+        assert_eq!(validator.strikes(legit), 0);
+
+        // 4. Mid-air Jump spam climbing past jump budget -> FlyHack!
+        let spammer = 602;
+        validator.register_player_with_server_time(spammer, [0.0, 0.0, 0.0], 1_000, 1_000);
+        let mut caught_climb_fly = false;
+        for step in 1..=6u64 {
+            let ts = 1_000 + step * 100;
+            let res = validator.validate_move_with_server_time(
+                spammer,
+                MoveSample {
+                    position: [step as f32 * 0.5, step as f32 * 0.8, 0.0],
+                    timestamp_ms: ts,
+                    is_sprinting: false,
+                    is_jumping: true,
+                },
+                ts,
+            );
+            if matches!(res, Err(MovementRejection::FlyHack { .. })) {
+                caught_climb_fly = true;
+                break;
+            }
+        }
+        assert!(caught_climb_fly, "repeated mid-air Jump climb must trigger FlyHack");
+        assert!(validator.strikes(spammer) >= 1);
+
+        // 5. Mid-air double-jump (ascend -> descend -> re-ascend without landing) -> FlyHack!
+        let double_jumper = 603;
+        validator.register_player_with_server_time(double_jumper, [0.0, 0.0, 0.0], 1_000, 1_000);
+        for (ts, y) in [(1_100, 0.9_f32), (1_200, 1.5), (1_300, 1.1)] {
+            validator
+                .validate_move_with_server_time(
+                    double_jumper,
+                    MoveSample {
+                        position: [0.0, y, 0.0],
+                        timestamp_ms: ts,
+                        is_sprinting: false,
+                        is_jumping: true,
+                    },
+                    ts,
+                )
+                .expect("initial arc");
+        }
+        let reascend = validator.validate_move_with_server_time(
+            double_jumper,
+            MoveSample {
+                position: [0.0, 1.8, 0.0],
+                timestamp_ms: 1_400,
+                is_sprinting: false,
+                is_jumping: true,
+            },
+            1_400,
+        );
+        assert!(matches!(reascend, Err(MovementRejection::FlyHack { .. })));
+
+        // 6. Alternating jump-flag stair-step hover flyhack -> FlyHack!
+        let stair_flyer = 604;
+        validator.register_player_with_server_time(stair_flyer, [0.0, 0.0, 0.0], 1_000, 1_000);
+        // Step 1: jump up 1.5m (budget 2.8 -> 1.3)
+        validator
+            .validate_move_with_server_time(
+                stair_flyer,
+                MoveSample {
+                    position: [0.5, 1.5, 0.0],
+                    timestamp_ms: 1_200,
+                    is_sprinting: false,
+                    is_jumping: true,
+                },
+                1_200,
+            )
+            .expect("first hop");
+        // Step 2: brief 50ms fake ground hover at y=1.5 (budget 1.3 + 0.14 = 1.44)
+        validator
+            .validate_move_with_server_time(
+                stair_flyer,
+                MoveSample {
+                    position: [0.7, 1.5, 0.0],
+                    timestamp_ms: 1_250,
+                    is_sprinting: false,
+                    is_jumping: false,
+                },
+                1_250,
+            )
+            .expect("brief hover");
+        // Step 3: immediately jump another +1.5m to y=3.0 -> exceeds jump budget!
+        let second_hop = validator.validate_move_with_server_time(
+            stair_flyer,
+            MoveSample {
+                position: [1.2, 3.0, 0.0],
+                timestamp_ms: 1_450,
+                is_sprinting: false,
+                is_jumping: true,
+            },
+            1_450,
+        );
+        assert!(matches!(second_hop, Err(MovementRejection::FlyHack { .. })));
+    }
+
+    #[test]
+    fn hmac_sha256_matches_nist_and_rfc4231_test_vectors() {
+        let to_hex = |bytes: &[u8; 32]| -> String {
+            bytes.iter().map(|b| format!("{:02x}", b)).collect()
+        };
+
+        // FIPS 180-4 SHA-256("abc")
+        assert_eq!(
+            to_hex(&sha256(b"abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        // FIPS 180-4 SHA-256("")
+        assert_eq!(
+            to_hex(&sha256(b"")),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        // RFC 4231 Test Case 2: HMAC-SHA256("Jefe", "what do ya want for nothing?")
+        assert_eq!(
+            to_hex(&hmac_sha256(b"Jefe", b"what do ya want for nothing?")),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        // RFC 4231 Test Case 6 (key > 64 bytes: 131 bytes of 0xaa)
+        let long_key = [0xaa_u8; 131];
+        assert_eq!(
+            to_hex(&hmac_sha256(
+                &long_key,
+                b"Test Using Larger Than Block-Size Key - Hash Key First"
+            )),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
+    }
+
+    #[test]
+    fn session_auth_hmac_sha256_enforces_integrity_expiry_revocation_and_env_secret() {
+        let secret = b"veldris-production-hmac-sha256-secret";
+        let mut validator = SessionAuthValidator::with_signing_secret(secret.to_vec());
+
+        // 1. Valid HMAC-SHA256 token with expiry passes before deadline
+        let valid_token = SessionAuthValidator::sign_token_with_expiry(42, 7001, 50_000, secret);
+        assert!(valid_token.starts_with("v2.42.7001.50000."));
+        let id = validator
+            .validate_at(&valid_token, 49_999)
+            .expect("valid unexpired HMAC-SHA256 token must pass");
+        assert_eq!(
+            id,
+            ValidatedSession {
+                account_id: 42,
+                session_id: 7001,
+            }
+        );
+
+        // 2. Forged/tampered MAC tag fails
+        let mut forged_tag = valid_token.clone();
+        let last = forged_tag.pop().unwrap();
+        forged_tag.push(if last == '0' { '1' } else { '0' });
+        assert_eq!(
+            validator.validate_at(&forged_tag, 49_999),
+            Err(SessionError::InvalidSessionToken)
+        );
+
+        // 3. Tampered expiry field fails MAC verification
+        let tampered_expiry = valid_token.replacen(".50000.", ".99999.", 1);
+        assert_eq!(
+            validator.validate_at(&tampered_expiry, 49_999),
+            Err(SessionError::InvalidSessionToken)
+        );
+
+        // 4. Expired token fails at or after expires_at_ms
+        assert_eq!(
+            validator.validate_at(&valid_token, 50_000),
+            Err(SessionError::ExpiredSessionToken {
+                expires_at_ms: 50_000,
+                now_ms: 50_000,
+            })
+        );
+
+        // 5. Revoking the token prevents replay even before expiry
+        assert!(validator.revoke_token(&valid_token));
+        assert!(validator.is_token_revoked(&valid_token));
+        assert_eq!(
+            validator.validate_at(&valid_token, 10_000),
+            Err(SessionError::RevokedSessionToken)
+        );
+
+        // 6. Revoking a session blocks all tokens (including newly signed ones) for that session_id
+        let kick_token = SessionAuthValidator::sign_token_with_expiry(42, 8888, 90_000, secret);
+        assert!(validator.validate_at(&kick_token, 10_000).is_ok());
+        assert!(validator.revoke_session(8888));
+        assert!(validator.is_session_revoked(8888));
+        assert_eq!(
+            validator.validate_at(&kick_token, 10_000),
+            Err(SessionError::RevokedSessionToken)
+        );
+
+        // 7. Runtime env var helper (`VELDRIS_AUTH_SECRET`)
+        let prev = std::env::var(AUTH_SECRET_ENV_VAR).ok();
+        std::env::set_var(AUTH_SECRET_ENV_VAR, "env-secret-veldris-256");
+        let env_validator = SessionAuthValidator::from_env().expect("loads VELDRIS_AUTH_SECRET");
+        let env_token = SessionAuthValidator::sign_token(99, 555, b"env-secret-veldris-256");
+        assert_eq!(
+            env_validator.validate(&env_token),
+            Ok(ValidatedSession {
+                account_id: 99,
+                session_id: 555,
+            })
+        );
+        match prev {
+            Some(v) => std::env::set_var(AUTH_SECRET_ENV_VAR, v),
+            None => std::env::remove_var(AUTH_SECRET_ENV_VAR),
+        }
+    }
+
+    #[test]
+    fn client_send_budget_drains_oversized_ordered_event_without_deadlock() {
+        let mut budget = ClientSendBudget::default();
+        assert_eq!(budget.burst_bytes(), CLIENT_BURST_BYTES); // 4096 B
+
+        // 1. Frame exceeding hard safety ceiling (> 64 KiB) is cleanly rejected on enqueue
+        let too_big = budget.try_enqueue_ordered_event(1_000, vec![0xFF; MAX_ORDERED_EVENT_BYTES + 1]);
+        assert!(matches!(
+            too_big,
+            Err(ProtoError::PayloadTooLarge {
+                max: MAX_ORDERED_EVENT_BYTES,
+                ..
+            })
+        ));
+        assert_eq!(budget.pending_ordered_count(), 0);
+
+        // 2. Enqueue a 5,000-byte ordered event (> 4,096 B burst) followed by a 128-byte event
+        let seq_big = budget
+            .try_enqueue_ordered_event(1_000, vec![0xAB; 5_000])
+            .expect("5000 B <= 64 KiB cap");
+        let seq_next = budget
+            .try_enqueue_ordered_event(1_000, vec![0xCD; 128])
+            .expect("128 B follow-up");
+
+        // Tick 0 (t=1000): 5,000-byte event drains immediately when tick accumulator is empty,
+        // carrying forward -904 B debt (4096 - 5000 = -904) without stalling!
+        let plan0 = budget.plan_tick(1_000, Vec::new(), 30);
+        assert_eq!(plan0.sent_ordered_events.len(), 1);
+        assert_eq!(plan0.sent_ordered_events[0].seq, seq_big);
+        assert_eq!(plan0.bytes_spent, 5_000);
+        assert!(budget.available_bytes() < 0.0);
+        assert!(!plan0.should_disconnect);
+
+        // Tick 1 (t=1050, +50ms refills +1228.8 B -> +324.8 B available):
+        // The follow-up 128-byte ordered event drains cleanly with zero deadlock and zero disconnect!
+        let plan1 = budget.plan_tick(1_050, Vec::new(), 30);
+        assert_eq!(plan1.sent_ordered_events.len(), 1);
+        assert_eq!(plan1.sent_ordered_events[0].seq, seq_next);
+        assert_eq!(budget.pending_ordered_count(), 0);
+        assert!(!plan1.should_disconnect);
+        assert!(!budget.should_disconnect());
+    }
+
+    #[test]
+    fn decode_client_cmd_json_validates_finite_floats_string_caps_and_coordinate_bounds() {
+        // 1. JSON float overflowing f32 into +Infinity (`1e40`) MUST be rejected on decode
+        let inf_move = br#"{"type":"Move","seq":1,"timestamp_ms":100,"position":[1e40,0.0,0.0],"yaw":0.0,"is_sprinting":false}"#;
+        assert_eq!(
+            decode_client_cmd(WireCodec::JsonNdjson, inf_move),
+            Err(SessionError::Codec(ProtoError::NonFiniteFloat))
+        );
+
+        // 2. Negative Infinity (`-1e40`) in aim_yaw MUST be rejected on decode
+        let neg_inf_skill = br#"{"type":"CastSkill","skill":"MageBolt","target_entity":null,"aim_yaw":-1e40}"#;
+        assert_eq!(
+            decode_client_cmd(WireCodec::JsonNdjson, neg_inf_skill),
+            Err(SessionError::Codec(ProtoError::NonFiniteFloat))
+        );
+
+        // 3. Literal NaN / Infinity JSON tokens MUST be rejected
+        let literal_nan = br#"{"type":"Move","seq":1,"timestamp_ms":100,"position":[NaN,0.0,0.0],"yaw":0.0,"is_sprinting":false}"#;
+        assert!(matches!(
+            decode_client_cmd(WireCodec::JsonNdjson, literal_nan),
+            Err(SessionError::InvalidJsonFrame(_))
+        ));
+
+        // 4. Finite coordinate outside CompactBinary i32-cm bounds (±21,474,836.47 m) MUST be rejected identically
+        let oob_coord = br#"{"type":"Jump","seq":2,"timestamp_ms":150,"position":[50000000.0,0.0,0.0],"yaw":0.0}"#;
+        assert!(matches!(
+            decode_client_cmd(WireCodec::JsonNdjson, oob_coord),
+            Err(SessionError::Codec(ProtoError::CoordinateOutOfRange { .. }))
+        ));
+
+        // 5. Overlong string in JSON Handshake (> MAX_WIRE_STRING_BYTES) MUST be rejected on decode
+        let long_tok = "a".repeat(MAX_WIRE_STRING_BYTES + 1);
+        let long_hs = format!(
+            r#"{{"type":"Handshake","protocol_version":1,"preferred_codec":"JsonNdjson","session_token":"{}"}}"#,
+            long_tok
+        );
+        assert!(matches!(
+            decode_client_cmd(WireCodec::JsonNdjson, long_hs.as_bytes()),
+            Err(SessionError::StringTooLong { .. })
+        ));
+
+        // 6. Oversized > 64 KiB JSON payload MUST be rejected on decode
+        let huge_payload = vec![b' '; MAX_FRAME_BYTES + 1];
+        assert!(matches!(
+            decode_client_cmd(WireCodec::JsonNdjson, &huge_payload),
+            Err(SessionError::Codec(ProtoError::PayloadTooLarge { .. }))
+        ));
+
+        // 7. Server event JSON decode also enforces finite floats & string bounds
+        let inf_combat = br#"{"type":"CombatEvent","attacker_id":1,"target_id":2,"skill":"FighterStrike","damage":1e40,"target_hp_byte":100,"lethal_kill":false,"attacker_pvp":"Neutral"}"#;
+        assert_eq!(
+            decode_server_event(WireCodec::JsonNdjson, inf_combat),
+            Err(SessionError::Codec(ProtoError::NonFiniteFloat))
+        );
+    }
+
+    #[test]
+    fn newly_entered_mid_and_far_entities_replicate_immediately_on_first_tick() {
+        let viewer_id = 77_777u64;
+        let viewer_pos = [0.0, 1.0, 0.0];
+        let perms = ViewerPermissions::new(viewer_id);
+        let mut replicator = ViewerReplicator::new(viewer_id);
+
+        // Seed 96 incumbents:
+        // - IDs 1..=32 at 5..=20.5 m (Near)
+        // - IDs 33..=64 at 30..=45.5 m (Mid)
+        // - IDs 65..=96 at 70..=85.5 m (Far)
+        let mut candidates: Vec<AuthoritativeEntitySnapshot> = (1..=32u64)
+            .map(|id| make_actor(id, 5.0 + (id as f32) * 0.5, 0.0))
+            .chain((33..=64u64).map(|id| make_actor(id, 30.0 + ((id - 33) as f32) * 0.5, 0.0)))
+            .chain((65..=96u64).map(|id| make_actor(id, 70.0 + ((id - 65) as f32) * 0.5, 0.0)))
+            .collect();
+
+        // Populate initial baseline on tick 0
+        let _ = replicator.step_tick(0, 1_000, viewer_pos, &perms, &candidates);
+        assert_eq!(replicator.tier_counts().total(), MAX_REPLICATED_ACTORS);
+
+        // Pick a tick `t` and two brand-new entity IDs (one entering Mid, one entering Far)
+        // whose staggered schedule is explicitly NOT due on tick `t`.
+        let entry_tick = 5u64;
+        let new_mid_id = (10_000..20_000u64)
+            .find(|&id| !is_movement_due_on_tick(viewer_id, id, ReplicationTier::Mid, entry_tick))
+            .expect("find off-phase mid id");
+        let new_far_id = (20_000..30_000u64)
+            .find(|&id| !is_movement_due_on_tick(viewer_id, id, ReplicationTier::Far, entry_tick))
+            .expect("find off-phase far id");
+
+        // Replace one Mid incumbent (64) and one Far incumbent (96) with the newly entered entities
+        // placed strictly closer than the evicted incumbents past the 3 m hysteresis margin.
+        candidates.retain(|c| c.entity_id != 64 && c.entity_id != 96);
+        candidates.push(make_actor(new_mid_id, 28.0, 0.0)); // lands in Mid tier (rank ~32)
+        candidates.push(make_actor(new_far_id, 66.0, 0.0)); // lands in Far tier (rank ~64)
+
+        let out = replicator.step_tick(entry_tick, 1_250, viewer_pos, &perms, &candidates);
+        assert_eq!(replicator.active_tier(new_mid_id), Some(ReplicationTier::Mid));
+        assert_eq!(replicator.active_tier(new_far_id), Some(ReplicationTier::Far));
+        assert!(out.entered_entities.contains(&new_mid_id));
+        assert!(out.entered_entities.contains(&new_far_id));
+
+        // BOTH newly entered Mid and Far entities MUST be replicated on `entry_tick` itself
+        // (zero-latency first snapshot instead of waiting up to 10 ticks)!
+        let sent_ids: std::collections::HashSet<u64> = out
+            .transmit_plan
+            .sent_movements
+            .iter()
+            .map(|m| m.entity_id)
+            .collect();
+        assert!(
+            sent_ids.contains(&new_mid_id),
+            "newly entered Mid entity must replicate immediately on first tick"
+        );
+        assert!(
+            sent_ids.contains(&new_far_id),
+            "newly entered Far entity must replicate immediately on first tick"
+        );
     }
 }

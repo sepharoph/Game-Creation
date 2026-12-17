@@ -267,7 +267,36 @@
   - **Persistent Card Collection, Custom Decks & Universal `Cardsmith` Profession (`Chronicles of Veldris`):**
     - **Persistent Collection & Custom Deck Building:** All cards earned via Starter Tavern Decks, Town Quests, Tavern Rival duels, collectible Lore Books, 16-player Tournament finishes, or Cardsmith crafting are stored permanently in the player's `CardCollection` ledger (zero paid packs). Players assemble and save up to **10 custom decks** (`20–30` cards, **`30`-card** standard for 16-player tournaments; max **`2`** copies per standard card, max **`1`** copy per `LoreHero` legend) strictly from cards they own—validated on tournament queue entry. Surplus copies can be traded player-to-player or salvaged into Runed Vellum and Luminous Ink.
     - **Universal `Cardsmith` Profession (`CardsmithApron` + `InscribingQuill`):** Open to **all 9 playable races** with no profession cap (and subject to the standard `+35%` incoming PvP damage vulnerability while wearing `CardsmithApron` outside safe zones). Players craft cards at Tavern Scriptorium Desks, Player House Study Desks, or Guild Hall Vellum Presses under strict effectiveness level gates: **`Common` (`Lv 1`)**, **`Uncommon` (`Lv 20`)**, **`Rare` (`Lv 45`)**, **`Epic` (`Lv 70`)**, and **`Mythic / LoreHero` (`Lv 90`)**.
-- **PvE Content (Open-World Bosses, Dungeons, Grind Zones):** *TBD*
+- **Complete 13-Profession Universal Gathering & Crafting Ecosystem (Race-Agnostic, Unlimited Jobs, Uniform+Tool Gated):**
+  - **6 Gathering Professions:**
+    1. **Mining (Dedicated Named Map Mines):** Specific named Mine locations across Veldris (*Ironhollow Quarry*, *Silvervein Deep*, *Obsidian Hollow*, *Sunstone Delve*, *Mithril Abyss*, *Runesteel Caldera*) yield tiered ores feeding **Blacksmithing**.
+    2. **Lumberjack:** Vast conifer/oak forests with deterministic tree felling & regrowth feeding **Woodworking**.
+    3. **Skinning:** Hides and pelts from felled beasts feeding **Leatherworking**.
+    4. **Hunting:** Stalking & dressing wild game across biomes for meats (venison, wild boar, highland elk, drake flank) feeding **Cooking** (pairs naturally with Skinning).
+    5. **Fishing:** Rivers, lakes, coasts & deep-sea shoals for fish meats feeding **Cooking** (+ rare scales/oils for **Apothecary**).
+    6. **Gardening (Wild Foraging + Plantable House/Guild Hall Plots — Locked 1A):** Foraging wild flowers, herbs, vegetables & fruits across biomes AND tending plantable garden beds at player Houses & Guild Halls for rare crops feeding both **Apothecary** and **Cooking**.
+  - **7 Crafting Professions:**
+    7. **Blacksmithing (Plate Armor & Metal Weapons ONLY):** Crafts **Plate Armor**, **1H/2H Swords**, **Polearms**, **1H/2H Axes**, **1H/2H Maces**, **Daggers**, and **Shields** — explicitly **excluding Bows and Wooden Staves**.
+    8. **Woodworking:** Uses Lumberjack timber to craft **Bows**, **Crossbows**, **1H/2H Staves**, AND **Furniture, Fixtures & Decor** for **Player Houses, Castles, and Clan/Guild Halls** (tables, thrones, weapon racks, bookshelves, beds, alchemy benches, banners, timber fortifications).
+    9. **Leatherworking:** Crafts **Leather Armor**, quivers, saddles & pouches.
+    10. **Weaving:** Crafts **Cloth Armor**, cloaks, guild tabards & tapestries.
+    11. **Cooking (Timed Well-Fed Buffs — Locked 2A):** Combines Hunting meats, Fishing meats & Gardening produce into meals & guild feasts granting **30–60 min stat/regen buffs** (strictly **1 active Meal Buff + 1 active Apothecary Elixir/Potion Buff** at a time for clean PvP/Siege balance).
+    12. **Apothecary (Locked 2A):** Uses Gardening flowers/herbs (+ rare reagents) to brew **Potions, Elixirs, Salves & Antidotes** (max 1 active Elixir alongside 1 active Meal Buff).
+    13. **Cardsmith:** Crafts collectible cards for *Chronicles of Veldris* (`CardCollection` + skill-level card tiers).
+- **Lv. 1–60 Equipment Progression, Lv. 30+ Set Bonuses, WoW×L2 Weapons & Zero-Safe-Floor Enchanting:**
+  - **3 Armor Weights Across ~15 Named Tiers (Every 3–5 Levels: Lv. 1, 5, 9, 13, 17, 21, 25, 30, 34, 38, 42, 46, 50, 55, 60):** **Cloth**, **Leather**, and **Plate** obtainable via **Monster/NPC Drops**, **Town Merchants/Auction House**, OR **Player Crafting**.
+  - **Lv. 30+ Graduated 2 / 3 / 4 / 5-Piece Set Bonuses *(Helm, Chest, Legs, Gloves, Boots)*:** Levels 1–29 stay clean standalone pieces; starting at Lv. 30, matching sets grant modest incremental bonuses at 2, 3, 4, and 5 pieces that steadily grow in impact through Lv. 60 to reward set continuity.
+  - **WoW × Lineage 2 Weapon System & Per-Weapon Proficiency (`1..=300`, capped at `Level × 5`):**
+    - Characters build independent **Weapon Skill** by fighting with each weapon family (improving hit accuracy, crit precision & glancing-blow mitigation).
+    - **Class-Tied Affinities:** Archers/Rangers are tied to **Bows & Crossbows** (+ Daggers backup); Mages wield **2H Staves**, **1H Staves** (+ offhand focus/tome), and **Daggers**; Shield-capable classes (Tanks, armored Clerics/Healers & eligible Fighters) pair **Shields** with appropriate **1H weapons**; Melee Fighters/Knights wield **Two-Handed Swords**, **Polearms**, 1H+Shield, Axes, Maces, or Dual-Wield per specialization.
+  - **High-Stakes Lineage 2 Enchanting — ZERO Safe `+1..+3` Floor (Locked 3A):**
+    - Every enchant scroll starting at **`+0 → +1`** carries a small, steadily growing chance to break the item (server-authoritative RNG + Class A WAL atomic commit; strict Zero Pay-to-Win).
+    - On break, the item shatters into **Enchantment Crystals/Shards** proportional to its tier & enchant level for crafters/alchemists to recycle (healthy permanent item sink).
+- **PvE Content — Multi-Day Epic Raid Bosses, Attunement Quests & Iconic Boss Jewels (100% Original Veldris IP):**
+  - **Lair Raid Bosses (`9–18` players, `24–48h` randomized respawn):** Scaled party loot, Enchant Scrolls, rare crafting mats & slim chance at a **Lesser Boss Jewel**.
+  - **Grand Sanctum Bosses (`27–45` players, `3–5 day` randomized respawn, Mandatory Boss Entry Quest):** Forged Lair Seal/Ward required to enter; drops multiple Set Pieces, High-Tier Enchant Scrolls, Boss Reagents & rare **Grand Boss Ring/Earring**.
+  - **Calamity / Elder World Bosses (`45–90+` players, `7–11 day` randomized respawn, Multi-Step Lore Attunement Quest + Open Contested Lair PvP):** Scaled multi-party Raid Caches + ultra-rare **Mythic Boss Relic Jewels** (*Signet of the Ash-King*, *Earring of the Tempest Wyrm*, *Tear of Vaelor*, *Band of the Shattered Sun*, *Collar of the Hollow Sovereign* — strictly earn-only, zero pay-to-win).
+- **Client Footprint Target:** **~60–75 GB Base Install** (UE 5.9 IoStore + Oodle Kraken, playable at **~12–15 GB Chunk 0** for Valenford + Tavern while outer regions stream) + optional free **25–35 GB 4K Ultra Texture Pack** DLC.
 
 ---
 

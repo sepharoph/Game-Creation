@@ -6,15 +6,20 @@
 //! negotiated exactly once during the authenticated session handshake.
 
 use crate::codec::{
-    client_opcode, dequantize_vec3_cm_i32, dequantize_yaw_u16, extract_frame, quantize_vec3_cm_i32,
-    quantize_yaw_u16, server_opcode, BinaryClientPacket, BinaryServerPacket, CompactEntityDelta,
-    PackedEntityState, ProtoError, PvpFlagState, StarterSkill, FRAME_HEADER_LEN, MAX_FRAME_BYTES,
-    MAX_PAYLOAD_BYTES, PROTOCOL_MAGIC_VERSION,
+    client_opcode, dequantize_vec3_cm_i32, dequantize_yaw_u16, extract_frame,
+    quantize_vec3_cm_i32, quantize_yaw_u16, server_opcode, validate_position_bounds,
+    BinaryClientPacket, BinaryServerPacket, CompactEntityDelta, PackedEntityState, ProtoError,
+    PvpFlagState, StarterSkill, FRAME_HEADER_LEN, MAX_FRAME_BYTES, MAX_PAYLOAD_BYTES,
+    PROTOCOL_MAGIC_VERSION,
 };
 use crate::replicator::VisibleEntityRecord;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
+
+/// Environment variable storing the runtime HMAC-SHA256 signing secret.
+pub const AUTH_SECRET_ENV_VAR: &str = "VELDRIS_AUTH_SECRET";
 
 /// Canonical wire protocol version negotiated during session handshake.
 pub const PROTOCOL_VERSION: u8 = 1;
@@ -75,6 +80,15 @@ pub enum SessionError {
     #[error("invalid or unregistered session token")]
     InvalidSessionToken,
 
+    #[error("session token expired at {expires_at_ms}ms (current time {now_ms}ms)")]
+    ExpiredSessionToken { expires_at_ms: u64, now_ms: u64 },
+
+    #[error("session token or session has been revoked")]
+    RevokedSessionToken,
+
+    #[error("missing or empty runtime auth secret in environment variable {AUTH_SECRET_ENV_VAR}")]
+    MissingAuthSecret,
+
     #[error("session has not completed authenticated handshake")]
     SessionNotAuthenticated,
 
@@ -101,15 +115,27 @@ pub struct ValidatedSession {
     pub session_id: u64,
 }
 
+#[derive(Debug, Clone)]
+struct RegisteredTokenEntry {
+    identity: ValidatedSession,
+    expires_at_ms: Option<u64>,
+}
+
 /// Authoritative validator for non-empty signed or registered session tokens.
 ///
 /// Supports both:
-/// - Explicitly registered tokens (`register_token`), and
-/// - Stateless HMAC-style keyed signed tokens (`sign_token` + `with_signing_secret`)
-///   formatted as `v1.<account_id>.<session_id>.<16-hex-tag>`.
+/// - Explicitly registered tokens (`register_token` / `register_token_with_expiry`), and
+/// - Stateless RFC 2104 **HMAC-SHA256** signed tokens (`sign_token` / `sign_token_with_expiry`
+///   + `with_signing_secret` / `from_env`) formatted as
+///   `v2.<account_id>.<session_id>.<expires_at_ms>.<64-hex-hmac-sha256>`.
+///
+/// Enforces token expiration and supports explicit token and session revocation
+/// (`revoke_token` / `revoke_session`) so logged-out or kicked tokens can never be replayed.
 #[derive(Debug, Clone, Default)]
 pub struct SessionAuthValidator {
-    registered_tokens: HashMap<String, ValidatedSession>,
+    registered_tokens: HashMap<String, RegisteredTokenEntry>,
+    revoked_tokens: HashSet<String>,
+    revoked_sessions: HashSet<u64>,
     signing_secret: Option<Vec<u8>>,
 }
 
@@ -119,58 +145,174 @@ impl SessionAuthValidator {
         Self::default()
     }
 
-    /// Create a validator capable of verifying signed session tokens minted with `secret`.
+    /// Create a validator capable of verifying HMAC-SHA256 signed session tokens minted with `secret`.
     pub fn with_signing_secret(secret: impl Into<Vec<u8>>) -> Self {
         Self {
             registered_tokens: HashMap::new(),
+            revoked_tokens: HashSet::new(),
+            revoked_sessions: HashSet::new(),
             signing_secret: Some(secret.into()),
         }
     }
 
-    /// Register a pre-issued opaque session token for `(account_id, session_id)`.
+    /// Read the runtime signing secret from [`AUTH_SECRET_ENV_VAR`] (`VELDRIS_AUTH_SECRET`).
+    ///
+    /// Returns `Err(SessionError::MissingAuthSecret)` if unset or empty/whitespace-only.
+    pub fn from_env() -> Result<Self, SessionError> {
+        let secret = std::env::var(AUTH_SECRET_ENV_VAR)
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .ok_or(SessionError::MissingAuthSecret)?;
+        Ok(Self::with_signing_secret(secret.into_bytes()))
+    }
+
+    /// Load signing secret from [`AUTH_SECRET_ENV_VAR`] (`VELDRIS_AUTH_SECRET`) if present and
+    /// non-empty, falling back to `fallback_secret` (convenient for dev/test harnesses).
+    pub fn from_env_or_secret(fallback_secret: impl Into<Vec<u8>>) -> Self {
+        match Self::from_env() {
+            Ok(v) => v,
+            Err(_) => Self::with_signing_secret(fallback_secret),
+        }
+    }
+
+    /// Register a pre-issued opaque session token for `(account_id, session_id)` without expiry.
     pub fn register_token(
         &mut self,
         token: impl Into<String>,
         account_id: u64,
         session_id: u64,
     ) -> Result<(), SessionError> {
+        self.register_token_with_expiry(token, account_id, session_id, None)
+    }
+
+    /// Register a pre-issued opaque session token with an optional `expires_at_ms` deadline.
+    pub fn register_token_with_expiry(
+        &mut self,
+        token: impl Into<String>,
+        account_id: u64,
+        session_id: u64,
+        expires_at_ms: Option<u64>,
+    ) -> Result<(), SessionError> {
         let token = token.into();
         if token.trim().is_empty() {
             return Err(SessionError::EmptySessionToken);
         }
+        self.revoked_tokens.remove(&token);
         self.registered_tokens.insert(
             token,
-            ValidatedSession {
-                account_id,
-                session_id,
+            RegisteredTokenEntry {
+                identity: ValidatedSession {
+                    account_id,
+                    session_id,
+                },
+                expires_at_ms,
             },
         );
         Ok(())
     }
 
-    /// Revoke a previously registered session token.
+    /// Revoke a registered or stateless signed session token so it can never be replayed.
+    ///
+    /// Returns `true` if the token was actively registered or newly added to the revocation list.
     pub fn revoke_token(&mut self, token: &str) -> bool {
-        self.registered_tokens.remove(token).is_some()
+        let removed_reg = self.registered_tokens.remove(token).is_some();
+        let added_revoked = if !token.trim().is_empty() {
+            self.revoked_tokens.insert(token.to_string())
+        } else {
+            false
+        };
+        removed_reg || added_revoked
     }
 
-    /// Mint a deterministic signed session token verifiable by any validator sharing `secret`.
+    /// Revoke an entire `session_id` (e.g., on logout or anti-cheat kick), blocking all
+    /// registered and stateless HMAC-SHA256 tokens carrying that `session_id`.
+    pub fn revoke_session(&mut self, session_id: u64) -> bool {
+        let before_len = self.registered_tokens.len();
+        self.registered_tokens
+            .retain(|_, entry| entry.identity.session_id != session_id);
+        let removed_any = self.registered_tokens.len() < before_len;
+        let newly_revoked = self.revoked_sessions.insert(session_id);
+        removed_any || newly_revoked
+    }
+
+    /// Whether a specific token string has been explicitly revoked.
+    #[inline]
+    pub fn is_token_revoked(&self, token: &str) -> bool {
+        self.revoked_tokens.contains(token)
+    }
+
+    /// Whether `session_id` has been explicitly revoked.
+    #[inline]
+    pub fn is_session_revoked(&self, session_id: u64) -> bool {
+        self.revoked_sessions.contains(&session_id)
+    }
+
+    /// Mint a deterministic non-expiring HMAC-SHA256 signed session token verifiable by any
+    /// validator sharing `secret`.
     pub fn sign_token(account_id: u64, session_id: u64, secret: &[u8]) -> String {
-        let tag = compute_keyed_tag(account_id, session_id, secret);
-        format!("v1.{}.{}.{:016x}", account_id, session_id, tag)
+        Self::sign_token_with_expiry(account_id, session_id, 0, secret)
     }
 
-    /// Validate a client's `session_token` before admitting any gameplay command.
+    /// Mint a deterministic HMAC-SHA256 signed session token expiring at `expires_at_ms`
+    /// (`0` denotes no expiration).
+    pub fn sign_token_with_expiry(
+        account_id: u64,
+        session_id: u64,
+        expires_at_ms: u64,
+        secret: &[u8],
+    ) -> String {
+        let payload = format!("v2.{}.{}.{}", account_id, session_id, expires_at_ms);
+        let mac = hmac_sha256(secret, payload.as_bytes());
+        format!("{}.{}", payload, encode_hex_32(&mac))
+    }
+
+    /// Validate a client's `session_token` against the current wall-clock time (`UNIX_EPOCH` ms).
     pub fn validate(&self, token: &str) -> Result<ValidatedSession, SessionError> {
+        self.validate_at(token, current_unix_ms())
+    }
+
+    /// Validate a client's `session_token` at an explicit authoritative timestamp `now_ms`.
+    ///
+    /// Enforces:
+    /// 1. Non-empty token string,
+    /// 2. Explicit token revocation (`revoke_token`) and session revocation (`revoke_session`),
+    /// 3. Constant-time HMAC-SHA256 tag verification (for signed tokens),
+    /// 4. Token expiration (`expires_at_ms != 0 && now_ms >= expires_at_ms`).
+    pub fn validate_at(&self, token: &str, now_ms: u64) -> Result<ValidatedSession, SessionError> {
         if token.trim().is_empty() {
             return Err(SessionError::EmptySessionToken);
         }
 
-        if let Some(identity) = self.registered_tokens.get(token) {
-            return Ok(identity.clone());
+        if self.revoked_tokens.contains(token) {
+            return Err(SessionError::RevokedSessionToken);
+        }
+
+        if let Some(entry) = self.registered_tokens.get(token) {
+            if self.revoked_sessions.contains(&entry.identity.session_id) {
+                return Err(SessionError::RevokedSessionToken);
+            }
+            if let Some(exp) = entry.expires_at_ms {
+                if now_ms >= exp {
+                    return Err(SessionError::ExpiredSessionToken {
+                        expires_at_ms: exp,
+                        now_ms,
+                    });
+                }
+            }
+            return Ok(entry.identity.clone());
         }
 
         if let Some(secret) = &self.signing_secret {
-            if let Some(identity) = verify_signed_token(token, secret) {
+            if let Some((identity, expires_at_ms)) = verify_signed_token(token, secret) {
+                if self.revoked_sessions.contains(&identity.session_id) {
+                    return Err(SessionError::RevokedSessionToken);
+                }
+                if expires_at_ms != 0 && now_ms >= expires_at_ms {
+                    return Err(SessionError::ExpiredSessionToken {
+                        expires_at_ms,
+                        now_ms,
+                    });
+                }
                 return Ok(identity);
             }
         }
@@ -179,41 +321,204 @@ impl SessionAuthValidator {
     }
 }
 
-fn compute_keyed_tag(account_id: u64, session_id: u64, secret: &[u8]) -> u64 {
-    // Keyed FNV-1a + SplitMix64 finalization (deterministic, zero external crypto deps).
-    let mut h: u64 = 0xCBF2_9CE4_8422_2325 ^ account_id.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    for &b in secret {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x0000_0100_0000_01B3);
+fn current_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+// ---------------------------------------------------------------------------
+// Pure-Rust FIPS 180-4 SHA-256 & RFC 2104 HMAC-SHA256 (Zero External Crates)
+// ---------------------------------------------------------------------------
+
+const SHA256_H0: [u32; 8] = [
+    0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a, 0x510e_527f, 0x9b05_688c, 0x1f83_d9ab,
+    0x5be0_cd19,
+];
+
+const SHA256_K: [u32; 64] = [
+    0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4,
+    0xab1c_5ed5, 0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3, 0x72be_5d74, 0x80de_b1fe,
+    0x9bdc_06a7, 0xc19b_f174, 0xe49b_69c1, 0xefbe_4786, 0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f,
+    0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da, 0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7,
+    0xc6e0_0bf3, 0xd5a7_9147, 0x06ca_6351, 0x1429_2967, 0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc,
+    0x5338_0d13, 0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85, 0xa2bf_e8a1, 0xa81a_664b,
+    0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070, 0x19a4_c116,
+    0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a, 0x5b9c_ca4f, 0x682e_6ff3,
+    0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208, 0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7,
+    0xc671_78f2,
+];
+
+fn sha256_compress(state: &mut [u32; 8], block: &[u8; 64]) {
+    let mut w = [0u32; 64];
+    for i in 0..16 {
+        let j = i * 4;
+        w[i] = u32::from_be_bytes([block[j], block[j + 1], block[j + 2], block[j + 3]]);
     }
-    h ^= session_id.rotate_left(17);
-    h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    h ^ (h >> 31)
+    for i in 16..64 {
+        let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+        let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16]
+            .wrapping_add(s0)
+            .wrapping_add(w[i - 7])
+            .wrapping_add(s1);
+    }
+
+    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
+    for i in 0..64 {
+        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+        let ch = (e & f) ^ ((!e) & g);
+        let temp1 = h
+            .wrapping_add(s1)
+            .wrapping_add(ch)
+            .wrapping_add(SHA256_K[i])
+            .wrapping_add(w[i]);
+        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+        let maj = (a & b) ^ (a & c) ^ (b & c);
+        let temp2 = s0.wrapping_add(maj);
+
+        h = g;
+        g = f;
+        f = e;
+        e = d.wrapping_add(temp1);
+        d = c;
+        c = b;
+        b = a;
+        a = temp1.wrapping_add(temp2);
+    }
+
+    state[0] = state[0].wrapping_add(a);
+    state[1] = state[1].wrapping_add(b);
+    state[2] = state[2].wrapping_add(c);
+    state[3] = state[3].wrapping_add(d);
+    state[4] = state[4].wrapping_add(e);
+    state[5] = state[5].wrapping_add(f);
+    state[6] = state[6].wrapping_add(g);
+    state[7] = state[7].wrapping_add(h);
 }
 
-fn constant_time_eq_u64(a: u64, b: u64) -> bool {
-    (a ^ b) == 0
+/// Compute a FIPS 180-4 SHA-256 digest in pure Rust with zero external dependencies.
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    let mut state = SHA256_H0;
+    let mut chunks = data.chunks_exact(64);
+    for chunk in chunks.by_ref() {
+        let block: &[u8; 64] = chunk.try_into().expect("64-byte chunk");
+        sha256_compress(&mut state, block);
+    }
+
+    let rem = chunks.remainder();
+    let mut tail = [0u8; 128];
+    tail[..rem.len()].copy_from_slice(rem);
+    tail[rem.len()] = 0x80;
+
+    let total_bits = (data.len() as u64).wrapping_mul(8);
+    let pad_len = if rem.len() + 1 + 8 <= 64 { 64 } else { 128 };
+    tail[pad_len - 8..pad_len].copy_from_slice(&total_bits.to_be_bytes());
+
+    let block0: &[u8; 64] = tail[0..64].try_into().expect("first tail block");
+    sha256_compress(&mut state, block0);
+    if pad_len == 128 {
+        let block1: &[u8; 64] = tail[64..128].try_into().expect("second tail block");
+        sha256_compress(&mut state, block1);
+    }
+
+    let mut out = [0u8; 32];
+    for (i, word) in state.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
 }
 
-fn verify_signed_token(token: &str, secret: &[u8]) -> Option<ValidatedSession> {
+/// Compute an RFC 2104 HMAC-SHA256 message authentication code in pure Rust.
+pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    let mut key_block = [0u8; 64];
+    if key.len() > 64 {
+        let hashed = sha256(key);
+        key_block[..32].copy_from_slice(&hashed);
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
+
+    let mut inner = Vec::with_capacity(64 + message.len());
+    for &b in &key_block {
+        inner.push(b ^ 0x36);
+    }
+    inner.extend_from_slice(message);
+    let inner_hash = sha256(&inner);
+
+    let mut outer = [0u8; 64 + 32];
+    for (dst, &b) in outer[..64].iter_mut().zip(key_block.iter()) {
+        *dst = b ^ 0x5c;
+    }
+    outer[64..].copy_from_slice(&inner_hash);
+    sha256(&outer)
+}
+
+#[inline]
+fn constant_time_eq_bytes(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    let mut diff: u8 = 0;
+    for i in 0..32 {
+        diff |= a[i] ^ b[i];
+    }
+    std::hint::black_box(diff) == 0
+}
+
+fn encode_hex_32(bytes: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
+    let bytes = hex.as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let hex_val = |c: u8| -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        }
+    };
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        let hi = hex_val(bytes[i * 2])?;
+        let lo = hex_val(bytes[i * 2 + 1])?;
+        out[i] = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+fn verify_signed_token(token: &str, secret: &[u8]) -> Option<(ValidatedSession, u64)> {
     let mut parts = token.split('.');
     let ver = parts.next()?;
     let account_str = parts.next()?;
     let session_str = parts.next()?;
+    let expires_str = parts.next()?;
     let tag_str = parts.next()?;
-    if parts.next().is_some() || ver != "v1" || tag_str.len() != 16 {
+    if parts.next().is_some() || ver != "v2" || tag_str.len() != 64 {
         return None;
     }
     let account_id = account_str.parse::<u64>().ok()?;
     let session_id = session_str.parse::<u64>().ok()?;
-    let provided_tag = u64::from_str_radix(tag_str, 16).ok()?;
-    let expected_tag = compute_keyed_tag(account_id, session_id, secret);
-    if constant_time_eq_u64(provided_tag, expected_tag) {
-        Some(ValidatedSession {
-            account_id,
-            session_id,
-        })
+    let expires_at_ms = expires_str.parse::<u64>().ok()?;
+    let provided_tag = decode_hex_32(tag_str)?;
+    let payload = format!("v2.{}.{}.{}", account_id, session_id, expires_at_ms);
+    let expected_tag = hmac_sha256(secret, payload.as_bytes());
+    if constant_time_eq_bytes(&provided_tag, &expected_tag) {
+        Some((
+            ValidatedSession {
+                account_id,
+                session_id,
+            },
+            expires_at_ms,
+        ))
     } else {
         None
     }
@@ -367,6 +672,16 @@ impl NegotiatedSession {
         cmd: &CanonicalClientCommand,
         validator: &SessionAuthValidator,
     ) -> Result<Option<CanonicalServerEvent>, SessionError> {
+        self.admit_command_at(cmd, validator, current_unix_ms())
+    }
+
+    /// Process a client command through the session gate at an explicit authoritative `now_ms`.
+    pub fn admit_command_at(
+        &mut self,
+        cmd: &CanonicalClientCommand,
+        validator: &SessionAuthValidator,
+        now_ms: u64,
+    ) -> Result<Option<CanonicalServerEvent>, SessionError> {
         match cmd {
             CanonicalClientCommand::Handshake {
                 protocol_version,
@@ -382,7 +697,7 @@ impl NegotiatedSession {
                         actual: *protocol_version,
                     });
                 }
-                let identity = validator.validate(session_token)?;
+                let identity = validator.validate_at(session_token, now_ms)?;
                 let session_id = identity.session_id;
                 self.codec = Some(*preferred_codec);
                 self.identity = Some(identity);
@@ -429,14 +744,19 @@ pub fn encode_client_cmd(
 }
 
 /// Decode a [`CanonicalClientCommand`] from wire bytes using the negotiated [`WireCodec`].
+///
+/// Validates finite floats, string length caps, and coordinate bounds identically for both
+/// `JsonNdjson` and `CompactBinary` frames.
 pub fn decode_client_cmd(
     codec: WireCodec,
     bytes: &[u8],
 ) -> Result<CanonicalClientCommand, SessionError> {
-    match codec {
-        WireCodec::JsonNdjson => decode_ndjson(bytes),
-        WireCodec::CompactBinary => decode_client_cmd_binary(bytes),
-    }
+    let cmd = match codec {
+        WireCodec::JsonNdjson => decode_ndjson(bytes)?,
+        WireCodec::CompactBinary => decode_client_cmd_binary(bytes)?,
+    };
+    validate_client_cmd_values(&cmd)?;
+    Ok(cmd)
 }
 
 /// Encode any [`CanonicalServerEvent`] using the negotiated [`WireCodec`].
@@ -452,26 +772,28 @@ pub fn encode_server_event(
 }
 
 /// Decode a [`CanonicalServerEvent`] from wire bytes using the negotiated [`WireCodec`].
+///
+/// Validates finite floats, string length caps, and coordinate bounds identically for both
+/// `JsonNdjson` and `CompactBinary` frames.
 pub fn decode_server_event(
     codec: WireCodec,
     bytes: &[u8],
 ) -> Result<CanonicalServerEvent, SessionError> {
-    match codec {
-        WireCodec::JsonNdjson => decode_ndjson(bytes),
-        WireCodec::CompactBinary => decode_server_event_binary(bytes),
-    }
+    let ev = match codec {
+        WireCodec::JsonNdjson => decode_ndjson(bytes)?,
+        WireCodec::CompactBinary => decode_server_event_binary(bytes)?,
+    };
+    validate_server_event_values(&ev)?;
+    Ok(ev)
 }
 
 // ---------------------------------------------------------------------------
 // Shared Validation & NDJSON Serializer
 // ---------------------------------------------------------------------------
 
-fn check_finite_vec3(v: [f32; 3]) -> Result<(), SessionError> {
-    if v[0].is_finite() && v[1].is_finite() && v[2].is_finite() {
-        Ok(())
-    } else {
-        Err(SessionError::Codec(ProtoError::NonFiniteFloat))
-    }
+fn check_position_vec3(v: [f32; 3]) -> Result<(), SessionError> {
+    validate_position_bounds(v)?;
+    Ok(())
 }
 
 fn check_finite(v: f32) -> Result<(), SessionError> {
@@ -497,7 +819,7 @@ fn validate_client_cmd_values(cmd: &CanonicalClientCommand) -> Result<(), Sessio
         CanonicalClientCommand::Handshake { session_token, .. } => check_wire_string(session_token),
         CanonicalClientCommand::Move { position, yaw, .. }
         | CanonicalClientCommand::Jump { position, yaw, .. } => {
-            check_finite_vec3(*position)?;
+            check_position_vec3(*position)?;
             check_finite(*yaw)
         }
         CanonicalClientCommand::CastSkill { aim_yaw, .. } => check_finite(*aim_yaw),
@@ -523,16 +845,16 @@ fn validate_server_event_values(ev: &CanonicalServerEvent) -> Result<(), Session
             ..
         } => {
             check_finite(*world_hour)?;
-            check_finite_vec3(*anchor_pos)?;
+            check_position_vec3(*anchor_pos)?;
             for ent in entities {
-                check_finite_vec3(ent.position)?;
+                check_position_vec3(ent.position)?;
                 check_finite(ent.yaw)?;
             }
             Ok(())
         }
         CanonicalServerEvent::EstateGuardView { guards, .. } => {
             for guard in guards {
-                check_finite_vec3(guard.position)?;
+                check_position_vec3(guard.position)?;
                 check_finite(guard.yaw)?;
                 check_wire_string(&guard.display_label)?;
             }

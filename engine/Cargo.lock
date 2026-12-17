@@ -634,6 +634,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gear_raid_sim"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "gethostname"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1666,6 +1674,29 @@ name = "pxfm"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
+
+[[package]]
+name = "qa_sim"
+version = "0.1.0"
+dependencies = [
+ "audio_engine",
+ "classes_olympiad",
+ "crafting_sim",
+ "gear_raid_sim",
+ "glam",
+ "housing_sim",
+ "net_mmo",
+ "net_proto",
+ "quest_sim",
+ "serde",
+ "serde_json",
+ "siege_sim",
+ "sim_kernel",
+ "tavern_games",
+ "tokio",
+ "world_schema",
+ "world_store",
+]
 
 [[package]]
 name = "quest_sim"
