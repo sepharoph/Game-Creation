@@ -13,6 +13,7 @@
 #include "ForgeMmoSubsystem.h"
 #include "ForgePlayerCharacter.h"
 #include "ForgeQuestNpcSubsystem.h"
+#include "ForgeRpgSystemsSubsystem.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformTime.h"
@@ -514,6 +515,12 @@ void AFateHud::ProcessHudHotkeys()
 		return;
 	}
 
+	// Data-driven RPG reference panels.
+	if (PC->WasInputKeyJustPressed(EKeys::C)) ActiveRpgPanel = (ActiveRpgPanel == 1) ? INDEX_NONE : 1;
+	else if (PC->WasInputKeyJustPressed(EKeys::P)) ActiveRpgPanel = (ActiveRpgPanel == 0) ? INDEX_NONE : 0;
+	else if (PC->WasInputKeyJustPressed(EKeys::R)) ActiveRpgPanel = (ActiveRpgPanel == 2) ? INDEX_NONE : 2;
+
+
 	// PIE-safe HUD controls (zero collision with UE 5.9 F1-F5 viewmode, F8 eject, F9 screenshot, F11 fullscreen)
 	if (PC->WasInputKeyJustPressed(EKeys::PageUp))
 	{
@@ -614,6 +621,10 @@ void AFateHud::ProcessHudHotkeys()
 		else if (bBookReaderOpen)
 		{
 			bBookReaderOpen = false;
+		}
+		else if (ActiveRpgPanel != INDEX_NONE)
+		{
+			ActiveRpgPanel = INDEX_NONE;
 		}
 	}
 
@@ -1271,6 +1282,11 @@ void AFateHud::DrawHUD()
 		DrawLoreBookOverlay(MediumFont, SmallFont, ViewW, ViewH);
 	}
 
+	if (ActiveRpgPanel != INDEX_NONE && !bBookReaderOpen && !bDialogueActiveNow)
+	{
+		DrawRpgSystemsPanel(MediumFont, SmallFont, ViewW, ViewH);
+	}
+
 	// Process mouse hover & LMB clicks on [X] close buttons, NPC quest markers, and SWTOR dialogue wheel choices
 	UpdateQuestHudInteraction();
 
@@ -1280,6 +1296,7 @@ void AFateHud::DrawHUD()
 		if (AForgePlayerCharacter* ForgeChar = Cast<AForgePlayerCharacter>(PC->GetPawn()))
 		{
 			const bool bAnyModalOpen =
+				ActiveRpgPanel != INDEX_NONE ||
 				bBookReaderOpen ||
 				bKeybindsOverlayVisible ||
 				bLevelingPathsOverlayVisible ||
@@ -1298,6 +1315,32 @@ void AFateHud::DrawHUD()
 	DrawStatusToast(MediumFont, ViewW);
 }
 
+void AFateHud::DrawRpgSystemsPanel(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH)
+{
+	if (!Canvas || !GetGameInstance()) return;
+	const UForgeRpgSystemsSubsystem* Systems = GetGameInstance()->GetSubsystem<UForgeRpgSystemsSubsystem>();
+	if (!Systems) return;
+	const EForgeRpgPanel Panel = ActiveRpgPanel == 0 ? EForgeRpgPanel::Professions : (ActiveRpgPanel == 1 ? EForgeRpgPanel::Character : EForgeRpgPanel::RaidBosses);
+	const float PanelW = FMath::Min(1080.0f, ViewW - 48.0f);
+	const float PanelH = FMath::Min(640.0f, ViewH - 64.0f);
+	const float X = (ViewW - PanelW) * 0.5f;
+	const float Y = (ViewH - PanelH) * 0.5f;
+	DrawFramedBox(X, Y, PanelW, PanelH, FateHudPalette::PanelBg, FateHudPalette::GoldBorder, 2.0f);
+	DrawRect(FLinearColor(0.76f, 0.60f, 0.25f, 0.28f), X + 2.0f, Y + 2.0f, PanelW - 4.0f, 38.0f);
+	DrawText(Systems->GetPanelTitle(Panel), FateHudPalette::TitleGold, X + 16.0f, Y + 9.0f, MediumFont, 0.95f, false);
+	const TArray<FString> Lines = Systems->GetPanelLines(Panel);
+	float RowY = Y + 54.0f;
+	const float MaxY = Y + PanelH - 34.0f;
+	for (const FString& Line : Lines)
+	{
+		if (RowY + 24.0f > MaxY) break;
+		if (!Line.IsEmpty())
+			DrawWrappedText(Line, SmallFont, 0.88f, FateHudPalette::ParchmentText, X + 18.0f, RowY, PanelW - 36.0f, 40.0f, 1.0f);
+		RowY += 25.0f;
+	}
+	DrawText(TEXT("[C] Character  [P] Professions  [R] Raids  [Esc] Close"),
+		FateHudPalette::MutedText, X + 18.0f, Y + PanelH - 26.0f, SmallFont, 0.78f, false);
+}
 void AFateHud::DrawWorldNpcQuestMarkers(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH)
 {
 	ProjectedNpcBadges.Reset();

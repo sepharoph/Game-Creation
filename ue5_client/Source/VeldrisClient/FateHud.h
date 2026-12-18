@@ -11,6 +11,7 @@
 
 class UFont;
 class UForgeQuestNpcSubsystem;
+class UForgeRpgSystemsSubsystem;
 
 /**
  * Self-contained dark-fantasy medieval MMO HUD for Fate of the Future (World of Veldris).
@@ -240,6 +241,7 @@ private:
 	void DrawSwtorDialogueWheel(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH, float BottomAnchorY);
 	void DrawLevelingPathsOverlay(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH);
 	void DrawKeybindsOverlay(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH);
+	void DrawRpgSystemsPanel(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH);
 	void DrawSkillBars(UFont* SmallFont, float ViewH);
 	void DrawLoreBookOverlay(UFont* MediumFont, UFont* SmallFont, float ViewW, float ViewH);
 	void DrawStatusToast(UFont* MediumFont, float ViewW);
@@ -291,6 +293,7 @@ private:
 	static constexpr float CastFlashDurationSeconds = 0.30f;
 
 	int32 VisibleSkillBarCount = 2;
+	int32 ActiveRpgPanel = INDEX_NONE; // 0 professions, 1 character/enchanting, 2 raid bosses
 	EForgeGraphicsQuality ActiveGraphicsQuality = EForgeGraphicsQuality::High;
 
 	// Fixed-size 120-frame ring buffer (zero per-frame heap allocations)
