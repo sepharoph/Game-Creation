@@ -1,0 +1,102 @@
+{
+  "game_title": "Fate of the Future (World of Veldris)",
+  "schema_version": 1,
+  "zero_pay_to_win": true,
+  "equipment_progression": {
+    "armor_weights": ["Cloth", "Leather", "Plate"],
+    "armor_slots": ["Helm", "Chest", "Legs", "Gloves", "Boots"],
+    "tier_levels": [1, 5, 9, 13, 17, 21, 25, 30, 34, 38, 42, 46, 50, 55, 60],
+    "acquisition_sources": ["MonsterDrop", "NpcVendor", "PlayerCrafted", "RaidBossDrop"],
+    "set_bonus_start_level": 30,
+    "set_bonus_thresholds": [2, 3, 4, 5],
+    "set_bonus_ramp": "Minimal at Lv 30, steadily increasing in impact through Lv 60"
+  },
+  "weapon_system": {
+    "wow_proficiency_cap_formula": "character_level * 5 (max 300 at Lv 60)",
+    "blacksmithing_weapons": [
+      "OneHandSword",
+      "TwoHandSword",
+      "Polearm",
+      "OneHandAxe",
+      "TwoHandAxe",
+      "OneHandMace",
+      "TwoHandMace",
+      "Dagger",
+      "Shield"
+    ],
+    "woodworking_weapons": ["Bow", "Crossbow", "OneHandStaff", "TwoHandStaff"],
+    "class_affinities": {
+      "ArcherRanger": "Signature skills tied to Bow & Crossbow (+ Dagger backup, no Shield)",
+      "ArcaneMage": "2H Staff, 1H Staff (+ focus/tome), Dagger",
+      "ArmoredHealer": "1H/2H Staff, 1H/2H Mace, Dagger; Shields allowed with 1H Mace or 1H Staff",
+      "VanguardTank": "1H Sword/Axe/Mace + Shield, or 2H Sword/Polearm",
+      "MeleeKnightLancer": "2H Sword, Polearm, 1H/2H Axes & Maces, 1H + Shield",
+      "AssassinRogue": "Daggers, 1H Swords, secondary Bow"
+    }
+  },
+  "high_stakes_enchanting": {
+    "safe_enchant_floor": 0,
+    "max_enchant_level": 15,
+    "break_behavior": "Item destroyed and shatters into tier-scaled Enchantment Crystals/Shards",
+    "break_chance_percent_by_current_level": [
+      5.0, 9.0, 14.0, 20.0, 27.0, 35.0, 43.0, 51.0, 59.0, 67.0, 74.0, 80.0, 85.0, 89.0, 92.0
+    ]
+  },
+  "multi_day_raid_bosses": [
+    {
+      "boss_id": "boss_ironmaw_colossus",
+      "name": "Kragthar the Ironmaw",
+      "tier": "LairRaidBoss",
+      "level": 40,
+      "group_size": [9, 18],
+      "respawn_hours_window": [24, 48],
+      "entry_quest": null,
+      "contested_pvp_lair": false,
+      "iconic_jewel": "Seal of the Ironmaw (Ring)"
+    },
+    {
+      "boss_id": "boss_hollow_sovereign",
+      "name": "Morveth the Hollow Sovereign",
+      "tier": "LairRaidBoss",
+      "level": 50,
+      "group_size": [9, 18],
+      "respawn_hours_window": [30, 48],
+      "entry_quest": "quest_seal_of_mournhaven",
+      "contested_pvp_lair": true,
+      "iconic_jewel": "Collar of the Hollow Sovereign (Necklace)"
+    },
+    {
+      "boss_id": "boss_solmere_sun_tyrant",
+      "name": "Aurelion the Shattered Sun",
+      "tier": "GrandSanctumBoss",
+      "level": 58,
+      "group_size": [27, 45],
+      "respawn_hours_window": [72, 120],
+      "entry_quest": "quest_oath_of_the_shattered_sun",
+      "contested_pvp_lair": true,
+      "iconic_jewel": "Band of the Shattered Sun (Ring)"
+    },
+    {
+      "boss_id": "boss_tempest_wyrm",
+      "name": "Zypheron the Tempest Wyrm",
+      "tier": "CalamityWorldBoss",
+      "level": 60,
+      "group_size": [45, 90],
+      "respawn_hours_window": [168, 240],
+      "entry_quest": "quest_calamity_storm_attunement",
+      "contested_pvp_lair": true,
+      "iconic_jewel": "Earring of the Tempest Wyrm (Earring)"
+    },
+    {
+      "boss_id": "boss_ash_king_vaelor",
+      "name": "Maldrak the Ash-King",
+      "tier": "CalamityWorldBoss",
+      "level": 60,
+      "group_size": [54, 108],
+      "respawn_hours_window": [192, 264],
+      "entry_quest": "quest_chronicle_of_the_ash_king",
+      "contested_pvp_lair": true,
+      "iconic_jewel": "Signet of the Ash-King (Ring)"
+    }
+  ]
+}

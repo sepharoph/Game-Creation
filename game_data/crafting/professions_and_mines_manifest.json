@@ -1,0 +1,211 @@
+{
+  "game_title": "Fate of the Future (World of Veldris)",
+  "schema_version": 2,
+  "universal_rules": {
+    "race_agnostic": true,
+    "playable_races_allowed": 9,
+    "max_professions_per_character": null,
+    "uniform_and_tool_required": true,
+    "civilian_uniform_pvp_vulnerable": true,
+    "zero_pay_to_win": true
+  },
+  "professions": [
+    {
+      "id": "mining",
+      "name": "Mining",
+      "category": "Gathering",
+      "uniform": "MinersOutfit",
+      "tool": "Pickaxe",
+      "pvp_defense_multiplier": 0.48,
+      "feeds": ["Blacksmithing"],
+      "notes": "Harvests tiered ores inside 6 dedicated Named Map Mines across Veldris."
+    },
+    {
+      "id": "lumberjack",
+      "name": "Lumberjack",
+      "category": "Gathering",
+      "uniform": "LumberjackGear",
+      "tool": "FellingAxe",
+      "pvp_defense_multiplier": 0.55,
+      "feeds": ["Woodworking", "Blacksmithing"],
+      "notes": "Fells conifer and oak trees across vast forests with deterministic regrowth."
+    },
+    {
+      "id": "skinning",
+      "name": "Skinning",
+      "category": "Gathering",
+      "uniform": "SkinnerCoat",
+      "tool": "SkinningKnife",
+      "pvp_defense_multiplier": 0.58,
+      "feeds": ["Leatherworking"],
+      "notes": "Dresses hides and pelts from felled beasts."
+    },
+    {
+      "id": "hunting",
+      "name": "Hunting",
+      "category": "Gathering",
+      "uniform": "HunterLeathers",
+      "tool": "HuntingKnife",
+      "pvp_defense_multiplier": 0.60,
+      "feeds": ["Cooking"],
+      "notes": "Stalks wild game across biomes for meats feeding Cooking."
+    },
+    {
+      "id": "fishing",
+      "name": "Fishing",
+      "category": "Gathering",
+      "uniform": "AnglerVest",
+      "tool": "FishingRod",
+      "pvp_defense_multiplier": 0.50,
+      "feeds": ["Cooking", "Apothecary"],
+      "notes": "Catches river, lake, and coastal fish meats for Cooking plus luminous fish oils for Apothecary."
+    },
+    {
+      "id": "gardening",
+      "name": "Gardening",
+      "category": "Gathering",
+      "uniform": "GardenerTunics",
+      "tool": "PruningTrowel",
+      "pvp_defense_multiplier": 0.46,
+      "feeds": ["Apothecary", "Cooking"],
+      "supports_wild_foraging": true,
+      "supports_estate_garden_plots": true,
+      "notes": "Wild biome foraging plus plantable House and Guild Hall garden plots for flowers, herbs, vegetables, and fruits."
+    },
+    {
+      "id": "blacksmithing",
+      "name": "Blacksmithing",
+      "category": "Crafting",
+      "uniform": "BlacksmithApron",
+      "tool": "SmithingHammer",
+      "pvp_defense_multiplier": 0.62,
+      "outputs": ["Plate Armor", "1H/2H Swords", "Polearms", "1H/2H Axes", "1H/2H Maces", "Daggers", "Shields"],
+      "explicitly_excluded": ["Bows", "Crossbows", "1H Staves", "2H Staves"]
+    },
+    {
+      "id": "woodworking",
+      "name": "Woodworking",
+      "category": "Crafting",
+      "uniform": "WoodworkerApron",
+      "tool": "WoodworkingChisel",
+      "pvp_defense_multiplier": 0.54,
+      "outputs": ["Bows", "Crossbows", "1H Staves", "2H Staves", "House Furniture", "Castle Furnishings", "Clan/Guild Hall Fixtures"]
+    },
+    {
+      "id": "leatherworking",
+      "name": "Leatherworking",
+      "category": "Crafting",
+      "uniform": "SkinnerCoat",
+      "tool": "SkinningKnife",
+      "pvp_defense_multiplier": 0.58,
+      "outputs": ["Leather Armor", "Quivers", "Saddles", "Pouches"]
+    },
+    {
+      "id": "weaving",
+      "name": "Weaving",
+      "category": "Crafting",
+      "uniform": "WeaverSmock",
+      "tool": "WeavingShuttle",
+      "pvp_defense_multiplier": 0.42,
+      "outputs": ["Cloth Armor", "Cloaks", "Guild Tabards", "Tapestries"]
+    },
+    {
+      "id": "cooking",
+      "name": "Cooking",
+      "category": "Crafting",
+      "uniform": "ChefCoat",
+      "tool": "CookingSkillet",
+      "pvp_defense_multiplier": 0.48,
+      "buff_rules": {
+        "max_active_meal_buffs": 1,
+        "duration_minutes_range": [30, 60],
+        "banquet_persists_through_death": true
+      },
+      "outputs": ["Well-Fed Stat Meals", "High-Tier Guild Banquets"]
+    },
+    {
+      "id": "apothecary",
+      "name": "Apothecary",
+      "category": "Crafting",
+      "uniform": "ApothecaryRobes",
+      "tool": "MortarPestle",
+      "pvp_defense_multiplier": 0.44,
+      "buff_rules": {
+        "max_active_elixir_buffs": 1,
+        "duration_minutes_range": [30, 60]
+      },
+      "outputs": ["Healing/Mana Potions", "Resistance Elixirs", "Antidotes", "Combat Salves"]
+    },
+    {
+      "id": "cardsmith",
+      "name": "Cardsmith",
+      "category": "Crafting",
+      "uniform": "CardsmithApron",
+      "tool": "InscribingQuill",
+      "pvp_defense_multiplier": 0.45,
+      "outputs": ["Chronicles of Veldris Collectible Cards (Lv 1 Common to Lv 90 Mythic)"]
+    }
+  ],
+  "named_map_mines": [
+    {
+      "id": "mine_ironhollow_quarry",
+      "name": "Ironhollow Quarry",
+      "region": "Valenford / Durnwick Border",
+      "world_coords_m": [18.0, 32.0],
+      "level_range": [1, 15],
+      "primary_ore": "copper_ore",
+      "secondary_ore": "iron_ore",
+      "contested_pvp": false
+    },
+    {
+      "id": "mine_silvervein_deep",
+      "name": "Silvervein Deep",
+      "region": "Durnwick Alpine Crags",
+      "world_coords_m": [240.0, 410.0],
+      "level_range": [15, 28],
+      "primary_ore": "iron_ore",
+      "secondary_ore": "silver_ore",
+      "contested_pvp": true
+    },
+    {
+      "id": "mine_sunstone_delve",
+      "name": "Sunstone Delve",
+      "region": "Solmere Canyon Terraces",
+      "world_coords_m": [-520.0, 680.0],
+      "level_range": [25, 38],
+      "primary_ore": "silver_ore",
+      "secondary_ore": "mithril_ore",
+      "contested_pvp": true
+    },
+    {
+      "id": "mine_mithril_abyss",
+      "name": "Mithril Abyss",
+      "region": "Thornwatch Sunken Fault",
+      "world_coords_m": [780.0, -340.0],
+      "level_range": [36, 48],
+      "primary_ore": "mithril_ore",
+      "secondary_ore": "runesteel_ore",
+      "contested_pvp": true
+    },
+    {
+      "id": "mine_obsidian_hollow",
+      "name": "Obsidian Hollow",
+      "region": "Ashencrown Basalt Cliffs",
+      "world_coords_m": [-890.0, -610.0],
+      "level_range": [45, 55],
+      "primary_ore": "obsidian_ore",
+      "secondary_ore": "runesteel_ore",
+      "contested_pvp": true
+    },
+    {
+      "id": "mine_runesteel_caldera",
+      "name": "Runesteel Caldera",
+      "region": "Vaelor's Anvil Highlands",
+      "world_coords_m": [1250.0, 920.0],
+      "level_range": [52, 60],
+      "primary_ore": "runesteel_ore",
+      "secondary_ore": "obsidian_ore",
+      "contested_pvp": true
+    }
+  ]
+}
